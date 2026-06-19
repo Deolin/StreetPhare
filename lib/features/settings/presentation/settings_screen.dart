@@ -23,6 +23,7 @@ import '../../../core/i18n/strings.dart';
 import '../../../core/theme/streetphare_theme.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../services/app_share_service.dart';
+import '../../admin/presentation/admin_dashboard_screen.dart';
 import '../../bug_report/presentation/bug_report_fab.dart';
 import '../../events/presentation/events_screen.dart';
 import '../../routing/data/avoidance_filter_store.dart';
@@ -65,6 +66,7 @@ class SettingsScreen extends StatelessWidget {
               return Column(
                 children: [
                   _EventsSection(strings: s),
+                  _AdminDashboardSection(strings: s),
                   _LanguageSection(strings: s),
                   _LowVisionSection(strings: s),
                   _MessageFilterSection(strings: s),
@@ -83,6 +85,49 @@ class SettingsScreen extends StatelessWidget {
               );
             },
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// [1] Section ÉVÉNEMENTS (EN TÊTE DE LISTE)
+// ============================================================================
+
+// ============================================================================
+// [0] Section ADMINISTRATION (Dashboard Web)
+// ============================================================================
+
+class _AdminDashboardSection extends StatelessWidget {
+  const _AdminDashboardSection({required this.strings});
+  final AppStrings strings;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return _Card(
+      child: ListTile(
+        leading: const Icon(Icons.dashboard,
+            color: StreetPhareTheme.primary, size: 26),
+        title: Text(
+          'Admin Dashboard',
+          style: TextStyle(
+              color: onSurface, fontWeight: FontWeight.w600, fontSize: 16),
+        ),
+        subtitle: Text(
+          'Surveillance réseau & sandbox',
+          style: TextStyle(
+            color: onSurface.withValues(alpha: 0.65),
+            fontSize: 12,
+          ),
+        ),
+        trailing: Icon(
+          Icons.chevron_right,
+          color: onSurface.withValues(alpha: 0.4),
+        ),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
         ),
       ),
     );
