@@ -74,7 +74,7 @@ dependencies:
   geolocator: ^14.0.3
   # geofence_manager: ^0.0.4
   permission_handler: ^13.0.2
-  app_settings: ^9.0.1 # Ou la version la plus récente
+  app_settings: ^9.1.0 # Ou la version la plus récente
   shared_preferences: ^2.2.3
   http: ^1.2.1
   url_launcher: ^6.3.2
