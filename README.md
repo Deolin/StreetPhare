@@ -43,7 +43,7 @@ lib/
 ### Stack technique
 
 | Couche | Technologie |
-|---|---|
+| --- | --- |
 | **Client** | Flutter / Dart (SDK ≥ 3.6.0) |
 | **Cartographie** | `flutter_map` + `latlong2` (tuiles OpenStreetMap, cache hors-ligne) |
 | **Routage** | GraphHopper 7.0 embarqué (Android) + A*/Dijkstra/SPG (Dart) + OsmAnd |
@@ -76,7 +76,7 @@ lib/
 ## ✨ Fonctionnalités
 
 | Domaine | Fonctionnalités |
-|---|---|
+| --- | --- |
 | **Onboarding** | Splash + cache 24 h, écran d'accueil, tutoriel pas-à-pas |
 | **Carte** | Carte OSM interactive, couche « safe route », marqueur de cap, tuiles hors-ligne |
 | **Signalements** | 9 types (barrages, gaz lacrymogènes, policiers, Zone Safe…), alertes avec TTL, validation par consensus (anti-spam) |
@@ -152,6 +152,28 @@ sur GitHub Actions :
 > ⚠️ Utilisez toujours des tags au format `vX.Y.Z` (ex : `v2.3.0`) : c'est le
 > format attendu par le gestionnaire de mises à jour de l'application.
 
+### Versionner localement (sans publier de release)
+
+Pour travailler en local tout en gardant une version cohérente (et éviter que
+l'app affiche « mise à jour disponible » alors que la version compilée ici est
+la plus récente), utilisez le script de versionnement local :
+
+```powershell
+# Incrémente le patch (0.5.1-alpha -> 0.5.2-alpha) et le numéro de build
+powershell -ExecutionPolicy Bypass -File scripts/bump_version.ps1 -Bump patch
+
+# … ou force une version précise
+powershell -ExecutionPolicy Bypass -File scripts/bump_version.ps1 -Version 0.5.2-alpha
+
+# … avec commit et tag locaux (sans pousser)
+powershell -ExecutionPolicy Bypass -File scripts/bump_version.ps1 -Bump patch -Commit -Tag
+```
+
+Ce script met à jour uniquement `pubspec.yaml` (version + numéro de build), sans
+pousser sur GitHub par défaut. Le tag n'est créé que si vous ajoutez `-Tag`, et
+la release GitHub n'est déclenchée que si vous ajoutez `-Push` (ou si vous
+passez par `scripts/release.ps1`).
+
 ---
 
 ## 🔒 Sécurité & vie privée
@@ -170,9 +192,9 @@ sur GitHub Actions :
 ## 📦 Plateformes
 
 | Plateforme | Statut |
-|---|---|
+| --- | --- |
 | Android | ✅ (routage GraphHopper embarqué, P2P BLE) |
-| iOS | ✅ |
+| iOS | ✅ Bientôt disponible |
 | Windows / Linux / macOS | ✅ (cartographie en ligne) |
 | Web | ✅ (build Flutter web) |
 

@@ -6,7 +6,6 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/icon/
-    - assets/binaries/
     - assets/mars/
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg
@@ -51,7 +50,7 @@ publish_to: "none"
 # Read more about iOS versioning at
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as product and file version while build-number is used as numeric part of file version.
-version: 0.4.0-alpha+4
+version: 0.5.2-alpha+5
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -92,6 +91,7 @@ dependencies:
   hive_ce: ^2.19.3
   hive_ce_flutter: ^2.3.4
   path_provider: ^2.1.5
+  image_picker: ^1.1.2
   intl: ^0.20.2 # Ajouté pour l'internationalisation
   material_ui: ^1.11.1
   flutter_secure_storage: ^11.2.0

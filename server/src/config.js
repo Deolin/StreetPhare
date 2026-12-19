@@ -130,6 +130,32 @@ const config = {
   // pour qu'aucun utilisateur n'épuise le quota des autres.
   tileRateLimitMax: parseInt(process.env.RATE_LIMIT_TILES_MAX || '4000', 10),
 
+  // ── Routage dynamique mondial (tuiles OSM à la demande) ──────────────
+  // Le serveur télécharge à la demande les données OSM (Overpass) des
+  // tuiles couvrant l'itinéraire, construit leurs graphes (piéton +
+  // voiture) et les conserve en cache jusqu'à 30 jours sans utilisation
+  // avant de les supprimer (purge automatique horaire).
+  routingTiles: {
+    // Dossier de cache (défaut : server/data/tiles, déjà ignoré par git).
+    cacheDir: process.env.ROUTING_TILE_CACHE_DIR || '',
+    // Durée de rétention sans utilisation (jours).
+    ttlDays: parseInt(process.env.ROUTING_TILE_TTL_DAYS || '30', 10),
+    // Taille d'une tuile en degrés (0.1 ≈ 11 km N/S × 7 km E/O à 50°).
+    sizeDeg: parseFloat(process.env.ROUTING_TILE_SIZE_DEG || '0.1'),
+    // Nombre max de tuiles par itinéraire (au-delà : repli OSRM client).
+    maxPerRoute: parseInt(process.env.ROUTING_MAX_TILES_PER_ROUTE || '6', 10),
+    // Endpoints Overpass (séparés par des virgules, essayés dans l'ordre).
+    overpassUrls: (
+      process.env.ROUTING_OVERPASS_URLS ||
+      'https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter'
+    )
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    // Timeout d'un téléchargement de tuile (ms).
+    fetchTimeoutMs: parseInt(process.env.ROUTING_TILE_FETCH_TIMEOUT_MS || '25000', 10),
+  },
+
   // ── Logs ────────────────────────────────────────────────────────────
   // Dossier des logs : par défaut `../logs` (le dossier `logs/` à la
   // racine du projet), car le serveur est lancé depuis `server/` (cwd).

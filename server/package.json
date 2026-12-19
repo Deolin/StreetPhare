@@ -17,7 +17,8 @@
     "pm2:delete": "pm2 delete ecosystem.config.js",
     "pm2:logs": "pm2 logs",
     "pm2:status": "pm2 status",
-    "pm2:save": "pm2 save"
+    "pm2:save": "pm2 save",
+    "test": "node --test"
   },
   "bin": {
     "streetphare-primary": "src/primary.js",

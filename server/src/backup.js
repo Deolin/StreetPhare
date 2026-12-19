@@ -27,6 +27,8 @@ const streetmedicRoutes = require('./routes/streetmedic');
 const simulationRoutes = require('./routes/simulation');
 const { verifyWsToken } = require('./middleware/auth');
 const { setAdminBroadcaster, setMeshBroadcaster, broadcast, broadcastToAll } = require('./services/broadcast');
+const { routingEngine } = require('./services/routing');
+const { tileRouting } = require('./services/tileRouting');
 const { executeCommand } = require('./console');
 const adminDashboard = require('./services/adminDashboard');
 
@@ -275,6 +277,18 @@ store.on('alert_added', (alert) => {
 setInterval(() => {
   broadcast('metrics', store.getMetrics());
 }, 3000);
+
+// ── Routage dynamique mondial : purge des tuiles inutilisées > 30 jours ──
+try {
+  routingEngine.load();
+} catch (e) {
+  log('ROUTING', `⚠ ${e.message}`);
+}
+try {
+  tileRouting.startSweeper();
+} catch (e) {
+  log('ROUTING', `⚠ Purge des tuiles : ${e.message}`);
+}
 
 // ── Démarrage ───────────────────────────────────────────────────────────
 // ── Garde-fous anti-crash : erreurs globales non gérées ──────────────

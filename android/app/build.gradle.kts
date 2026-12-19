@@ -1,12 +1,11 @@
 // Kotlin appliqué via le Kotlin Gradle Plugin (mode compatibilité).
 //
-// On n'utilise PAS le "Built-in Kotlin" d'AGP 9.x (android.builtInKotlin=false
-// dans gradle.properties) car celui-ci embarque le compilateur Kotlin 2.2.10 :
-//   1. Flutter 3.47 le rejette (min requis = 2.2.20, flutter/flutter#192167).
-//   2. Il ne sait pas lire le bytecode kotlin-stdlib 2.4.x tiré par les
-//      plugins récents (reactive_ble_mobile, etc.).
-// => KGP 2.4.0 est appliqué explicitement (déclaré dans settings.gradle.kts),
-//    ce qui fait que Flutter lit la vraie version 2.4.0 et non 2.2.10.
+// On NE PEUT PAS activer le "Built-in Kotlin" d'AGP 9.x (android.builtInKotlin=true) :
+// le plugin tiers reactive_ble_mobile 5.5.0 (épinglé dans pubspec.yaml) applique
+// encore `org.jetbrains.kotlin.android` (KGP) et le vieux plugin
+// com.google.protobuf 0.9.4, tous deux incompatibles avec AGP 9 (built-in Kotlin
+// + nouvelle DSL). KGP 2.4.20 est donc appliqué explicitement (déclaré dans
+// settings.gradle.kts) et la legacy DSL est conservée (android.newDsl=false).
 
 plugins {
     id("com.android.application")
@@ -15,8 +14,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Suppression des avertissements de dépréciation AGP 9.0
-// (BaseAppModuleExtension toujours fonctionnel en attendant AGP 10.0)
+// DSL legacy (android.newDsl=false) — requise par reactive_ble_mobile 5.5.0,
+// dont le plugin com.google.protobuf caste l'extension vers BaseExtension.
 android {
     namespace = "com.example.flutter_streetphare"
     // compileSdk 37 = requis par flutter_local_notifications et androidx.core 1.19+

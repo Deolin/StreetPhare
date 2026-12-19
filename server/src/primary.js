@@ -39,6 +39,7 @@ const simulationRoutes = require('./routes/simulation');
 const { verifyWsToken } = require('./middleware/auth');
 const { setAdminBroadcaster, setMeshBroadcaster, broadcast, broadcastToAll } = require('./services/broadcast');
 const { routingEngine } = require('./services/routing');
+const { tileRouting } = require('./services/tileRouting');
 const { executeCommand } = require('./console');
 const adminDashboard = require('./services/adminDashboard');
 
@@ -909,6 +910,19 @@ try {
   routingEngine.load();
 } catch (e) {
   log('ROUTING', `⚠ ${e.message}`);
+}
+
+// ── Routage dynamique mondial : purge des tuiles inutilisées > 30 jours ──
+try {
+  tileRouting.startSweeper();
+  log(
+    'ROUTING',
+    `Cache tuiles dynamiques : ${tileRouting.cacheDir} ` +
+      `(rétention ${tileRouting.ttlDays} j sans utilisation, ` +
+      `tuile ${tileRouting.tileSizeDeg}°, max ${tileRouting.maxTilesPerRoute} tuiles/itinéraire)`,
+  );
+} catch (e) {
+  log('ROUTING', `⚠ Purge des tuiles : ${e.message}`);
 }
 
 module.exports = app;

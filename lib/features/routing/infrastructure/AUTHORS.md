@@ -53,7 +53,10 @@ Attribution obligatoire :
 
 Dépôt : https://github.com/Project-OSRM/osrm-backend  
 Licence : BSD 2-Clause  
-Utilisation : API publique `router.project-osrm.org` en fallback réseau
+Utilisation : API publique FOSSGIS `routing.openstreetmap.de` (instances
+`routed-foot`, `routed-bike`, `routed-car`) en fallback réseau. ⚠️ Ne pas
+utiliser `router.project-osrm.org` : son instance unique ignore le profil
+demandé et renvoie une route voiture même pour `/route/v1/foot/…`.
 
 ---
 

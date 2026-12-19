@@ -1,2 +1,6 @@
 # Données téléchargées et graphe OTP (volumineux — ne pas versionner).
 data/
+# JAR OTP téléchargé depuis Maven Central (~190 Mo) et logs de build.
+*.jar
+*.log
+

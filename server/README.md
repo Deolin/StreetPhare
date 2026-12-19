@@ -81,6 +81,52 @@ npm run dev:backup        # Backup   sur :3001
 
 ---
 
+## Routage dynamique mondial (tuiles OSM)
+
+Le serveur peut calculer des itinéraires **partout dans le monde**, sans
+fichier de carte pré-construit pour chaque région :
+
+1. **Graphe statique Fleurus** (si présent) : réponse instantanée, hors-ligne.
+2. **Tuiles OSM dynamiques** : pour toute autre zone, le serveur découpe la
+   bbox départ/arrivée en tuiles (`0.1°` ≈ 11 × 7 km), télécharge via
+   **Overpass** uniquement les routes (`way["highway"]`) de chaque tuile,
+   construit les graphes piéton + voiture et les **met en cache sur disque** :
+   ```
+   server/data/tiles/<x>_<y>/{meta.json, foot.graph.json, car.graph.json}
+   ```
+   Les tuiles voisines sont fusionnées via leurs **nœuds OSM partagés** (IDs),
+   ce qui assure la continuité des itinéraires multi-tuiles.
+3. **Rétention 30 jours sans utilisation** : chaque utilisation d'une tuile
+   met à jour `lastUsedAt` ; une purge horaire (et au démarrage) supprime les
+   tuiles inutilisées depuis plus de `ROUTING_TILE_TTL_DAYS` (30 j par défaut).
+
+Limites & repli :
+- Un itinéraire nécessitant plus de `ROUTING_MAX_TILES_PER_ROUTE` tuiles
+  (6 par défaut, soit ~30-40 km) n'est pas routé par le serveur → **404** →
+  le client bascule sur OSRM FOSSGIS (données complètes).
+- Overpass indisponible → même repli OSRM.
+- Politique Overpass : 1 requête à la fois, User-Agent identifiant, bascule
+  automatique entre `ROUTING_OVERPASS_URLS`.
+
+### Configuration (`.env`)
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `ROUTING_TILE_CACHE_DIR` | `server/data/tiles` | Dossier de cache des tuiles |
+| `ROUTING_TILE_TTL_DAYS` | `30` | Jours sans utilisation avant suppression |
+| `ROUTING_TILE_SIZE_DEG` | `0.1` | Taille d'une tuile (degrés) |
+| `ROUTING_MAX_TILES_PER_ROUTE` | `6` | Tuiles max par itinéraire |
+| `ROUTING_OVERPASS_URLS` | overpass-api.de, kumi.systems | Endpoints Overpass |
+| `ROUTING_TILE_FETCH_TIMEOUT_MS` | `25000` | Timeout téléchargement tuile |
+
+### Diagnostic
+
+```bash
+GET /api/route/cache   # liste des tuiles en cache, dernière utilisation, expiration
+```
+
+---
+
 ## Build autonome (Node SEA)
 
 ```bash

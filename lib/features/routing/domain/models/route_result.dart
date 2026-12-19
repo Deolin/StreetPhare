@@ -43,6 +43,84 @@ class RestrictedSegment {
   final String reason;
 }
 
+/// Un tronçon (leg) d'un itinéraire en transports en commun :
+/// marche d'accès, trajet en bus/tram/train, correspondance, etc.
+class RouteTransitLeg {
+  const RouteTransitLeg({
+    required this.mode,
+    required this.isWalk,
+    this.lineName,
+    this.headsign,
+    this.agencyName,
+    this.fromName,
+    this.toName,
+    this.departure,
+    this.arrival,
+    this.duration,
+    this.distanceMeters = 0,
+    this.stopCount = 0,
+    this.colorHex,
+  });
+
+  /// Mode de déplacement : `WALK`, `BUS`, `TRAM`, `RAIL`, `SUBWAY`, `FERRY`…
+  final String mode;
+
+  /// Vrai pour un tronçon à pied (accès / correspondance / sortie).
+  final bool isWalk;
+
+  /// Nom court de la ligne (ex : « 17 », « IC »). Null pour la marche.
+  final String? lineName;
+
+  /// Direction / destination affichée par le véhicule (ex : « Gilly »).
+  final String? headsign;
+
+  /// Opérateur (ex : « TEC », « SNCB »).
+  final String? agencyName;
+
+  /// Nom de l'arrêt / du lieu de départ du tronçon.
+  final String? fromName;
+
+  /// Nom de l'arrêt / du lieu d'arrivée du tronçon.
+  final String? toName;
+
+  /// Heure de départ (heure locale).
+  final DateTime? departure;
+
+  /// Heure d'arrivée (heure locale).
+  final DateTime? arrival;
+
+  /// Durée du tronçon.
+  final Duration? duration;
+
+  /// Distance parcourue (mètres).
+  final double distanceMeters;
+
+  /// Nombre d'arrêts desservis (tronçons TC uniquement).
+  final int stopCount;
+
+  /// Couleur de la ligne au format hexadécimal `RRGGBB` (optionnel).
+  final String? colorHex;
+
+  /// Durée formatée : « 4 min », « 1h05 ».
+  String get durationLabel {
+    final d = duration;
+    if (d == null) return '';
+    if (d.inMinutes < 1) return '1 min';
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    if (h == 0) return '$m min';
+    return '${h}h${m.toString().padLeft(2, '0')}';
+  }
+
+  /// Heure locale au format `HH:mm` (ou chaîne vide si inconnue).
+  String formatClock(DateTime? t) {
+    if (t == null) return '';
+    final local = t.toLocal();
+    return '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+  }
+}
+
 /// Un résultat de calcul d'itinéraire.
 class RouteResult {
   const RouteResult({
@@ -54,6 +132,7 @@ class RouteResult {
     this.duration,
     this.label = '',
     this.restrictedSegments = const [],
+    this.transitLegs = const [],
   });
 
   /// Identifiant unique de l'itinéraire (utilisé pour les
@@ -84,6 +163,14 @@ class RouteResult {
   /// Portions restreintes identifiées le long de l'itinéraire
   /// (sens interdit / zone piétonne / barrage…). Vide si aucune.
   final List<RestrictedSegment> restrictedSegments;
+
+  /// Détail des tronçons pour un itinéraire en transports en commun
+  /// (marche + bus/tram/train + correspondances). Vide pour les itinéraires
+  /// piéton / voiture classiques.
+  final List<RouteTransitLeg> transitLegs;
+
+  /// Vrai si l'itinéraire comporte au moins un tronçon en transport en commun.
+  bool get hasTransit => transitLegs.any((l) => !l.isWalk);
 
   /// Vrai si l'itinéraire franchit au moins une portion restreinte.
   bool get hasViolations => restrictedSegments.isNotEmpty;
@@ -125,6 +212,7 @@ class RouteResult {
     double? totalRiskScore,
     List<RestrictedSegment>? restrictedSegments,
     Duration? duration,
+    List<RouteTransitLeg>? transitLegs,
   }) {
     return RouteResult(
       id: id,
@@ -135,6 +223,7 @@ class RouteResult {
       duration: duration ?? this.duration,
       label: label,
       restrictedSegments: restrictedSegments ?? this.restrictedSegments,
+      transitLegs: transitLegs ?? this.transitLegs,
     );
   }
 }

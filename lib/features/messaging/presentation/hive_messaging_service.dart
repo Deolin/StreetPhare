@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,6 +27,7 @@ import '../../../services/notification_service.dart';
 import '../../settings/data/app_preferences_store.dart';
 import '../data/hive_block_service.dart';
 import '../domain/models/hive_message.dart';
+import '../domain/models/temp_thread.dart';
 
 // ============================================================================
 // Constants
@@ -47,6 +49,36 @@ const int _kMaxOutboxSize = 50;
 const String _kOutboxKey = 'hive_msg_outbox_v1';
 
 // ============================================================================
+// Signaux de synchronisation des fils temporaires
+// ============================================================================
+
+/// Types de signaux de synchronisation des fils temporaires diffusés sur le
+/// maillage (invitation + ajout de participants).
+class ThreadSignalKind {
+  static const String invite = 'hive_thread_invite';
+  static const String participants = 'hive_thread_participants';
+}
+
+/// Invitation reçue à rejoindre une discussion temporaire.
+class IncomingThreadInvite {
+  const IncomingThreadInvite({
+    required this.thread,
+    required this.fromEphemeralId,
+  });
+
+  /// Fil temporaire proposé.
+  final TempThread thread;
+
+  /// ID éphémère de l'émetteur de l'invitation.
+  final String fromEphemeralId;
+
+  /// Alias court de l'émetteur.
+  String get fromAlias => fromEphemeralId.length >= 6
+      ? fromEphemeralId.substring(0, 6)
+      : fromEphemeralId;
+}
+
+// ============================================================================
 // HiveMessagingService
 // ============================================================================
 
@@ -62,6 +94,11 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
 
   /// Identifiant éphémère de cet appareil pour la session en cours.
   final String _localEphemeralId = _generateEphemeralId();
+
+  /// Dernière invitation de discussion reçue (one-shot) — déclenche le
+  /// dialogue de consentement quand l'application est au premier plan.
+  final ValueNotifier<IncomingThreadInvite?> lastIncomingInvite =
+      ValueNotifier<IncomingThreadInvite?>(null);
 
   /// Tous les messages reçus (avant filtrage), par ID.
   final Map<String, HiveMessage> _allMessages = {};
@@ -337,6 +374,124 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
   }
 
   // --------------------------------------------------------------------------
+  // Fils temporaires (discussions de groupe)
+  // --------------------------------------------------------------------------
+
+  /// Démarre une discussion temporaire avec les cibles [ephemeralIds], inclut
+  /// automatiquement le device local, puis notifie les cibles sur le maillage.
+  TempThread startThreadWith(List<String> ephemeralIds) {
+    final participants = <String>{
+      _localEphemeralId,
+      ...ephemeralIds.where((id) => id.isNotEmpty && id != _localEphemeralId),
+    };
+    final thread = HiveBlockService.instance.createThread(
+      participantIds: participants,
+    );
+    unawaited(_broadcastThreadSync(ThreadSignalKind.invite, thread));
+    return thread;
+  }
+
+  /// Ajoute [ephemeralId] à la discussion active et notifie la cible.
+  /// Retourne le fil mis à jour, ou null si aucun fil actif.
+  TempThread? addParticipantToThread(String ephemeralId) {
+    final actives = HiveBlockService.instance.activeThreads;
+    if (actives.isEmpty) return null;
+    final thread = actives.first;
+    final updated = HiveBlockService.instance.addParticipants(
+      thread.id,
+      {_localEphemeralId, ephemeralId},
+    );
+    if (updated != null) {
+      unawaited(_broadcastThreadSync(
+        ThreadSignalKind.participants,
+        updated,
+      ));
+    }
+    return updated;
+  }
+
+  /// Traite un signal de synchronisation de fil reçu depuis le maillage.
+  void handleIncomingThreadSync(Map<String, dynamic> json) {
+    final kind = json['kind'] as String?;
+    final payload = json['payload'] as Map<String, dynamic>?;
+    if (payload == null) return;
+
+    final thread = TempThread.fromMap(payload);
+    if (thread.id.isEmpty) return;
+
+    // Ne traite que si ce fil nous concerne.
+    final toEph = payload['to'] as String?;
+    final isTargeted =
+        (toEph != null && toEph == _localEphemeralId) ||
+            thread.participantIds.contains(_localEphemeralId);
+    if (!isTargeted) return;
+
+    final existed = HiveBlockService.instance.threadById(thread.id) != null;
+    HiveBlockService.instance.upsertThread(thread);
+
+    // Notification de la première invitation uniquement.
+    if (kind == ThreadSignalKind.invite && !existed) {
+      final fromEph = (json['sender_id'] as String?) ?? '';
+      _notifyThreadInvite(thread, fromEph);
+    }
+  }
+
+  void _notifyThreadInvite(TempThread thread, String fromEphemeralId) {
+    if (_isInForeground) {
+      lastIncomingInvite.value = IncomingThreadInvite(
+        thread: thread,
+        fromEphemeralId: fromEphemeralId,
+      );
+    } else {
+      unawaited(NotificationService.instance.showAlertNotification(
+        title: 'Discussion de groupe',
+        body: 'Un utilisateur vous invite à rejoindre une discussion.',
+        id: 46,
+      ));
+    }
+  }
+
+  Future<void> _broadcastThreadSync(String kind, TempThread thread) async {
+    try {
+      await NetworkCoordinator.instance.broadcastThreadSignal(
+        thread.toMap(),
+        kind: kind,
+      );
+    } catch (e) {
+      debugPrint('[HiveMessaging] échec diffusion $kind : $e');
+    }
+  }
+
+  /// `true` si l'application est au premier plan (état `resumed`).
+  bool get _isInForeground {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  /// Garantit qu'un fil porté par un message entrant est visible localement :
+  /// on inscrit le fil (et son émetteur) si on ne le connaît pas encore.
+  void _ensureThreadVisible(String threadId, String senderId) {
+    final existing = HiveBlockService.instance.threadById(threadId);
+    if (existing != null) {
+      if (!existing.participantIds.contains(senderId)) {
+        HiveBlockService.instance.addParticipants(
+          threadId,
+          {senderId, _localEphemeralId},
+        );
+      }
+      return;
+    }
+    final thread = TempThread(
+      id: threadId,
+      createdAt: DateTime.now().toUtc(),
+      durationMinutes: HiveBlockService.instance.threadDurationMinutes,
+      participantIds: {senderId, _localEphemeralId},
+      color: HiveBlockService.instance.nextAutoColor,
+    );
+    HiveBlockService.instance.upsertThread(thread);
+  }
+
+  // --------------------------------------------------------------------------
   // Réception d'un message distant
   // --------------------------------------------------------------------------
 
@@ -360,6 +515,14 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
         debugPrint(
             '[HiveMessaging] message filtré (user bloqué): ${msg.senderEphemeralId}');
         return;
+      }
+
+      // Auto-joindre les fils inconnus portés par les messages entrants :
+      // l'utilisateur doit pouvoir VOIR les messages d'une discussion créée
+      // par un autre pair, même s'il n'a pas reçu l'invitation.
+      final tid = msg.threadId;
+      if (tid != null && tid.isNotEmpty) {
+        _ensureThreadVisible(tid, msg.senderEphemeralId);
       }
 
       _allMessages[msg.id] = msg;

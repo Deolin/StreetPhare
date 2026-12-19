@@ -2,7 +2,9 @@
 #
 # Moteur de routage multi-paliers (marche + bus/tram/train) utilisé par le
 # profil « transit » du client Flutter. Déployé en Docker, exposé en HTTPS
-# par Caddy sous https://streetphare.ddns.net/otp/routers/default.
+# par Caddy sous https://streetphare.ddns.net/otp (API GTFS GraphQL :
+# POST /otp/gtfs/v1 — l'ancienne API REST /otp/routers/*/plan a été
+# supprimée d'OTP en 2025).
 
 services:
   otp:

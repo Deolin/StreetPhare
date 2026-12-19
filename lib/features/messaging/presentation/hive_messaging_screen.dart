@@ -205,9 +205,7 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
   }
 
   void _createTempThread(String senderId) {
-    final thread = HiveBlockService.instance.createThread(
-      initialParticipantId: senderId,
-    );
+    final thread = HiveMessagingService.instance.startThreadWith([senderId]);
     if (mounted) {
       setState(() => _activeThread = thread);
       _openThreadScreen(thread);
@@ -215,7 +213,8 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
   }
 
   void _addToThread(String senderId) {
-    final updated = HiveBlockService.instance.addParticipant(senderId);
+    final updated =
+        HiveMessagingService.instance.addParticipantToThread(senderId);
     if (updated == null) {
       // Pas de fil actif → créer un nouveau.
       _createTempThread(senderId);
@@ -256,6 +255,87 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
     );
   }
 
+  /// Affiche la liste des discussions temporaires actives (rejointes ou
+  /// reçues) et permet d'ouvrir l'une d'elles.
+  void _showThreadsList() {
+    final threads = HiveBlockService.instance.activeThreads;
+    if (threads.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Aucune discussion temporaire active.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final onSurface = Theme.of(ctx).colorScheme.onSurface;
+        return SafeArea(
+          top: false,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Discussions temporaires actives',
+                  style: TextStyle(
+                    color: onSurface,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              for (final t in threads)
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Color(t.color),
+                    child: const Icon(
+                      Icons.group,
+                      color: Colors.white,
+                      size: 18,
+                    ),
+                  ),
+                  title: Text(
+                    t.label ??
+                        'Discussion '
+                            '${t.id.length > 10 ? t.id.substring(0, 10) : t.id}',
+                    style: TextStyle(
+                      color: onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${t.participantIds.length} participant(s) · '
+                    'expire dans ${t.remaining.inMinutes} min',
+                    style: TextStyle(
+                      color: onSurface.withValues(alpha: 0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    color: onSurface.withValues(alpha: 0.4),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _openThreadScreen(t);
+                  },
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   // --------------------------------------------------------------------------
   // Build
   // --------------------------------------------------------------------------
@@ -288,6 +368,12 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
         backgroundColor: Theme.of(context).colorScheme.surface,
         iconTheme: IconThemeData(color: threadColor ?? onSurface),
         actions: [
+          if (!isThreadView)
+            IconButton(
+              icon: const Icon(Icons.forum_outlined),
+              tooltip: 'Discussions actives',
+              onPressed: _showThreadsList,
+            ),
           if (!isThreadView)
             ValueListenableBuilder<AppPreferences>(
               valueListenable: AppPreferencesStore.instance,

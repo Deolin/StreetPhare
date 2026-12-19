@@ -240,13 +240,11 @@ class _AdminMapWidgetState extends State<AdminMapWidget> {
               ),
               if (markers.isNotEmpty) MarkerLayer(markers: markers),
               if (widget.showAttribution)
-                const RichAttributionWidget(
-                  alignment: AttributionAlignment.bottomLeft,
-                  attributions: [
-                    TextSourceAttribution(
-                      'OpenStreetMap contributors',
-                    ),
-                  ],
+                ExpandableAttributionLayer(
+                  alignment: Alignment.bottomLeft,
+                  initialExpansionDuration: Duration.zero,
+                  expandedBuilder: (context) =>
+                      const Text('© OpenStreetMap contributors'),
                 ),
             ],
           );

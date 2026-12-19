@@ -67,15 +67,23 @@ class SafeRoutePlanner {
     // un trajet voiture affichait un temps calculé comme à pied.
     routes = routes.map((r) => _withEstimatedDuration(r, profile)).toList();
 
-    // Trie + déduplique, puis tronque à [maxRoutes].
-    routes = _dedupeAndSort(routes);
+    // Trie + déduplique, puis tronque à [maxRoutes]. Pour le profil
+    // « transports en commun », l'ordre fourni par OTP est conservé : les
+    // itinéraires empruntant réellement les TC sont déjà en tête et la
+    // marche seule reléguée en alternative (un tri par distance ferait
+    // remonter le trajet « tout à pied », plus court, devant le bus).
+    routes = prioritizeRoutes(routes, profile);
     if (routes.length > maxRoutes) {
       routes = routes.sublist(0, maxRoutes);
     }
 
     // Avertissements non bloquants : origine/destination dans une zone de
-    // danger, ou absence de contournement sans danger.
-    final warnings = _computeWarnings(start, end, dangers, routes);
+    // danger, absence de contournement sans danger, ou avertissements remontés
+    // par le moteur (ex : repli transports en commun → piéton).
+    final warnings = <String>[
+      ...result.warnings,
+      ..._computeWarnings(start, end, dangers, routes),
+    ];
 
     return RouteComputeResult(
       routes: routes,
@@ -242,17 +250,37 @@ class SafeRoutePlanner {
     return false;
   }
 
-  List<RouteResult> _dedupeAndSort(List<RouteResult> routes) {
-    final sorted = List<RouteResult>.from(routes)
-      ..sort((a, b) {
+  /// Déduplique et ordonne [routes] selon le [profile] de déplacement.
+  ///
+  /// * `transit` : l'ordre est conservé tel quel (TC d'abord, marche seule
+  ///   en alternative — cf. `OpenTripPlannerService.rankTransitFirst`) ;
+  /// * autres profils : tri par risque croissant puis distance croissante.
+  ///
+  /// Exposé pour les tests unitaires.
+  @visibleForTesting
+  static List<RouteResult> prioritizeRoutes(
+    List<RouteResult> routes,
+    RoutingProfile profile,
+  ) {
+    return _dedupe(routes, sort: profile != RoutingProfile.transit);
+  }
+
+  static List<RouteResult> _dedupe(
+    List<RouteResult> routes, {
+    required bool sort,
+  }) {
+    final ordered = List<RouteResult>.from(routes);
+    if (sort) {
+      ordered.sort((a, b) {
         final riskCompare = a.totalRiskScore.compareTo(b.totalRiskScore);
         if (riskCompare != 0) return riskCompare;
         return a.totalDistanceMeters.compareTo(b.totalDistanceMeters);
       });
+    }
 
     final seen = <String>{};
     final out = <RouteResult>[];
-    for (final r in sorted) {
+    for (final r in ordered) {
       final sig = _signature(r.points);
       if (seen.contains(sig)) continue;
       seen.add(sig);

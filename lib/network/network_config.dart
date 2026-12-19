@@ -80,21 +80,36 @@ class NetworkConfig {
   /// Synonyme de [baseUrl]. Production : https://streetphare.ddns.net
   static String get primaryServer => baseUrl;
 
-  /// URL de base du serveur OpenTripPlanner (router OTP) pour le profil
-  /// « transports en commun ».
+  /// URL de base du serveur OpenTripPlanner.
   ///
-  /// Format attendu : `https://host/otp/routers/<id>` — le service OTP y
-  /// ajoute `/plan`. Par défaut, on pointe vers l'instance auto-hébergée
-  /// (OTP déployé derrière le même domaine). Surcharge possible via :
-  ///   flutter run --dart-define=STREETPHARE_OTP_URL=https://otp.example.org/otp/routers/default
+  /// OTP 2 expose l'API GTFS GraphQL sous `<base>/gtfs/v1`. Par défaut, on
+  /// pointe vers l'instance auto-hébergée (OTP déployé derrière le même
+  /// domaine). Surcharge possible via :
+  ///   flutter run --dart-define=STREETPHARE_OTP_URL=https://otp.example.org/otp
+  ///
+  /// Un suffixe d'ancienne API REST (`/routers/default`) est toléré et retiré
+  /// automatiquement (l'API REST OTP a été supprimée en 2025).
   ///
   /// Une valeur vide désactive OTP : le profil TC retombe alors sur un
   /// tracé piéton de rabattement (marche).
   static String get otpBaseUrl {
     const envOverride = String.fromEnvironment('STREETPHARE_OTP_URL');
-    if (envOverride.isNotEmpty) return envOverride;
-    return 'https://$_productionHost/otp/routers/default';
+    final raw =
+        envOverride.isNotEmpty ? envOverride : 'https://$_productionHost/otp';
+    // Normalise : retire un éventuel suffixe « /routers/<id> » (ancienne URL
+    // REST) et les « / » finaux.
+    var base = raw.replaceFirst(RegExp(r'/routers/[^/]+/?$'), '');
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    return base;
   }
+
+  /// URL de l'API GTFS GraphQL d'OpenTripPlanner 2 (`POST` JSON).
+  ///
+  /// ⚠️ L'ancienne API REST `/otp/routers/default/plan` a été supprimée
+  /// d'OTP en 2025 : le seul endpoint de calcul TC est `/otp/gtfs/v1`.
+  static String get otpGraphQlUrl => '$otpBaseUrl/gtfs/v1';
 
   /// URL du serveur SECONDAIRE (secours).
   ///

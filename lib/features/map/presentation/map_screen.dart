@@ -62,6 +62,7 @@ import '../../geofencing/presentation/proximity_validation_service.dart';
 import '../../geofencing/presentation/proximity_validation_sheet.dart';
 import '../../messaging/presentation/hive_messaging_screen.dart';
 import '../../reports/domain/models/report_type.dart';
+import '../../reports/domain/models/report_zone.dart';
 import '../../reports/presentation/report_bottom_sheet.dart';
 import '../../routing/core/models/routing_profile.dart';
 import '../../routing/core/safe_route_planner.dart';
@@ -74,6 +75,7 @@ import '../../settings/data/panic_contact_store.dart';
 import '../../settings/presentation/settings_screen.dart';
 import '../../streetmedic/presentation/streetmedic_overlay.dart';
 import '../../streetmedic/presentation/streetmedic_service.dart';
+import '../../trust_group/presentation/trust_friend_avatar.dart';
 import '../../trust_group/presentation/trust_group_service.dart';
 import '../local_first_tile_provider.dart';
 import 'heading_fusion.dart';
@@ -124,13 +126,10 @@ class _MapScreenState extends State<MapScreen>
   static const LatLng _defaultCenter = LatLng(48.8566, 2.3522);
   static const double _defaultZoom = 13.0;
 
-  /// Distance maximale autorisée entre l'utilisateur et son signalement
-  /// (en mètres). Anti-spam : l'utilisateur doit être proche de la zone
-  /// signalée pour garantir qu'il en a réellement une vue.
-  static const double _kMaxReportDistanceMeters = 50.0;
-
   /// Seuil d'écart à la Route Safe (mètres) au-delà duquel on propose de
   /// recalculer l'itinéraire pendant le tracking.
+  /// (La distance maximale de signalement est `kMaxReportDistanceMeters`,
+  /// définie dans `features/reports/domain/models/report_zone.dart`.)
   static const double _kOffRouteThresholdMeters = 10.0;
 
   Position? _userPosition;
@@ -881,6 +880,44 @@ class _MapScreenState extends State<MapScreen>
   }
 
   // --------------------------------------------------------------------------
+  // Zone de signalement autorisée (cercle discret autour de l'utilisateur)
+  // --------------------------------------------------------------------------
+
+  /// Vrai si l'icône de placement se trouve hors de la zone autorisée
+  /// (au-delà de [kMaxReportDistanceMeters] de la position de l'utilisateur).
+  bool get _isPlacementOutOfZone {
+    final userPos = _userPosition;
+    final point = _placementPoint;
+    if (userPos == null || point == null) return false;
+    return !isWithinReportZone(
+      LatLng(userPos.latitude, userPos.longitude),
+      point,
+    );
+  }
+
+  /// Cercle de la zone de signalement maximale autorisée, centré sur la
+  /// position de l'utilisateur. Rendu discret (remplissage très léger,
+  /// contour fin) pour rester lisible sans masquer la carte ; le contour
+  /// passe en rouge dès que l'icône glissée sort de la zone.
+  List<CircleMarker> _buildReportZoneCircles() {
+    final pos = _userPosition;
+    if (pos == null) return const [];
+    final center = LatLng(pos.latitude, pos.longitude);
+    final outOfZone = _isPlacementOutOfZone;
+    final color = outOfZone ? StreetPhareTheme.danger : StreetPhareTheme.primary;
+    return [
+      CircleMarker(
+        point: center,
+        radius: kMaxReportDistanceMeters,
+        useRadiusInMeter: true,
+        color: color.withValues(alpha: 0.10),
+        borderColor: color.withValues(alpha: outOfZone ? 0.75 : 0.55),
+        borderStrokeWidth: outOfZone ? 2.0 : 1.5,
+      ),
+    ];
+  }
+
+  // --------------------------------------------------------------------------
   // Appui long sur la carte → point utilisateur + Route Safe
   // --------------------------------------------------------------------------
 
@@ -1401,7 +1438,11 @@ class _MapScreenState extends State<MapScreen>
     if (result.isNotEmpty) {
       final routes = result.routes;
       if (!mounted) return;
-      final selected = await RouteResultSheet.show(context, routes: routes);
+      final selected = await RouteResultSheet.show(
+        context,
+        routes: routes,
+        warnings: result.warnings,
+      );
 
       if (!mounted || selected == null) {
         if (mounted) {
@@ -1776,11 +1817,11 @@ class _MapScreenState extends State<MapScreen>
       LatLng(userPos.latitude, userPos.longitude),
       point,
     );
-    if (distance > _kMaxReportDistanceMeters) {
+    if (distance > kMaxReportDistanceMeters) {
       _showReportSnackBar(
         'Signalement trop éloigné (${distance.round()} m). '
         'Placez l\'icône à moins de '
-        '${_kMaxReportDistanceMeters.round()} m de votre position.',
+        '${kMaxReportDistanceMeters.round()} m de votre position.',
         icon: Icons.wrong_location_outlined,
         backgroundColor: StreetPhareTheme.danger,
       );
@@ -2391,21 +2432,28 @@ class _MapScreenState extends State<MapScreen>
         width: 36,
         height: 36,
         child: Tooltip(
-          message: alias,
-          child: Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF4CAF50),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF4CAF50).withValues(alpha: 0.5),
-                  blurRadius: 8,
-                  spreadRadius: 2,
+          message: '$alias (partage en direct)',
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              TrustFriendAvatar(
+                fixedId: p.fixedId,
+                size: 36,
+              ),
+              Positioned(
+                right: -1,
+                bottom: -1,
+                child: Container(
+                  width: 13,
+                  height: 13,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF43A047),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
                 ),
-              ],
-            ),
-            child: const Icon(Icons.person, color: Colors.white, size: 18),
+              ),
+            ],
           ),
         ),
       ));
@@ -2762,6 +2810,17 @@ class _MapScreenState extends State<MapScreen>
                                     duration: Duration(milliseconds: 350),
                                   ),
                                 ),
+                                // ── Zone de signalement autorisée ─────────────
+                                // Pendant le placement d'un signalement, un
+                                // cercle discret autour de l'utilisateur
+                                // matérialise la distance maximale autorisée
+                                // (50 m). Déclaré avant les routes et les
+                                // marqueurs pour ne jamais les masquer.
+                                if (_pendingReportType != null &&
+                                    _placementPoint != null &&
+                                    _userPosition != null)
+                                  CircleLayer(
+                                      circles: _buildReportZoneCircles()),
                                 // ── ORDRE DES COUCHES IMPORTANT ─────────────
                                 // La « Route Safe » doit TOUJOURS être déclarée
                                 // APRÈS les polylignes d'événements pour être
@@ -2840,13 +2899,11 @@ class _MapScreenState extends State<MapScreen>
                                       ),
                                     ),
                                   ),
-                                const RichAttributionWidget(
-                                  alignment: AttributionAlignment.bottomLeft,
-                                  attributions: [
-                                    TextSourceAttribution(
-                                      'OpenStreetMap contributors',
-                                    ),
-                                  ],
+                                ExpandableAttributionLayer(
+                                  alignment: Alignment.bottomLeft,
+                                  initialExpansionDuration: Duration.zero,
+                                  expandedBuilder: (context) =>
+                                      const Text('© OpenStreetMap contributors'),
                                 ),
                               ],
                             ),
@@ -3250,6 +3307,7 @@ class _MapScreenState extends State<MapScreen>
                                 right: 12,
                                 child: _PlacementBanner(
                                   type: _pendingReportType!,
+                                  outOfZone: _isPlacementOutOfZone,
                                   onCancel: _cancelReportPlacement,
                                   onConfirm: _confirmReportPlacement,
                                 ),
@@ -3718,11 +3776,16 @@ class _ServerStatusDotState extends State<_ServerStatusDot>
 class _PlacementBanner extends StatelessWidget {
   const _PlacementBanner({
     required this.type,
+    required this.outOfZone,
     required this.onCancel,
     required this.onConfirm,
   });
 
   final ReportType type;
+
+  /// Vrai quand l'icône glissée est sortie de la zone autorisée (cercle de
+  /// [kMaxReportDistanceMeters] autour de l'utilisateur).
+  final bool outOfZone;
   final VoidCallback onCancel;
   final VoidCallback onConfirm;
 
@@ -3763,6 +3826,43 @@ class _PlacementBanner extends StatelessWidget {
                 color: StreetPhareTheme.textSecondary,
                 fontSize: 12,
               ),
+            ),
+            const SizedBox(height: 6),
+            // Rappel discret de la zone autorisée (matérialisée sur la carte
+            // par un cercle autour de la position de l'utilisateur).
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  outOfZone
+                      ? Icons.wrong_location_outlined
+                      : Icons.track_changes,
+                  size: 14,
+                  color: outOfZone
+                      ? StreetPhareTheme.danger
+                      : StreetPhareTheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    outOfZone
+                        ? 'Hors zone autorisée : replacez l\'icône dans le '
+                            'cercle (${kMaxReportDistanceMeters.round()} m '
+                            'autour de vous).'
+                        : 'Zone autorisée : cercle de '
+                            '${kMaxReportDistanceMeters.round()} m autour '
+                            'de votre position.',
+                    style: TextStyle(
+                      color: outOfZone
+                          ? StreetPhareTheme.danger
+                          : StreetPhareTheme.textSecondary,
+                      fontSize: 12,
+                      fontWeight:
+                          outOfZone ? FontWeight.w600 : FontWeight.normal,
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             SizedBox(

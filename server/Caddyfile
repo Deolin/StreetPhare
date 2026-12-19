@@ -98,7 +98,7 @@ streetphare.ddns.net {
 
 	# ── OpenTripPlanner (transports en commun) ─────────────────────────
 	# Le moteur OTP écoute sur 127.0.0.1:8080 (conteneur « streetphare-otp »).
-	# Le client Flutter interroge /otp/routers/default/plan.
+	# Le client Flutter interroge /otp/gtfs/v1.
 	handle /otp* {
 		reverse_proxy 127.0.0.1:8080
 	}

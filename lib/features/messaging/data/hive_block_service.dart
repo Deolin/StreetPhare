@@ -133,8 +133,9 @@ class HiveBlockService extends ChangeNotifier {
   List<TempThread> get activeThreads =>
       _threads.where((t) => t.isActive).toList();
 
-  /// Crée un nouveau fil temporaire et y ajoute un participant initial.
-  TempThread createThread({required String initialParticipantId}) {
+  /// Crée un nouveau fil temporaire pour [participantIds]. L'appelant DOIT
+  /// inclure l'ID éphémère local (ex: {selfId, targetId}).
+  TempThread createThread({required Set<String> participantIds}) {
     _pruneExpired();
     final id = _generateThreadId();
     final colorIdx = _threads.length % _kThreadColors.length;
@@ -142,7 +143,7 @@ class HiveBlockService extends ChangeNotifier {
       id: id,
       createdAt: DateTime.now().toUtc(),
       durationMinutes: _threadDurationMinutes,
-      participantIds: {initialParticipantId},
+      participantIds: Set<String>.from(participantIds),
       color: _kThreadColors[colorIdx],
     );
     _threads.add(thread);
@@ -150,7 +151,7 @@ class HiveBlockService extends ChangeNotifier {
     notifyListeners();
     if (kDebugMode) {
       debugPrint('[HiveBlock] Fil temporaire créé : $id '
-          '($_threadDurationMinutes min)');
+          '(${participantIds.length} participant(s), $_threadDurationMinutes min)');
     }
     return thread;
   }
@@ -172,6 +173,54 @@ class HiveBlockService extends ChangeNotifier {
     notifyListeners();
     return updated;
   }
+
+  /// Ajoute plusieurs participants à un fil existant (union).
+  TempThread? addParticipants(String threadId, Iterable<String> ephemeralIds) {
+    _pruneExpired();
+    final idx = _threads.indexWhere((t) => t.id == threadId);
+    if (idx == -1) return null;
+    final updated = _threads[idx].copyWith(
+      participantIds: {..._threads[idx].participantIds, ...ephemeralIds},
+    );
+    _threads[idx] = updated;
+    unawaited(_persistThreads());
+    notifyListeners();
+    return updated;
+  }
+
+  /// Insère (ou fusionne) un fil reçu depuis le réseau. Retourne le fil local.
+  TempThread upsertThread(TempThread incoming) {
+    _pruneExpired();
+    final idx = _threads.indexWhere((t) => t.id == incoming.id);
+    if (idx == -1) {
+      _threads.add(incoming);
+    } else {
+      final old = _threads[idx];
+      final merged = old.copyWith(
+        participantIds: {...old.participantIds, ...incoming.participantIds},
+        label: old.label ?? incoming.label,
+      );
+      _threads[idx] = merged;
+    }
+    unawaited(_persistThreads());
+    notifyListeners();
+    final storedIdx = _threads.indexWhere((t) => t.id == incoming.id);
+    return _threads[storedIdx];
+  }
+
+  /// Retourne le fil actif correspondant à [id], ou null.
+  TempThread? threadById(String id) {
+    _pruneExpired();
+    for (final t in _threads) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  /// Couleur suggérée pour un fil reconstruit sans métadonnées d'origine
+  /// (ex: invitation perdue, message découvert via son `threadId`).
+  int get nextAutoColor =>
+      _kThreadColors[_threads.length % _kThreadColors.length];
 
   /// Retourne le fil actif auquel appartient un utilisateur (ou null).
   TempThread? threadForUser(String ephemeralId) {

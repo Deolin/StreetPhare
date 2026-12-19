@@ -31,7 +31,6 @@ import '../../../core/theme/streetphare_theme.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_version.dart';
 import '../../../network/bootstrap.dart';
-import '../../../services/apk_downloader_service.dart';
 import '../../../services/app_share_service.dart';
 import '../../../services/github_update_service.dart';
 import '../../../services/notification_service.dart';
@@ -1701,7 +1700,7 @@ class _AboutSection extends StatelessWidget {
             final v = vc.isInitialized
                 ? AppVersion.parse('${vc.currentVersion}+${vc.buildNumber}')
                     .label
-                : 'v0.4.0-alpha (Alpha)';
+                : 'v0.5.2-alpha (Alpha)';
             return Text(
               '${strings.aboutVersion} $v — ${strings.aboutLicense} GNU GPL v3',
               style: TextStyle(
@@ -1811,7 +1810,7 @@ class _AboutRow extends StatelessWidget {
     if (vc.isInitialized) {
       return AppVersion.parse('${vc.currentVersion}+${vc.buildNumber}').label;
     }
-    return 'v0.4.0-alpha (Alpha)';
+    return 'v0.5.2-alpha (Alpha)';
   }
 
   final String label;
@@ -2290,7 +2289,7 @@ class _ShareApkSection extends StatelessWidget {
                 description:
                     'L\'APK partagé est celui actuellement installé sur votre '
                     'appareil. Assurez-vous de partager une version à jour et de '
-                    'confiance (v0.4.0-alpha+).',
+                    'confiance (v0.5.2-alpha+).',
                 color: StreetPhareTheme.primary,
                 onSurface: onSurface,
               ),
@@ -2375,13 +2374,10 @@ class _ShareApkSection extends StatelessWidget {
             ),
             onPressed: () async {
               Navigator.of(ctx).pop();
-              final ok = await ApkDownloaderService.instance.shareDownloader();
-              if (!ok && context.mounted) {
-                final apkOk =
-                    await AppShareService.instance.shareApk(context: context);
-                if (!apkOk && context.mounted) {
-                  await AppShareService.instance.shareAppLink(context: context);
-                }
+              final apkOk =
+                  await AppShareService.instance.shareApk(context: context);
+              if (!apkOk && context.mounted) {
+                await AppShareService.instance.shareAppLink(context: context);
               }
             },
           ),

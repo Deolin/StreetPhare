@@ -20,6 +20,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
@@ -31,6 +32,7 @@ import '../../messaging/presentation/hive_messaging_service.dart';
 import '../domain/models/follow_request.dart';
 import '../domain/models/friend_position.dart';
 import '../domain/models/trust_group_member.dart';
+import 'trust_group_photo_store.dart';
 
 /// Types de signaux du groupe de confiance diffusés sur le maillage.
 class TrustSignalKind {
@@ -86,6 +88,10 @@ class TrustGroupService {
   /// consentement quand l'application est au premier plan.
   final ValueNotifier<FollowRequest?> lastIncomingRequest =
       ValueNotifier<FollowRequest?>(null);
+
+  /// Révision incrémentée à chaque changement de photo (profil ou ami) pour
+  /// que l'UI (écran + marqueurs de la carte) se rafraîchisse immédiatement.
+  final ValueNotifier<int> photosRevision = ValueNotifier<int>(0);
 
   /// Charge l'ID fixe et la liste de confiance depuis SharedPreferences.
   Future<void> init() async {
@@ -166,6 +172,8 @@ class TrustGroupService {
   Future<void> removeMember(String fixedId) async {
     members.value = members.value.where((m) => m.fixedId != fixedId).toList();
     _removePosition(fixedId);
+    await TrustGroupPhotoStore.instance.deleteFriendPhotos(fixedId);
+    photosRevision.value++;
     await _persist();
   }
 
@@ -173,6 +181,8 @@ class TrustGroupService {
   Future<void> clearMembers() async {
     members.value = const [];
     positions.value = {};
+    await TrustGroupPhotoStore.instance.deleteAllFriendPhotos();
+    photosRevision.value++;
     await _persist();
   }
 
@@ -189,6 +199,57 @@ class TrustGroupService {
     _myAlias = alias.trim().isEmpty ? 'Ami' : alias.trim();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kMyAlias, _myAlias);
+  }
+
+  /// Définit la photo de profil locale (miniature partagée avec les amis lors
+  /// de l'ajout, sauf si aucune photo n'est définie → avatar par défaut).
+  Future<void> setProfilePhoto(Uint8List bytes) async {
+    await TrustGroupPhotoStore.instance.saveProfilePhoto(bytes);
+    photosRevision.value++;
+    debugPrint('[TrustGroup] photo de profil enregistrée '
+        '(${bytes.length} octets)');
+  }
+
+  /// Supprime la photo de profil (retour à l'avatar par défaut de l'app).
+  Future<void> removeProfilePhoto() async {
+    await TrustGroupPhotoStore.instance.deleteProfilePhoto();
+    photosRevision.value++;
+  }
+
+  /// Définit une photo LOCALE pour un ami (visible uniquement par
+  /// l'utilisateur, jamais partagée).
+  Future<void> setFriendPhoto(String fixedId, Uint8List bytes) async {
+    await TrustGroupPhotoStore.instance.saveLocalFriendPhoto(fixedId, bytes);
+    photosRevision.value++;
+  }
+
+  /// Retire la photo locale d'un ami (revient à la photo partagée ou au
+  /// défaut).
+  Future<void> removeFriendPhoto(String fixedId) async {
+    final f = await TrustGroupPhotoStore.instance.localFriendPhotoFile(fixedId);
+    if (f != null) {
+      await f.delete();
+      photosRevision.value++;
+    }
+  }
+
+  /// Encode la photo de profil en base64 si elle existe, sinon `null`.
+  Future<String?> _profilePhotoBase64() async {
+    final bytes = await TrustGroupPhotoStore.instance.readProfilePhoto();
+    if (bytes == null || bytes.isEmpty) return null;
+    return base64Encode(bytes);
+  }
+
+  /// Enregistre la photo partagée d'un ami (base64) si fournie.
+  Future<void> _storeSharedPhoto(String fixedId, String? photoBase64) async {
+    if (photoBase64 == null || photoBase64.isEmpty) return;
+    try {
+      final bytes = base64Decode(photoBase64);
+      await TrustGroupPhotoStore.instance.saveSharedFriendPhoto(fixedId, bytes);
+      photosRevision.value++;
+    } catch (e) {
+      debugPrint('[TrustGroup] photo partagée invalide : $e');
+    }
   }
 
   /// Retire une position reçue (et purge les obsolètes).
@@ -304,11 +365,16 @@ class TrustGroupService {
     required String fromEphemeralId,
   }) async {
     if (_myFixedId.isEmpty || toEphemeralId.isEmpty) return;
+    // Le demandeur commence immédiatement à diffuser sa position : ainsi, si
+    // l'autre accepte (et suit en retour), il apparaît sans attendre une
+    // activation manuelle du partage ni un redémarrage de l'application.
+    startSharing();
     await _broadcastSignal(TrustSignalKind.followRequest, {
       'fid': _myFixedId,
       'alias': _myAlias,
       'fromEph': fromEphemeralId,
       'toEph': toEphemeralId,
+      'photo': await _profilePhotoBase64(),
     });
   }
 
@@ -320,13 +386,27 @@ class TrustGroupService {
   }) async {
     _removePendingRequest(request.fromFixedId);
     lastIncomingRequest.value = null;
+
+    // Si l'utilisateur suit en retour, on conserve la photo partagée par le
+    // demandeur ; sinon on la purge (aucun membre n'est ajouté).
     if (followBack) {
       await addMember(request.fromAlias, request.fromFixedId);
+    } else {
+      await TrustGroupPhotoStore.instance
+          .deleteSharedFriendPhoto(request.fromFixedId);
+      photosRevision.value++;
     }
+
+    // L'acceptant commence aussi à diffuser sa position : le demandeur doit
+    // pouvoir le voir immédiatement après l'acceptation (sans redémarrage).
+    startSharing();
+
     await _broadcastSignal(TrustSignalKind.followAccept, {
       'fid': _myFixedId,
       'alias': _myAlias,
       'toEph': request.fromEphemeralId,
+      'toFid': request.fromFixedId,
+      'photo': await _profilePhotoBase64(),
     });
   }
 
@@ -334,6 +414,10 @@ class TrustGroupService {
   void declineFollowRequest(FollowRequest request) {
     _removePendingRequest(request.fromFixedId);
     lastIncomingRequest.value = null;
+    // Purge la photo partagée par le demandeur : aucun membre n'est ajouté.
+    unawaited(TrustGroupPhotoStore.instance
+        .deleteSharedFriendPhoto(request.fromFixedId)
+        .then((_) => photosRevision.value++));
   }
 
   /// Traite une demande de suivi reçue : ne la traite que si elle nous est
@@ -359,6 +443,9 @@ class TrustGroupService {
     );
     pendingFollowRequests.value = [...pendingFollowRequests.value, request];
     unawaited(_persistPending());
+
+    // Enregistre la photo de profil partagée par le demandeur (si fournie).
+    unawaited(_storeSharedPhoto(fid, payload['photo'] as String?));
 
     // Premier plan → dialogue de consentement ; arrière-plan → notification.
     if (_isInForeground) {
@@ -400,16 +487,36 @@ class TrustGroupService {
 
   /// Traite une acceptation : ajoute l'acceptant à la liste de confiance
   /// (on suit alors sa position), si la réponse nous est adressée.
+  ///
+  /// Le routage se fait par ID éphémère (`toEph`) OU par ID fixe stable
+  /// (`toFid`) : l'ID fixe permet un ajout réciproque fiable même si l'ID
+  /// éphémère a changé entre l'envoi de la demande et l'acceptation.
   void _handleFollowAccept(Map<String, dynamic> payload) {
     final toEph = (payload['toEph'] as String?) ?? '';
-    if (toEph.isEmpty ||
-        toEph != HiveMessagingService.instance.localEphemeralId) {
+    final toFid = (payload['toFid'] as String?) ?? '';
+    final localEph = HiveMessagingService.instance.localEphemeralId;
+    final addressedToMe = (toEph.isNotEmpty && toEph == localEph) ||
+        (toFid.isNotEmpty && toFid == _myFixedId);
+    if (!addressedToMe) {
       return;
     }
     final fid = (payload['fid'] as String?) ?? '';
     final alias = (payload['alias'] as String?) ?? 'Ami';
     if (fid.isEmpty) return;
+    // Enregistre la photo de profil partagée par l'acceptant.
+    unawaited(_storeSharedPhoto(fid, payload['photo'] as String?));
     unawaited(addMember(alias, fid));
+
+    // Le demandeur partage aussi sa position s'il ne le faisait pas encore :
+    // l'échange devient visible des deux côtés dès l'acceptation.
+    startSharing();
+  }
+
+  /// `true` si cet ami diffuse actuellement sa position (position récente,
+  /// non obsolète). Utilisé pour afficher un indicateur « partage en cours ».
+  bool isFriendSharing(String fixedId) {
+    final p = positions.value[fixedId];
+    return p != null && !p.isStale;
   }
 
   /// Filtre et enregistre une position reçue (uniquement si l'émetteur

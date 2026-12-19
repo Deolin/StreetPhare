@@ -9,7 +9,7 @@
 //
 // NOTE (répertoire de build) : l'outil Flutter cherche l'APK sous
 // `<projet>/build/app/outputs/flutter-apk/`. On redirige donc le buildDir des
-// MODULES LOCAUX (:app, :mini_downloader) vers le dossier partagé `../../build`.
+// MODULES LOCAUX (:app) vers le dossier partagé `../../build`.
 // En revanche, on EXCLUT les plugins Flutter tiers (chargés en sous-projets via
 // `settings.include`, sources dans le Pub Cache — souvent sur un autre lecteur
 // `C:`), car les rediriger provoquait l'erreur Gradle/AGP « this and base files
@@ -28,7 +28,7 @@ val repoRoot: File = rootProject.projectDir.parentFile.canonicalFile
 
 subprojects {
     // Redirige UNIQUEMENT les modules dont la source vit dans ce dépôt
-    // (:app, :mini_downloader). Les plugins Flutter tiers (Pub Cache sur un
+    // (:app). Les plugins Flutter tiers (Pub Cache sur un
     // autre lecteur) conservent leur buildDir par défaut.
     if (project.projectDir.canonicalFile.path.startsWith(repoRoot.path)) {
         val newSubprojectBuildDir: Directory = sharedBuildDir.dir(project.name)

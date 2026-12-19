@@ -242,6 +242,26 @@ class NetworkCoordinator with WidgetsBindingObserver {
       );
     }
 
+    // ── Rejeu du backlog serveur (store-and-forward) ──────────────────────
+    // Le P2PMeshService re-expose les messages récupérés via `welcome` /
+    // `sync_from`. On applique ici les MÊMES branches que pour un message reçu
+    // en direct, afin que les messages P2P Hive (`hive_p2p_message`) — et les
+    // autres événements serveur (`report_*`, validation, trust) — soient bien
+    // routés jusqu'à leur service cible, même quand le pair était hors-ligne
+    // au moment de l'émission.
+    _subs.add(
+      _mesh!.replayedIncoming.listen((raw) {
+        try {
+          _handleIncomingRaw(raw);
+        } catch (e, st) {
+          if (kDebugMode) {
+            debugPrint(
+                '[NetworkCoordinator] erreur replayed incoming: $e\n$st');
+          }
+        }
+      }),
+    );
+
     await _mesh!.start();
 
     // Tâches périodiques : purge TTL et tentative d'upload.
@@ -637,8 +657,19 @@ class NetworkCoordinator with WidgetsBindingObserver {
         }
       }
 
-      // ── Groupe de confiance (positions privées + rotation d'ID) ──────────
-      if (kind == 'trust_position' || kind == 'trust_rotate') {
+      // ── Fils temporaires (invitations + ajouts de participants) ────────
+      if (kind == ThreadSignalKind.invite ||
+          kind == ThreadSignalKind.participants) {
+        HiveMessagingService.instance.handleIncomingThreadSync(json);
+        return;
+      }
+
+      // ── Groupe de confiance (positions privées, rotation d'ID + demandes
+      // de suivi / acceptations) ──────────────────────────────────────────
+      if (kind == TrustSignalKind.position ||
+          kind == TrustSignalKind.rotate ||
+          kind == TrustSignalKind.followRequest ||
+          kind == TrustSignalKind.followAccept) {
         TrustGroupService.instance.handleIncoming(json);
         return;
       }
@@ -762,6 +793,29 @@ class NetworkCoordinator with WidgetsBindingObserver {
       if (kDebugMode) {
         debugPrint('[NetworkCoordinator] échec broadcast trust $kind : '
             '$e\n$st');
+      }
+    }
+  }
+
+  /// Diffuse un signal de synchronisation de fil temporaire (invitation /
+  /// ajout de participant) sur le maillage P2P LOCAL (BLE / Wi-Fi Direct).
+  Future<void> broadcastThreadSignal(
+    Map<String, dynamic> payload, {
+    required String kind,
+  }) async {
+    if (_mesh == null) return;
+    final wrapper = <String, dynamic>{
+      'kind': kind,
+      'payload': payload,
+      'ts': DateTime.now().toUtc().toIso8601String(),
+      'sender_id': _ephemeralUserId,
+    };
+    try {
+      await _mesh!.broadcastRawJsonLocal(wrapper);
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint(
+            '[NetworkCoordinator] échec broadcast thread $kind : $e\n$st');
       }
     }
   }

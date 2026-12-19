@@ -105,6 +105,7 @@ class RouteResultSheet extends StatefulWidget {
     super.key,
     required this.routes,
     this.onRequestAlternatives,
+    this.warnings = const [],
   });
 
   /// Liste des itinéraires (le premier = recommandé, les suivants = alternatives
@@ -116,14 +117,20 @@ class RouteResultSheet extends StatefulWidget {
   /// Si null, les alternatives de [routes] sont affichées directement.
   final AlternativesLoader? onRequestAlternatives;
 
+  /// Avertissements non bloquants à afficher (ex : transports en commun
+  /// indisponibles → itinéraire piéton de repli, réseau local partiel…).
+  final List<String> warnings;
+
   /// Affiche la feuille d'ancrage modale.
   ///
   /// [routes] : itinéraires pré-calculés (ou [primary only]).
   /// [onRequestAlternatives] : callback JIT pour les alternatives.
+  /// [warnings] : avertissements non bloquants à afficher en bannière.
   static Future<RouteResult?> show(
     BuildContext context, {
     required List<RouteResult> routes,
     AlternativesLoader? onRequestAlternatives,
+    List<String> warnings = const [],
   }) {
     return showModalBottomSheet<RouteResult>(
       context: context,
@@ -132,6 +139,7 @@ class RouteResultSheet extends StatefulWidget {
       builder: (_) => RouteResultSheet(
         routes: routes,
         onRequestAlternatives: onRequestAlternatives,
+        warnings: warnings,
       ),
     );
   }
@@ -243,6 +251,12 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
             ),
             const SizedBox(height: 8),
 
+            // ── Avertissements non bloquants ─────────────────────────────
+            if (widget.warnings.isNotEmpty) ...[
+              _WarningsBanner(warnings: widget.warnings),
+              const SizedBox(height: 8),
+            ],
+
             // ── Mini-carte ───────────────────────────────────────────────
             _MiniRouteMap(route: _selected ?? recommended),
             const SizedBox(height: 12),
@@ -315,6 +329,15 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
               ),
 
             const SizedBox(height: 12),
+
+            // ── Détail des tronçons TC (lignes, arrêts, horaires) ────────
+            if ((_selected ?? recommended).transitLegs.isNotEmpty) ...[
+              _TransitLegsList(
+                legs: (_selected ?? recommended).transitLegs,
+                strings: s,
+              ),
+              const SizedBox(height: 12),
+            ],
 
             // ── Bouton "Accepter" ─────────────────────────────────────────
             SizedBox(
@@ -482,6 +505,184 @@ class _RouteTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// _WarningsBanner
+// ══════════════════════════════════════════════════════════════════════════════
+
+/// Bannière d'avertissements non bloquants (repli TC → piéton, réseau
+/// local partiel, zone de danger…).
+class _WarningsBanner extends StatelessWidget {
+  const _WarningsBanner({required this.warnings});
+
+  final List<String> warnings;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFB300).withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFFB300).withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final w in warnings)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline,
+                      size: 15, color: Color(0xFFFFB300)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      w,
+                      style: TextStyle(
+                        color: StreetPhareTheme.textPrimary,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// _TransitLegsList
+// ══════════════════════════════════════════════════════════════════════════════
+
+/// Détail étape par étape d'un itinéraire TC : marche d'accès, lignes
+/// empruntées (direction, arrêts, horaires).
+class _TransitLegsList extends StatelessWidget {
+  const _TransitLegsList({required this.legs, required this.strings});
+
+  final List<RouteTransitLeg> legs;
+  final AppStrings strings;
+
+  static IconData _iconFor(String mode, bool isWalk) {
+    if (isWalk) return Icons.directions_walk;
+    switch (mode) {
+      case 'BUS':
+        return Icons.directions_bus;
+      case 'TRAM':
+        return Icons.tram;
+      case 'RAIL':
+      case 'TRAIN':
+        return Icons.train;
+      case 'SUBWAY':
+        return Icons.subway;
+      case 'FERRY':
+        return Icons.directions_boat;
+      default:
+        return Icons.directions_transit;
+    }
+  }
+
+  static Color? _colorFor(String? hex) {
+    if (hex == null || hex.isEmpty) return null;
+    final cleaned = hex.replaceAll('#', '');
+    if (cleaned.length != 6) return null;
+    final rgb = int.tryParse(cleaned, radix: 16);
+    if (rgb == null) return null;
+    return Color.fromARGB(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+  }
+
+  String _title(RouteTransitLeg leg) {
+    if (leg.isWalk) return strings.transitWalkLeg;
+    final parts = <String>[];
+    final line = leg.lineName;
+    if (line != null && line.isNotEmpty) {
+      parts.add('${strings.transitLine} $line');
+    }
+    final agency = leg.agencyName;
+    if (agency != null && agency.isNotEmpty) parts.add(agency);
+    return parts.isEmpty ? strings.transitLine : parts.join(' · ');
+  }
+
+  String _subtitle(RouteTransitLeg leg) {
+    final parts = <String>[];
+    if (!leg.isWalk && leg.headsign != null && leg.headsign!.isNotEmpty) {
+      parts.add('${strings.transitTowards} ${leg.headsign}');
+    }
+    if (leg.stopCount > 0) {
+      parts.add('${leg.stopCount} ${strings.transitStopsCount}');
+    } else if (leg.isWalk && leg.durationLabel.isNotEmpty) {
+      parts.add(leg.durationLabel);
+    }
+    final dep = leg.formatClock(leg.departure);
+    final arr = leg.formatClock(leg.arrival);
+    if (dep.isNotEmpty && arr.isNotEmpty) parts.add('$dep → $arr');
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (legs.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final leg in legs)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                Builder(
+                  builder: (_) {
+                    final color =
+                        _colorFor(leg.colorHex) ?? StreetPhareTheme.primary;
+                    return Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.18),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(_iconFor(leg.mode, leg.isWalk),
+                          size: 16, color: color),
+                    );
+                  },
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _title(leg),
+                        style: TextStyle(
+                          color: StreetPhareTheme.textPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (_subtitle(leg).isNotEmpty)
+                        Text(
+                          _subtitle(leg),
+                          style: TextStyle(
+                            color: StreetPhareTheme.textSecondary,
+                            fontSize: 11,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

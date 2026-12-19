@@ -71,6 +71,10 @@
 		<string>fetch</string>
 		<string>processing</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>StreetPhare utilise l'appareil photo pour choisir une photo de profil ou la miniature d'un ami.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>StreetPhare accède à vos photos pour choisir une photo de profil ou la miniature d'un ami.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>StreetPhare utilise votre position pour vous alerter des dangers à proximité, même en arrière-plan.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

@@ -271,6 +271,10 @@ class AppStrings {
         routeOsmAndSuccess:
             'Itinéraire calculé via OSM — affiché sur la carte.',
         routeOsmAndError: 'Impossible de lancer OsmAnd.',
+        transitWalkLeg: 'Marche',
+        transitLine: 'Ligne',
+        transitTowards: 'vers',
+        transitStopsCount: 'arrêts',
         searchTitle: 'Rechercher',
         searchHint: 'Rechercher un lieu, un événement…',
         searchNoResult: 'Aucun résultat trouvé',
@@ -600,6 +604,10 @@ class AppStrings {
         routeOsmAndSuccess:
             'Itinerary calculated via OSM — displayed on the map.',
         routeOsmAndError: 'Impossible to launch OsmAnd.',
+        transitWalkLeg: 'Walk',
+        transitLine: 'Line',
+        transitTowards: 'towards',
+        transitStopsCount: 'stops',
         searchTitle: 'Search',
         searchHint: 'Search for a place, event…',
         searchNoResult: 'No results found',
@@ -935,6 +943,10 @@ class AppStrings {
         routeRisk: 'risico',
         routeOsmAndSuccess: 'Route berekend via OSM — weergegeven op de kaart.',
         routeOsmAndError: 'Onmogelijk om OsmAnd te starten.',
+        transitWalkLeg: 'Wandelen',
+        transitLine: 'Lijn',
+        transitTowards: 'richting',
+        transitStopsCount: 'haltes',
         searchTitle: 'Zoeken',
         searchHint: 'Zoek naar een plaats, evenement…',
         searchNoResult: 'Geen resultaten gevonden',
@@ -1278,6 +1290,10 @@ class AppStrings {
         routeOsmAndSuccess:
             'Route über OSM berechnet — auf der Karte angezeigt.',
         routeOsmAndError: 'OsmAnd konnte nicht gestartet werden.',
+        transitWalkLeg: 'Fußweg',
+        transitLine: 'Linie',
+        transitTowards: 'Richtung',
+        transitStopsCount: 'Haltestellen',
         searchTitle: 'Suche',
         searchHint: 'Suche nach einem Ort, einer Veranstaltung…',
         searchNoResult: 'Keine Ergebnisse gefunden',
@@ -1563,6 +1579,10 @@ class AppStrings {
     required this.routeRisk,
     required this.routeOsmAndSuccess,
     required this.routeOsmAndError,
+    required this.transitWalkLeg,
+    required this.transitLine,
+    required this.transitTowards,
+    required this.transitStopsCount,
     required this.searchTitle,
     required this.searchHint,
     required this.searchNoResult,
@@ -1874,6 +1894,10 @@ class AppStrings {
   final String routeRisk;
   final String routeOsmAndSuccess;
   final String routeOsmAndError;
+  final String transitWalkLeg;
+  final String transitLine;
+  final String transitTowards;
+  final String transitStopsCount;
 
   // Recherche
   final String searchTitle;

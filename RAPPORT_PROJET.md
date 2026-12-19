@@ -54,8 +54,7 @@ StreetPhare/
 │   ├── debug/                   # ClientDebugLogger (génère logs/CLIENT_DEBUG.md)
 │   └── l10n/                    # Fichiers ARB générés (4 langues)
 ├── android/                     # Natif Android (Kotlin, GraphHopper embarqué)
-│   ├── app/                     #   MainActivity, OsmAndBridgePlugin (GraphHopper)
-│   └── mini_downloader/         #   Mini-installeur APK P2P (~80 ko)
+│   └── app/                     #   MainActivity, OsmAndBridgePlugin (GraphHopper)
 ├── ios/ linux/ macos/ windows/  # Plateformes supplémentaires
 ├── web/                         # Build web Flutter (favicon + manifest + icons)
 ├── web_vitrine/                 # Site vitrine statique (HTML/CSS/JS, 4 langues)

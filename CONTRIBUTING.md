@@ -65,7 +65,7 @@ Règles de placement :
 ### Stack technique
 
 | Couche | Technologie |
-|---|---|
+| --- | --- |
 | Client | Flutter / Dart (SDK ≥ 3.6.0) |
 | Cartographie | `flutter_map` + `latlong2` (tuiles OSM, cache hors-ligne) |
 | Routage | GraphHopper 7.0 embarqué (Android) + A*/Dijkstra/SPG (Dart) + OsmAnd |
@@ -165,7 +165,7 @@ node scripts/sync_branding.js --check   # cohérence du branding (le cas échéa
 Le dépôt utilise des branches **par plateforme/domaine** :
 
 | Branche | Usage |
-|---|---|
+| --- | --- |
 | `main` | branche principale (CI globale) |
 | `admin` | fonctionnalités d'administration |
 | `android` / `ios` / `windows` | builds spécifiques à la plateforme |
@@ -201,7 +201,7 @@ l'application (`GithubUpdateService`). N'utilisez **pas** d'autre format.
 Workflows GitHub Actions :
 
 | Workflow | Déclencheur | Rôle |
-|---|---|---|
+| --- | --- | --- |
 | `ci.yml` | push/PR sur `main` | analyse, tests, format, branding |
 | `buildAndroid.yml` / `buildIOS.yml` / `buildWindows.yml` / `buildServer.yml` | push/PR sur la branche dédiée | builds par plateforme |
 | `release.yml` | tag `v*` (ou manuel) | construit les exécutables **et** crée la release GitHub |
@@ -297,6 +297,3 @@ force `compileSdk/targetSdk 36` en CI. Ne supprimez pas ce patch.
 
 StreetPhare est distribué sous **GPLv3** (voir [`LICENSE`](LICENSE)). En
 contribuant, vous acceptez que vos contributions soient placées sous cette licence.
-
-
-

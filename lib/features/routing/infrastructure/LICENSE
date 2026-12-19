@@ -60,8 +60,12 @@ Licensed under the BSD 2-Clause License.
 
     https://github.com/Project-OSRM/osrm-backend/blob/master/LICENSE
 
-L'API publique utilisée en fallback (router.project-osrm.org) est fournie
-par Project OSRM pour usage non-commercial.
+L'API publique utilisée en fallback est opérée par la FOSSGIS
+(https://routing.openstreetmap.de — instances `routed-foot`, `routed-bike`,
+`routed-car`, usage non-commercial, 1 requête/seconde max, User-Agent
+identifiant requis). L'attribution « © OpenStreetMap contributors » est
+affichée dans l'application. Le démo `router.project-osrm.org` n'est PAS
+utilisé : son instance unique ignore le profil demandé.
 
 ────────────────────────────────────────────────────────────────────────────────
 4. OSMAND (PROTOCOLE D'URL) — Mode External Launch

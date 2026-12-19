@@ -58,8 +58,13 @@ enum CascadeStep {
   osmand, // OsmAnd / OSRM public (dernier recours)
 }
 
-/// Timeout court pour le niveau 1 (serveur StreetPhare) de la cascade.
-const Duration kServerRouteTimeout = Duration(seconds: 2);
+/// Timeout du niveau 1 (serveur StreetPhare) de la cascade.
+///
+/// Généralement < 100 ms (graphe statique), mais un premier appel hors de
+/// cette zone déclenche côté serveur le téléchargement Overpass + la
+/// construction du graphe des tuiles nécessaires (quelques secondes) ; les
+/// appels suivants utilisent le cache disque (30 jours sans utilisation).
+const Duration kServerRouteTimeout = Duration(seconds: 15);
 
 /// Moteur de routage central.
 class RoutingEngine {
@@ -116,6 +121,52 @@ class RoutingEngine {
   bool isRegionLoaded(String regionId) =>
       _state == EngineState.ready && _loadedRegionId == regionId;
 
+  /// Seuil (m) de distance à vol d'oiseau en dessous duquel on ne suspecte
+  /// jamais un détour : un trajet court peut légitimement zigzaguer.
+  static const double _kDetourCheckMinStraightMeters = 1200.0;
+
+  /// Ratio maximal polyligne / ligne droite jugé plausible pour un trajet
+  /// long servi par un moteur local (réseau Fleurus limité).
+  ///
+  /// Au-delà, le tracé est presque certainement un détour « en arc » dû au
+  /// réseau tronqué (l'extrait OSM s'arrête aux limites de la bbox : les
+  /// routes de liaison sortent de l'extrait) : on préfère alors le moteur
+  /// réseau (OSRM FOSSGIS, données OSM complètes).
+  static const double _kMaxPlausibleDetourRatio = 1.8;
+
+  /// Vrai si le tracé [points] est un détour manifestement excessif entre
+  /// [start] et [end] — typiquement un itinéraire « en arc » contournant
+  /// une zone absente du graphe local.
+  @visibleForTesting
+  static bool hasSuspiciousDetour({
+    required LatLng start,
+    required LatLng end,
+    required List<LatLng> points,
+  }) {
+    if (points.length < 2) return false;
+    const distance = Distance();
+    final straight = distance(start, end);
+    if (straight < _kDetourCheckMinStraightMeters) return false;
+    double polyline = 0;
+    for (int i = 1; i < points.length; i++) {
+      polyline += distance(points[i - 1], points[i]);
+    }
+    return polyline > straight * _kMaxPlausibleDetourRatio;
+  }
+
+  static bool _candidateIsSuspicious(
+    LatLng start,
+    LatLng end,
+    RouteComputeResult result,
+  ) {
+    if (result.routes.isEmpty) return false;
+    return hasSuspiciousDetour(
+      start: start,
+      end: end,
+      points: result.routes.first.points,
+    );
+  }
+
   // ── Calcul d'itinéraire avec cascade ──────────────────────────────────
 
   /// Calcule un itinéraire via la cascade de connectivité unifiée :
@@ -146,6 +197,24 @@ class RoutingEngine {
         ? avoidPoints
         : _collectDangerPoints(avoidFilters);
 
+    // Avertissements accumulés pendant la cascade (ex : repli TC → piéton).
+    final cascadeWarnings = <String>[];
+
+    /// Ajoute les avertissements de cascade au résultat avant de le renvoyer.
+    RouteComputeResult withWarnings(RouteComputeResult r) {
+      if (cascadeWarnings.isEmpty) return r;
+      return RouteComputeResult(
+        routes: r.routes,
+        source: r.source,
+        errorMessage: r.errorMessage,
+        warnings: [...r.warnings, ...cascadeWarnings],
+      );
+    }
+
+    // Tracé local « en arc » (détour excessif) conservé en secours si le
+    // moteur réseau (OSRM) échoue (ex : hors-ligne).
+    RouteComputeResult? suspiciousCandidate;
+
     // ── TRANSIT : OpenTripPlanner (moteur serveur des transports en commun) ──
     // OTP est le moteur dédié aux trajets multi-paliers (marche + TC). S'il
     // échoue, on retombe sur la cascade ci-dessous (repli piéton de
@@ -162,17 +231,31 @@ class RoutingEngine {
             debugPrint(
                 '[RoutingEngine] ✅ OTP → ${otpRoutes.length} itinéraire(s)');
           }
-          return _applyRiskScore(
+          // OTP peut ne proposer que la marche (trajet court, pas de service
+          // TC à cette heure…) : on le signale sans masquer le tracé.
+          final hasAnyTransit = otpRoutes.any((r) => r.hasTransit);
+          return withWarnings(_applyRiskScore(
             RouteComputeResult(
               routes: otpRoutes,
               source: 'server',
+              warnings: hasAnyTransit
+                  ? const []
+                  : const [
+                      'Aucun trajet en transports en commun trouvé : '
+                          'itinéraire piéton proposé.'
+                    ],
             ),
             dangerPoints,
-          );
+          ));
         }
       } catch (e) {
         if (kDebugMode) debugPrint('[RoutingEngine] OTP failed: $e');
       }
+      if (kDebugMode) {
+        debugPrint('[RoutingEngine] ⚠ OTP indisponible → repli piéton');
+      }
+      cascadeWarnings.add(
+          'Transports en commun indisponibles : itinéraire piéton de repli.');
     }
 
     // ── NIVEAU 1 : SERVEUR StreetPhare (Dijkstra embarqué) ────────────────
@@ -186,15 +269,27 @@ class RoutingEngine {
         timeout: kServerRouteTimeout,
       );
       if (serverRoutes.isNotEmpty) {
-        onCascadeStep?.call(CascadeStep.server);
-        if (kDebugMode) {
-          debugPrint('[RoutingEngine] ✅ Serveur StreetPhare → '
-              '${serverRoutes.first.points.length} points');
-        }
-        return _applyRiskScore(
+        final candidate = _applyRiskScore(
           RouteComputeResult(routes: serverRoutes, source: 'server'),
           dangerPoints,
         );
+        if (!_candidateIsSuspicious(start, end, candidate)) {
+          onCascadeStep?.call(CascadeStep.server);
+          if (kDebugMode) {
+            debugPrint('[RoutingEngine] ✅ Serveur StreetPhare → '
+                '${serverRoutes.first.points.length} points');
+          }
+          return withWarnings(candidate);
+        }
+        // Détour « en arc » : le réseau Fleurus est coupé aux limites de
+        // l'extrait OSM. On garde ce tracé en secours mais on poursuit vers
+        // le moteur réseau (données OSM complètes).
+        suspiciousCandidate ??= candidate;
+        if (kDebugMode) {
+          debugPrint('[RoutingEngine] ⚠ Tracé serveur en « arc » '
+              '(détour > $_kMaxPlausibleDetourRatio× la ligne droite) '
+              '→ moteur réseau');
+        }
       }
     } catch (e) {
       if (kDebugMode) debugPrint('[RoutingEngine] Serveur StreetPhare: $e');
@@ -223,12 +318,20 @@ class RoutingEngine {
           ),
         );
         if (result.success) {
-          onCascadeStep?.call(CascadeStep.local);
-          if (kDebugMode) {
-            debugPrint('[RoutingEngine] ✅ SPG (${result.nodesExplored} nœuds, '
-                '${result.totalDistanceMeters.round()} m)');
+          final candidate =
+              _applyRiskScore(_toRouteComputeResult(result), dangerPoints);
+          if (!_candidateIsSuspicious(start, end, candidate)) {
+            onCascadeStep?.call(CascadeStep.local);
+            if (kDebugMode) {
+              debugPrint('[RoutingEngine] ✅ SPG (${result.nodesExplored} nœuds, '
+                  '${result.totalDistanceMeters.round()} m)');
+            }
+            return withWarnings(candidate);
           }
-          return _applyRiskScore(_toRouteComputeResult(result), dangerPoints);
+          suspiciousCandidate ??= candidate;
+          if (kDebugMode) {
+            debugPrint('[RoutingEngine] ⚠ Tracé SPG en « arc » → moteur réseau');
+          }
         }
       } catch (e) {
         if (kDebugMode) debugPrint('[RoutingEngine] SPG failed: $e');
@@ -252,14 +355,22 @@ class RoutingEngine {
               .toList(),
         );
         if (!nativeResult.isEmpty) {
-          onCascadeStep?.call(CascadeStep.local);
-          return _applyRiskScore(
+          final candidate = _applyRiskScore(
             RouteComputeResult(
               routes: nativeResult.routes,
               source: 'local',
             ),
             dangerPoints,
           );
+          if (!_candidateIsSuspicious(start, end, candidate)) {
+            onCascadeStep?.call(CascadeStep.local);
+            return withWarnings(candidate);
+          }
+          suspiciousCandidate ??= candidate;
+          if (kDebugMode) {
+            debugPrint(
+                '[RoutingEngine] ⚠ Tracé GraphHopper en « arc » → moteur réseau');
+          }
         }
       } catch (e) {
         if (kDebugMode) debugPrint('[RoutingEngine] Native failed: $e');
@@ -276,21 +387,31 @@ class RoutingEngine {
       );
       if (osrmRoutes.isNotEmpty) {
         onCascadeStep?.call(CascadeStep.osmand);
-        return _applyRiskScore(
+        return withWarnings(_applyRiskScore(
           RouteComputeResult(routes: osrmRoutes, source: 'osmand'),
           dangerPoints,
-        );
+        ));
       }
     } catch (e) {
       if (kDebugMode) debugPrint('[RoutingEngine] OSRM failed: $e');
     }
 
+    // ── SECOURS HORS-LIGNE ───────────────────────────────────────────────
+    // Le moteur réseau n'a pas répondu : on renvoie le tracé local (même
+    // suspect) plutôt qu'un échec total, en signalant son approximation.
+    if (suspiciousCandidate != null) {
+      cascadeWarnings.add(
+          'Itinéraire calculé sur un réseau local partiel : le tracé peut être approximatif.');
+      return withWarnings(suspiciousCandidate);
+    }
+
     // ── ÉCHEC TOTAL ─────────────────────────────────────────────────────
-    return const RouteComputeResult(
-      routes: [],
+    return RouteComputeResult(
+      routes: const [],
       source: 'all_failed',
       errorMessage: 'Aucun moteur de routage disponible. '
           'Vérifiez la connexion réseau ou les fichiers de carte.',
+      warnings: cascadeWarnings,
     );
   }
 

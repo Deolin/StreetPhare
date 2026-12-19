@@ -24,6 +24,7 @@ import '../features/messaging/domain/models/hive_message.dart';
 
 const int _kPersistentNotifId = 1001;
 const int _kIsolationNotifId = 1002;
+const int _kBackgroundStopNotifId = 1003;
 const int _kAlertNotifBaseId = 2000;
 const int _kMessageNotifBaseId = 3000;
 
@@ -35,6 +36,7 @@ const String _kAlertChannelId = 'streetphare_alerts';
 const String _kPersistentChannelId = 'streetphare_persistent';
 const String _kMessagesChannelId = 'messages_channel';
 const String _kIsolationChannelId = 'streetphare_isolation';
+const String _kBackgroundStopChannelId = 'streetphare_background_warning';
 
 // ============================================================================
 // NotificationService
@@ -375,6 +377,65 @@ class NotificationService {
 
   Future<void> dismissPersistentNotification() async {
     await _plugin.cancel(id: _kPersistentNotifId);
+  }
+
+  // --------------------------------------------------------------------------
+  // Avertissement « surveillance interrompue » (service arrière-plan inactif)
+  // --------------------------------------------------------------------------
+
+  /// Affiche une notification d'alerte quand StreetPhare passe en arrière-plan
+  /// alors que le service de surveillance continue n'est pas actif : la
+  /// surveillance s'arrête et l'utilisateur risque de ne plus recevoir
+  /// d'alertes tant qu'il n'a pas rouvert l'application.
+  ///
+  /// Importance haute pour apparaître en bannière (heads-up) au moment où
+  /// l'utilisateur change d'application ou revient à l'écran d'accueil.
+  Future<void> showBackgroundStopWarning() async {
+    if (!_initialized) await init();
+    if (kIsWeb || !(io.Platform.isAndroid || io.Platform.isIOS)) return;
+
+    const androidDetails = AndroidNotificationDetails(
+      _kBackgroundStopChannelId,
+      'Surveillance interrompue',
+      channelDescription:
+          "Avertit que la surveillance s'arrête quand StreetPhare passe en "
+          'arrière-plan sans service de surveillance actif.',
+      importance: Importance.high,
+      priority: Priority.high,
+      color: Color(0xFFFFB300),
+      autoCancel: true,
+      category: AndroidNotificationCategory.status,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: false,
+      presentSound: true,
+    );
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: iosDetails,
+    );
+
+    await _plugin.show(
+      id: _kBackgroundStopNotifId,
+      title: '⚠️ Surveillance interrompue',
+      body: 'StreetPhare est en arrière-plan sans surveillance active : vous '
+          'ne recevrez plus d\'alertes. Activez la surveillance en '
+          'arrière-plan dans les réglages pour rester prévenu(e).',
+      notificationDetails: details,
+      payload: 'background_stop_warning',
+    );
+
+    if (kDebugMode) {
+      debugPrint('[NotificationService] avertissement surveillance interrompue');
+    }
+  }
+
+  /// Retire l'avertissement « surveillance interrompue » (retour au premier
+  /// plan ou nouvel avertissement à venir).
+  Future<void> dismissBackgroundStopWarning() async {
+    if (!_initialized) await init();
+    await _plugin.cancel(id: _kBackgroundStopNotifId);
   }
 
   // --------------------------------------------------------------------------

@@ -12,6 +12,7 @@ const sync = require('../sync');
 const runtimeConfig = require('../runtimeConfig');
 const { broadcast, broadcastToAll } = require('../services/broadcast');
 const { routingEngine } = require('../services/routing');
+const { tileRouting } = require('../services/tileRouting');
 const { authenticateToken, requireRole, requireScout, requireSuperAdmin, canManageRoleMiddleware } = require('../middleware/auth');
 const scoutService = require('../auth/scoutService');
 const eventAdminService = require('../auth/eventAdminService');
@@ -1340,10 +1341,17 @@ function parseAvoidPoints(raw) {
     .filter(Boolean);
 }
 
-/// GET /api/route — Calcule un itinéraire piéton via le moteur local Dijkstra.
-/// Query: ?fromLat=..&fromLon=..&toLat=..&toLon=..
+/// GET /api/route — Calcule un itinéraire (piéton ou voiture).
+///
+/// Ordre :
+///   1. Graphe statique pré-chargé (Fleurus) — instantané, hors-ligne ;
+///   2. Tuiles OSM dynamiques (monde entier) — téléchargées à la demande
+///      via Overpass, graphes mis en cache jusqu'à 30 jours sans usage.
+///   3. Sinon 404 → le client bascule sur OSRM (FOSSGIS).
+///
+/// Query: ?fromLat=..&fromLon=..&toLat=..&toLon=..&profile=foot|car
 ///        &avoid=lat,lon[,radius[,weight]]|...   (zones de danger à pénaliser)
-router.get('/route', (req, res) => {
+router.get('/route', async (req, res) => {
   const { fromLat, fromLon, toLat, toLon, profile } = req.query;
   const lat1 = parseFloat(fromLat);
   const lon1 = parseFloat(fromLon);
@@ -1364,9 +1372,41 @@ router.get('/route', (req, res) => {
   const isCar = requestedProfile === 'car';
 
   try {
-    const r = routingEngine.route(
-      lat1, lon1, lat2, lon2, avoidPoints, requestedProfile,
-    );
+    // ── 1) Graphe statique pré-chargé (Fleurus, si présent) ──────────────
+    let r = null;
+    try {
+      r = routingEngine.route(
+        lat1, lon1, lat2, lon2, avoidPoints, requestedProfile,
+      );
+    } catch (e) {
+      // Graphe statique absent (ex : déploiement sans données Fleurus) :
+      // on enchaîne sur les tuiles dynamiques sans renvoyer d'erreur.
+      console.warn('[API] /route graphe statique indisponible :', e.message);
+    }
+    let source = 'streetphare_server';
+    let tilesUsed = 0;
+
+    // ── 2) Tuiles OSM dynamiques (monde entier) ──────────────────────────
+    if (!r) {
+      try {
+        r = await tileRouting.route({
+          fromLat: lat1,
+          fromLon: lon1,
+          toLat: lat2,
+          toLon: lon2,
+          avoidPoints,
+          profile: requestedProfile,
+        });
+        if (r) {
+          source = 'streetphare_dynamic';
+          const stats = tileRouting.lastRouteTiles || [];
+          tilesUsed = stats.length;
+        }
+      } catch (e) {
+        console.warn('[API] /route tuiles dynamiques :', e.message);
+      }
+    }
+
     if (!r) {
       return res.status(404).json({
         error: 'Aucun itinéraire trouvé dans la zone couverte',
@@ -1374,7 +1414,8 @@ router.get('/route', (req, res) => {
       });
     }
     res.json({
-      source: 'streetphare_server',
+      source,
+      tilesUsed,
       routes: [
         {
           id: 'sp_server_0',
@@ -1390,6 +1431,17 @@ router.get('/route', (req, res) => {
   } catch (e) {
     console.error('[API] /route erreur :', e.message);
     res.status(500).json({ error: e.message, routes: [] });
+  }
+});
+
+/// GET /api/route/cache — Diagnostic du cache de tuiles de routage
+/// (tuiles en cache, dernière utilisation, expiration à 30 jours).
+router.get('/route/cache', async (_req, res) => {
+  try {
+    const stats = await tileRouting.getStats();
+    res.json({ success: true, ...stats });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
   }
 });
 

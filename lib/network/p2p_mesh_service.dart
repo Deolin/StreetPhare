@@ -152,6 +152,14 @@ class P2PMeshService {
   Stream<Map<String, dynamic>> get panicSignals =>
       _panicSignalController.stream;
 
+  /// Stream des messages rejoués depuis le backlog serveur (`welcome` /
+  /// `sync_from`). Permet au [NetworkCoordinator] d'appliquer EXACTEMENT les
+  /// mêmes branches que pour un message reçu en direct (`hive_p2p_message`,
+  /// `report_*`, `validation_requested`, `trust_*`), sans que le
+  /// [P2PMeshService] ne dépende de la couche `features/`.
+  final _replayedIncomingController = StreamController<String>.broadcast();
+  Stream<String> get replayedIncoming => _replayedIncomingController.stream;
+
   final Map<String, MeshPeer> _peers = {};
   Timer? _gossipTimer;
   Timer? _discoveryTimer;
@@ -504,6 +512,15 @@ class P2PMeshService {
         final inner = json['d'];
         if (inner is Map<String, dynamic>) {
           _processIncomingMap(inner);
+          // Réémet le contenu applicatif vers le NetworkCoordinator afin
+          // qu'il applique ses propres branches (`trust_*`,
+          // `hive_p2p_message`, `report_*`…) même quand le message transite
+          // par une enveloppe fiable (Store-and-Forward via l'outbox locale),
+          // sans quoi les positions de confiance / messages reçus après
+          // reconnexion des pairs étaient perdus.
+          if (!_replayedIncomingController.isClosed) {
+            _replayedIncomingController.add(jsonEncode(inner));
+          }
         }
         return;
       }
@@ -744,12 +761,20 @@ class P2PMeshService {
       if (data is! Map<String, dynamic>) continue;
       // Évite toute boucle infinie (un `welcome` en backlog est ignoré).
       if (data['kind'] == 'welcome') continue;
+      final rawData = jsonEncode(data);
       try {
-        _processIncomingMessage(jsonEncode(data));
+        _processIncomingMessage(rawData);
       } catch (e) {
         if (kDebugMode) {
           debugPrint('[P2PMeshService] welcome replay error: $e');
         }
+      }
+      // Réémet aussi vers `replayedIncoming` pour que le NetworkCoordinator
+      // applique les branches qu'il gère (`hive_p2p_message`, `report_*`,
+      // `validation_requested`, `trust_*`). Sans ce second routage, les
+      // messages P2P récupérés via le store-and-forward serveur étaient perdus.
+      if (!_replayedIncomingController.isClosed) {
+        _replayedIncomingController.add(rawData);
       }
     }
 

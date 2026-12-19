@@ -203,28 +203,51 @@ router.post('/chat/send', authenticateToken, requirePermission('chatModerate'), 
     const { text, groupId, zone } = req.body || {};
     if (!text || !String(text).trim()) return res.status(400).json({ error: 'text requis' });
     const content = String(text).trim();
+    const sentAt = new Date().toISOString();
+
+    // Identifiant stable du message Hive (UUID), partagé entre la diffusion
+    // temps réel et le store-and-forward : le client Flutter déduplique ainsi
+    // correctement un message reçu à la fois en direct et via le backlog.
+    const messageId = require('uuid').v4();
+
+    // Payload au format HiveMessage (consommé par l'app Flutter).
+    const hivePayload = {
+      id: messageId,
+      sender: 'admin',
+      content,
+      type: 'admin',
+      sentAt,
+      isAdmin: true,
+      threadId: groupId || null,
+      zone: zone || null,
+    };
+
+    // Stocké sous forme d'enveloppe `hive_p2p_message` rejouable. Jusqu'ici le
+    // message était stocké en `kind: 'admin_message'` avec un `data` sans
+    // `kind` ni `payload` : un pair hors-ligne ne pouvait donc jamais le
+    // récupérer lors du rattrapage (`welcome`/`sync_from`). En stockant la même
+    // enveloppe que celle diffusée en direct, le rejeu suit exactement le même
+    // chemin que les messages P2P classiques. Les champs `text`/`groupId`/`zone`
+    // sont conservés pour l'UI de modération (filtres + affichage du corps).
     const msg = store.addMeshMessage({
-      kind: 'admin_message',
+      kind: 'hive_p2p_message',
       sender_id: 'admin',
-      data: { text: content, groupId: groupId || null, zone: zone || null, admin: true },
+      data: {
+        kind: 'hive_p2p_message',
+        sender_id: 'admin',
+        payload: hivePayload,
+        ts: sentAt,
+        text: content,
+        groupId: groupId || null,
+        zone: zone || null,
+        admin: true,
+      },
     });
 
-    // 1) Diffusion aux clients mesh (mobiles) → affichage dans la messagerie
-    //    Hive. On réutilise le kind 'hive_p2p_message' déjà compris par l'app,
-    //    avec un payload au format HiveMessage. `groupId` est mappé sur
-    //    `threadId` ; `zone` est transmis pour un ciblage futur.
+    // 1) Diffusion temps réel aux clients mesh (mobiles) → messagerie Hive.
     broadcastToAll('hive_p2p_message', {
       sender_id: 'admin',
-      payload: {
-        id: msg.id,
-        sender: 'admin',
-        content,
-        type: 'admin',
-        sentAt: new Date().toISOString(),
-        isAdmin: true,
-        threadId: groupId || null,
-        zone: zone || null,
-      },
+      payload: hivePayload,
     });
 
     // 2) Diffusion aux panneaux d'administration (Tchat P2P / Relais).

@@ -21,6 +21,23 @@ class TempThread {
       label: map['label'] as String?,
     );
   }
+
+  /// Reconstruction depuis un payload réseau (invitation / sync).
+  factory TempThread.fromMap(Map<String, dynamic> m) {
+    return TempThread(
+      id: (m['id'] as String?) ?? '',
+      createdAt: DateTime.tryParse((m['createdAt'] as String?) ?? '')
+              ?.toUtc() ??
+          DateTime.now().toUtc(),
+      durationMinutes: (m['durationMinutes'] as num?)?.toInt() ?? 30,
+      participantIds: ((m['participantIds'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toSet(),
+      color: (m['color'] as num?)?.toInt() ?? 0xFF9C27B0,
+      label: m['label'] as String?,
+    );
+  }
+
   TempThread({
     required this.id,
     required this.createdAt,
@@ -91,6 +108,16 @@ class TempThread {
     buffer.write('}');
     return buffer.toString();
   }
+
+  /// Sérialisation pour le réseau (payload diffusé sur le maillage).
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'createdAt': createdAt.toUtc().toIso8601String(),
+        'durationMinutes': durationMinutes,
+        'participantIds': participantIds.toList(),
+        'color': color,
+        if (label != null) 'label': label,
+      };
 
   /// Parseur JSON simpliste pour les structures plates.
   static Map<String, Object?> _parseSimpleJson(String src) {

@@ -96,6 +96,11 @@ Utiliser le FAB « Rapport de bug » intégré à l'app si possible.
 | RUT-03 | Calculer une route hors-ligne (GraphHopper embarqué) | Route calculée sans réseau | 🟠 Majeur |
 | RUT-04 | Tester le fallback (GraphHopper → OsmAnd → Dijkstra) | Un moteur de secours prend le relais si le premier échoue | 🟠 Majeur |
 | RUT-05 | Cibler une « Zone Safe » | La destination prioritaire proposée est la zone safe la plus proche | 🟠 Majeur |
+| RUT-06 | Demander un itinéraire **hors de Fleurus** (ex : Charleroi, Namur) | Aucune ligne droite : itinéraire routable via le fallback réseau (OSRM FOSSGIS) | 🔴 Bloquant |
+| RUT-07 | Choisir le mode **Piéton** hors de Fleurus | Le tracé suit des chemins piétons (durée de marche), jamais une route voiture | 🔴 Bloquant |
+| RUT-08 | Long trajet (~plusieurs km) traversant Fleurus | Tracé cohérent, pas de détour « en arc » autour de la zone (sinon bascule OSRM réseau) | 🟠 Majeur |
+| RUT-09 | Choisir le mode **Transports** (OTP disponible) | Itinéraire multi-paliers avec détail des lignes (n°, direction, arrêts, horaires) | 🔴 Bloquant |
+| RUT-10 | Choisir le mode **Transports** (OTP indisponible) | Repli piéton avec bandeau « Transports en commun indisponibles » | 🟠 Majeur |
 
 ## 8. Alerte PANIC
 

@@ -6,12 +6,15 @@
 //   - Ajoute/retire des amis de confiance (alias + ID fixe).
 
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/streetphare_theme.dart';
 import '../domain/models/follow_request.dart';
+import '../domain/models/friend_position.dart';
 import '../domain/models/trust_group_member.dart';
 import 'follow_request_dialog.dart';
+import 'trust_friend_avatar.dart';
 import 'trust_group_service.dart';
 
 class TrustGroupScreen extends StatefulWidget {
@@ -48,6 +51,47 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          _Card(
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: _showProfilePhotoSheet,
+                  customBorder: const CircleBorder(),
+                  child: const TrustProfileAvatar(size: 56),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Ma photo de profil',
+                        style: TextStyle(
+                          color: onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Miniature partagée avec vos amis lors de l\'ajout '
+                        '(défaut si absente).',
+                        style: TextStyle(
+                          color: onSurface.withValues(alpha: 0.6),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Changer la photo',
+                  icon: const Icon(Icons.photo_camera_outlined, size: 22),
+                  onPressed: _showProfilePhotoSheet,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           _Card(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -142,12 +186,24 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '« ${r.fromAlias} » souhaite suivre votre position',
-                            style: TextStyle(
-                              color: onSurface,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          Row(
+                            children: [
+                              TrustFriendAvatar(
+                                fixedId: r.fromFixedId,
+                                size: 36,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '« ${r.fromAlias} » souhaite suivre '
+                                  'votre position',
+                                  style: TextStyle(
+                                    color: onSurface,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 8),
                           Row(
@@ -196,35 +252,71 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                   ),
                 );
               }
-              return Column(
-                children: [
-                  for (final m in members)
-                    _Card(
-                      child: ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading:
-                            Icon(Icons.person, color: StreetPhareTheme.primary),
-                        title: Text(
-                          m.alias,
-                          style: TextStyle(
-                            color: onSurface,
-                            fontWeight: FontWeight.w500,
+              return ValueListenableBuilder<Map<String, FriendPosition>>(
+                valueListenable: service.positions,
+                builder: (context, positions, _) {
+                  return Column(
+                    children: [
+                      for (final m in members)
+                        _Card(
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            onTap: () => _showFriendPhotoSheet(m.fixedId),
+                            leading: TrustFriendAvatar(
+                              fixedId: m.fixedId,
+                              size: 40,
+                            ),
+                            title: Text(
+                              m.alias,
+                              style: TextStyle(
+                                color: onSurface,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  m.fixedId,
+                                  style: TextStyle(
+                                    color: onSurface.withValues(alpha: 0.5),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                if (service.isFriendSharing(m.fixedId))
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 3),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.circle,
+                                          size: 8,
+                                          color: Color(0xFF43A047),
+                                        ),
+                                        SizedBox(width: 4),
+                                        Text(
+                                          'Partage sa position',
+                                          style: TextStyle(
+                                            color: Color(0xFF43A047),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: () => service.removeMember(m.fixedId),
+                            ),
                           ),
                         ),
-                        subtitle: Text(
-                          m.fixedId,
-                          style: TextStyle(
-                            color: onSurface.withValues(alpha: 0.5),
-                            fontSize: 11,
-                          ),
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 20),
-                          onPressed: () => service.removeMember(m.fixedId),
-                        ),
-                      ),
-                    ),
-                ],
+                    ],
+                  );
+                },
               );
             },
           ),
@@ -278,6 +370,97 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
     if (!mounted) return;
     await TrustGroupService.instance
         .acceptFollowRequest(request, followBack: followBack == true);
+  }
+
+  /// Sélectionne une image (caméra ou galerie), redimensionnée/compressée pour
+  /// rester légère à partager. Retourne les octets ou `null` si annulé.
+  Future<Uint8List?> _pickImage(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 256,
+        maxHeight: 256,
+        imageQuality: 70,
+      );
+      if (picked == null) return null;
+      return await picked.readAsBytes();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Impossible de choisir l\'image : $e')),
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Affiche le choix caméra / galerie / retirer. Retourne l'action choisie.
+  Future<_PhotoAction?> _pickPhotoSource({bool allowRemove = false}) {
+    return showModalBottomSheet<_PhotoAction>(
+      context: context,
+      builder: (ctx) {
+        final onSurface = Theme.of(ctx).colorScheme.onSurface;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('Prendre une photo'),
+                onTap: () => Navigator.of(ctx).pop(_PhotoAction.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Choisir depuis la galerie'),
+                subtitle: Text(
+                  'Fichiers de l\'appareil',
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () => Navigator.of(ctx).pop(_PhotoAction.gallery),
+              ),
+              if (allowRemove)
+                ListTile(
+                  leading: const Icon(Icons.delete_outline),
+                  title: const Text('Retirer la photo'),
+                  onTap: () => Navigator.of(ctx).pop(_PhotoAction.remove),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showProfilePhotoSheet() async {
+    final service = TrustGroupService.instance;
+    final action = await _pickPhotoSource(allowRemove: true);
+    if (!mounted || action == null) return;
+    if (action == _PhotoAction.remove) {
+      await service.removeProfilePhoto();
+      return;
+    }
+    final bytes = await _pickImage(
+      action == _PhotoAction.camera ? ImageSource.camera : ImageSource.gallery,
+    );
+    if (bytes != null) await service.setProfilePhoto(bytes);
+  }
+
+  Future<void> _showFriendPhotoSheet(String fixedId) async {
+    final service = TrustGroupService.instance;
+    final action = await _pickPhotoSource(allowRemove: true);
+    if (!mounted || action == null) return;
+    if (action == _PhotoAction.remove) {
+      await service.removeFriendPhoto(fixedId);
+      return;
+    }
+    final bytes = await _pickImage(
+      action == _PhotoAction.camera ? ImageSource.camera : ImageSource.gallery,
+    );
+    if (bytes != null) await service.setFriendPhoto(fixedId, bytes);
   }
 
   Future<void> _showAddDialog() async {
@@ -340,6 +523,9 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
     }
   }
 }
+
+/// Actions disponibles pour le choix d'une photo (caméra / galerie / retrait).
+enum _PhotoAction { camera, gallery, remove }
 
 class _Card extends StatelessWidget {
   const _Card({required this.child});

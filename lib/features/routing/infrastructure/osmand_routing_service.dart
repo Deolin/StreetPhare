@@ -311,6 +311,20 @@ class OsmAndRoutingService {
 
       final distM = (r['distanceMeters'] as num?)?.toDouble() ?? 0;
 
+      // Rejette les réponses incohérentes : un ancien serveur qui, hors de sa
+      // zone couverte, aimantait les deux extrémités sur un même nœud et
+      // renvoyait une ligne droite de 2 points (`distanceMeters: 0`), ou un
+      // tracé qui « saute » vers sa zone de couverture. Sans ce filtre, une
+      // telle réponse (HTTP 200) bloquait la cascade et aucun moteur de
+      // secours (GraphHopper / OSRM) n'était jamais sollicité.
+      if (!isPlausibleRouteGeometry(points, distM)) {
+        if (kDebugMode) {
+          debugPrint('[OsmAnd] ⚠ Réponse serveur incohérente rejetée '
+              '(distance=${distM.round()} m, ${points.length} pts)');
+        }
+        continue;
+      }
+
       results.add(RouteResult(
         id: i == 0 ? 'sp_server_primary' : 'sp_server_alt$i',
         points: points,
@@ -327,12 +341,56 @@ class OsmAndRoutingService {
 
   // ── OSRM public ──────────────────────────────────────────────────────────
 
-  /// Appel HTTP vers OSRM public.
+  /// Base du service OSRM public opéré par la FOSSGIS (Allemagne).
   ///
-  /// Endpoint OSRM public : GET https://router.project-osrm.org/route/v1/{profile}/...
-  /// Le démo public Project OSRM expose un graphe européen pour les profils
-  /// 'driving' **et** 'foot'. L'ancienne instance
-  /// `routing.openstreetmap.de/routed-foot` est fermée depuis 2020.
+  /// ⚠️ Le démo `router.project-osrm.org` n'exécute qu'UN SEUL profil (la
+  /// voiture) : le segment d'URL `/route/v1/foot/…` y est IGNORÉ et le
+  /// serveur renvoie une route **voiture** même quand on demande un piéton.
+  /// La FOSSGIS expose trois instances OSRM distinctes, sélectionnées par
+  /// préfixe de chemin — `routed-foot`, `routed-bike`, `routed-car` — et qui
+  /// répondent toutes sur `/route/v1/driving/…`.
+  /// Ref : https://routing.openstreetmap.de/about.html
+  static const String _kFossgisOsrmBaseUrl =
+      'https://routing.openstreetmap.de';
+
+  /// Construit l'URL OSRM (FOSSGIS) correspondant au [profile] demandé.
+  ///
+  /// Le préfixe d'instance porte le profil réellement utilisé par le moteur
+  /// (`routed-foot` / `routed-bike` / `routed-car`) ; le segment
+  /// `/route/v1/driving/` est imposé par l'API OSRM de ces instances.
+  static Uri buildOsrmUri({
+    required LatLng start,
+    required LatLng end,
+    required RoutingProfile profile,
+  }) {
+    final String instance;
+    switch (profile) {
+      case RoutingProfile.vehicle:
+      case RoutingProfile.emergency:
+        instance = 'routed-car';
+        break;
+      case RoutingProfile.bicycle:
+        instance = 'routed-bike';
+        break;
+      case RoutingProfile.pedestrian:
+      case RoutingProfile.transit:
+        instance = 'routed-foot';
+        break;
+    }
+    return Uri.parse(
+      '$_kFossgisOsrmBaseUrl/$instance/route/v1/driving/'
+      '${start.longitude.toStringAsFixed(6)},${start.latitude.toStringAsFixed(6)};'
+      '${end.longitude.toStringAsFixed(6)},${end.latitude.toStringAsFixed(6)}'
+      '?overview=full&geometries=geojson&alternatives=true',
+    );
+  }
+
+  /// Appel HTTP vers OSRM public (FOSSGIS).
+  ///
+  /// Trois instances distinctes par profil : `routed-foot` (piéton),
+  /// `routed-bike` (vélo), `routed-car` (voiture/urgence). Voir
+  /// [buildOsrmUri] — ne JAMAIS revenir à `router.project-osrm.org` qui
+  /// ignore le profil demandé et renvoie une route voiture pour un piéton.
   ///
   /// Dernier recours de la cascade (OsmAnd) : OSRM ne peut PAS éviter les
   /// zones de danger, on filtre donc ici les itinéraires qui en traversent une.
@@ -342,21 +400,22 @@ class OsmAndRoutingService {
     RoutingProfile profile = RoutingProfile.pedestrian,
     List<DangerPoint> avoidPoints = const [],
   }) async {
-    final isVehicle = profile == RoutingProfile.vehicle ||
-        profile == RoutingProfile.emergency;
-    final osrmProfile = isVehicle ? 'driving' : 'foot';
+    final uri = buildOsrmUri(start: start, end: end, profile: profile);
 
-    // router.project-osrm.org sert les deux profils (driving + foot).
-    const baseUrl = 'https://router.project-osrm.org/route/v1';
-
-    final uri = Uri.parse(
-      '$baseUrl/$osrmProfile/'
-      '${start.longitude.toStringAsFixed(6)},${start.latitude.toStringAsFixed(6)};'
-      '${end.longitude.toStringAsFixed(6)},${end.latitude.toStringAsFixed(6)}'
-      '?overview=full&geometries=geojson&alternatives=true',
-    );
-
-    final profileLabel = isVehicle ? 'car' : 'foot';
+    final String profileLabel;
+    switch (profile) {
+      case RoutingProfile.vehicle:
+      case RoutingProfile.emergency:
+        profileLabel = 'car';
+        break;
+      case RoutingProfile.bicycle:
+        profileLabel = 'bike';
+        break;
+      case RoutingProfile.pedestrian:
+      case RoutingProfile.transit:
+        profileLabel = 'foot';
+        break;
+    }
 
     if (kDebugMode) {
       debugPrint('[OsmAnd] 🔗 OSRM $profileLabel URL: $uri');
@@ -458,6 +517,35 @@ class OsmAndRoutingService {
   }
 
   // ── Utilitaires ───────────────────────────────────────────────────────────
+
+  /// Tolérance (m) pour les tronçons de raccordement « position réelle →
+  /// voirie » que le serveur force aux deux extrémités sans les compter dans
+  /// `distanceMeters` (rayon d'aimantage max côté serveur : 500 m × 2).
+  static const double _kEndpointSnapToleranceMeters = 1200.0;
+
+  /// Vérifie la cohérence géométrique d'un itinéraire renvoyé par un moteur.
+  ///
+  /// Un itinéraire valide a une longueur de polyligne du même ordre que la
+  /// distance annoncée (aux raccordements d'extrémités près). Une polyligne
+  /// réelle avec une distance nulle, ou une polyligne beaucoup plus longue
+  /// que la distance annoncée, trahit une route fabriquée (aimantage hors
+  /// zone, tronçon « téléporté », ligne droite à vol d'oiseau).
+  @visibleForTesting
+  static bool isPlausibleRouteGeometry(
+    List<LatLng> points,
+    double declaredMeters,
+  ) {
+    if (points.length < 2) return false;
+    const distance = Distance();
+    double polylineMeters = 0;
+    for (int i = 1; i < points.length; i++) {
+      polylineMeters += distance(points[i - 1], points[i]);
+    }
+    if (polylineMeters < 50) return true; // micro-déplacement : plausible
+    if (declaredMeters <= 0) return false;
+    return polylineMeters <=
+        declaredMeters * 1.5 + _kEndpointSnapToleranceMeters;
+  }
 
   /// Convertit une liste GeoJSON coordinates `[[lon, lat], ...]`
   /// en liste `LatLng`.

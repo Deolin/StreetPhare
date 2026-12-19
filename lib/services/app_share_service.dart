@@ -418,7 +418,7 @@ class AppShareService {
       final info = await PackageInfo.fromPlatform();
       return '${info.version}+${info.buildNumber}';
     } catch (_) {
-      return '0.4.0-alpha';
+      return '0.5.2-alpha';
     }
   }
 

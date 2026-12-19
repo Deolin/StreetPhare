@@ -28,6 +28,7 @@ import 'features/events/presentation/event_manager.dart';
 import 'features/geofencing/presentation/geofencing_service.dart';
 import 'features/geofencing/presentation/proximity_validation_service.dart';
 import 'features/messaging/presentation/hive_messaging_service.dart';
+import 'features/messaging/presentation/thread_invite_dialog.dart';
 import 'features/routing/data/avoidance_filter_store.dart';
 import 'features/routing/infrastructure/osmand_native_channel.dart';
 import 'features/settings/data/app_preferences_store.dart';
@@ -45,6 +46,7 @@ import 'network/network_coordinator.dart';
 import 'network/server_heartbeat_service.dart';
 import 'services/apk_backup_service.dart';
 import 'services/app_share_service.dart';
+import 'services/background_monitor_guard.dart';
 import 'services/connectivity_service.dart';
 import 'services/github_update_service.dart';
 import 'services/notification_service.dart';
@@ -60,6 +62,10 @@ void main() async {
   // Ouvre le canal de communication avec le service avant-plan et enregistre
   // ses options (nécessaire au service d'arrière-plan « surveillance »).
   StreetPhareForegroundTask.initCommunication();
+
+  // Prévient l'utilisateur (notification + message in-app) si l'app passe en
+  // arrière-plan alors que le service de surveillance n'est pas activé.
+  BackgroundMonitorGuard.instance.start();
 
   // ═══════════════════════════════════════════════════════════════════
   // Catcher de crash global — StreetPhare Offline-First Bug Report
@@ -295,6 +301,11 @@ void main() async {
   // quand l'application est au premier plan.
   TrustGroupService.instance.lastIncomingRequest
       .addListener(_onIncomingFollowRequest);
+
+  // Écoute les invitations à rejoindre une discussion de groupe : affiche un
+  // dialogue de consentement quand l'application est au premier plan.
+  HiveMessagingService.instance.lastIncomingInvite
+      .addListener(_onIncomingThreadInvite);
 }
 
 Future<List<String>> _seedSingleBackup(
@@ -352,6 +363,18 @@ void _onIncomingFollowRequest() {
   }
 }
 
+/// Affiche la boîte de dialogue d'invitation à une discussion de groupe.
+void _onIncomingThreadInvite() {
+  final invite = HiveMessagingService.instance.lastIncomingInvite.value;
+  if (invite == null) return;
+  // One-shot : consomme l'invitation pour ne pas rejouer le dialogue.
+  HiveMessagingService.instance.lastIncomingInvite.value = null;
+  final context = navigatorKey.currentContext;
+  if (context != null && context.mounted) {
+    unawaited(showThreadInviteDialog(context, invite));
+  }
+}
+
 /// Widget racine de l'application StreetPhare.
 /// Clé globale du navigateur, utilisée par le bouton de bug global
 /// pour ouvrir le dialogue sans dépendre du contexte du builder.
@@ -381,6 +404,7 @@ class StreetPhareApp extends StatelessWidget {
                           title: 'StreetPhare',
                           debugShowCheckedModeBanner: false,
                           navigatorKey: navigatorKey,
+                          scaffoldMessengerKey: appScaffoldMessengerKey,
 
                           // Thèmes clair & sombre (fournis par le skin courant).
                           theme: skin.lightTheme(),

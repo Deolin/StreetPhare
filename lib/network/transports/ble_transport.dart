@@ -89,10 +89,24 @@ class BleMeshTransport implements MeshTransport {
     String? peerId,
     Duration pingInterval = const Duration(seconds: 8),
   })  : _pingInterval = pingInterval,
-        _ble = ble ?? FlutterReactiveBle(),
+        _bleOverride = ble,
         _peerId = peerId ?? _generateRandomPeerId();
 
-  final FlutterReactiveBle _ble;
+  /// Instance BLE injectée pour les tests (sinon `null` → création lazy).
+  final FlutterReactiveBle? _bleOverride;
+
+  /// Instance native créée paresseusement.
+  ///
+  /// Elle n'est JAMAIS créée dans le constructeur : appeler `FlutterReactiveBle()`
+  /// déclenche `initialize()` de manière asynchrone et non surveillée
+  /// (`_trackStatus()`), ce qui lève `MissingPluginException(initialize)` sur
+  /// toute plateforme sans implémentation BLE native (Windows/Linux/Web).
+  /// La création est donc différée jusqu'au premier usage réel, c'est-à-dire
+  /// APRES le garde `isAvailable` dans [start] — jamais à la simple construction.
+  FlutterReactiveBle? _bleInstance;
+
+  FlutterReactiveBle get _ble =>
+      _bleInstance ??= _bleOverride ?? FlutterReactiveBle();
 
   /// Identifiant STABLE de l'appareil émetteur.
   final String _peerId;
@@ -193,6 +207,20 @@ class BleMeshTransport implements MeshTransport {
   @override
   Future<void> start() async {
     if (_started) return;
+
+    // Double sécurité : ne jamais initialiser le BLE natif sur une
+    // plateforme non supportée. Le coordinateur vérifie déjà `isAvailable`
+    // avant d'appeler start(), mais on se protège aussi ici pour qu'un
+    // appel direct ne déclenche jamais `MissingPluginException` en créant
+    // l'instance native (`FlutterReactiveBle()`) en dehors d'un contexte
+    // où le plugin est réellement disponible.
+    if (!isAvailable) {
+      if (kDebugMode) {
+        debugPrint('[BLE] start() ignoré : BLE indisponible sur cette plateforme');
+      }
+      return;
+    }
+
     _started = true;
 
     final permissionsOk = await _requestBlePermissions();

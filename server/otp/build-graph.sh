@@ -21,13 +21,26 @@ mkdir -p "$DATA_DIR"
 
 OSM_PBF_URL="${STREETPHARE_OSM_PBF_URL:-https://download.geofabrik.de/europe/belgium-latest.osm.pbf}"
 GTFS_URL="${STREETPHARE_GTFS_URL:-https://opendata.tec-wl.be/GTFSV3/TEC-GTFSV3.zip}"
+# Second flux GTFS optionnel : trains SNCB/NMBS (fourni par iRail).
+# Mettre STREETPHARE_GTFS_SNCB_URL="" pour ne télécharger que le TEC.
+GTFS_SNCB_URL="${STREETPHARE_GTFS_SNCB_URL-https://gtfs.irail.be/nmbs/gtfs/latest.zip}"
 
 echo "[OTP] Téléchargement OSM : $OSM_PBF_URL"
 curl -L "$OSM_PBF_URL" -o "$DATA_DIR/osm.pbf"
 
-echo "[OTP] Téléchargement GTFS : $GTFS_URL"
+echo "[OTP] Téléchargement GTFS TEC : $GTFS_URL"
 # ⚠️ Le nom du fichier GTFS doit contenir « gtfs » (exigence OTP).
 curl -L "$GTFS_URL" -o "$DATA_DIR/gtfs-tec.zip"
+
+if [ -n "${GTFS_SNCB_URL:-}" ]; then
+  echo "[OTP] Téléchargement GTFS SNCB : $GTFS_SNCB_URL"
+  if curl -fL "$GTFS_SNCB_URL" -o "$DATA_DIR/gtfs-sncb.zip"; then
+    echo "[OTP] GTFS SNCB téléchargé"
+  else
+    echo "[OTP] ⚠ GTFS SNCB indisponible — poursuite avec le TEC uniquement"
+    rm -f "$DATA_DIR/gtfs-sncb.zip"
+  fi
+fi
 
 echo "[OTP] Copie de build-config.json"
 cp build-config.json "$DATA_DIR/build-config.json"
