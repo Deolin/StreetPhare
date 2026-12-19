@@ -39,7 +39,9 @@ void main() {
         LatLng(50.41, 4.44),
       ],
       distance: 4500,
-      legs: const [RouteTransitLeg(mode: 'BUS', isWalk: false, lineName: '710')],
+      legs: const [
+        RouteTransitLeg(mode: 'BUS', isWalk: false, lineName: '710')
+      ],
     );
     final walk = _route(
       id: 'otp_alt1',

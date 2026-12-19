@@ -216,7 +216,8 @@ class BleMeshTransport implements MeshTransport {
     // où le plugin est réellement disponible.
     if (!isAvailable) {
       if (kDebugMode) {
-        debugPrint('[BLE] start() ignoré : BLE indisponible sur cette plateforme');
+        debugPrint(
+            '[BLE] start() ignoré : BLE indisponible sur cette plateforme');
       }
       return;
     }

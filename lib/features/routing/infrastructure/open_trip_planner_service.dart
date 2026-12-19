@@ -132,15 +132,17 @@ query plan(
     }
 
     try {
-      final resp = await http.post(
-        uri,
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'OTPTimeout': '20000',
-        },
-        body: body,
-      ).timeout(_kHttpTimeout);
+      final resp = await http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'OTPTimeout': '20000',
+            },
+            body: body,
+          )
+          .timeout(_kHttpTimeout);
 
       if (resp.statusCode != 200) {
         if (kDebugMode) {
@@ -335,7 +337,8 @@ query plan(
       toName: _clean(to?['name']),
       departure:
           startMs == null ? null : DateTime.fromMillisecondsSinceEpoch(startMs),
-      arrival: endMs == null ? null : DateTime.fromMillisecondsSinceEpoch(endMs),
+      arrival:
+          endMs == null ? null : DateTime.fromMillisecondsSinceEpoch(endMs),
       duration: duration,
       distanceMeters: distanceMeters,
       stopCount: stopCount,

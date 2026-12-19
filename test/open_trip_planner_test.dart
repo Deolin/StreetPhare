@@ -254,9 +254,11 @@ void main() {
       expect(alternative.label, contains('piéton'));
     });
 
-    test('rankTransitFirst : TC conservé en premier, marche en alternative', () {
+    test('rankTransitFirst : TC conservé en premier, marche en alternative',
+        () {
       const walkLeg = RouteTransitLeg(mode: 'WALK', isWalk: true);
-      const busLeg = RouteTransitLeg(mode: 'BUS', isWalk: false, lineName: '17');
+      const busLeg =
+          RouteTransitLeg(mode: 'BUS', isWalk: false, lineName: '17');
       const walk = RouteResult(
         id: 'w',
         points: [LatLng(50.47, 4.54), LatLng(50.45, 4.50)],
@@ -284,9 +286,12 @@ void main() {
       expect(ranked.last.label, '🚶 Alternative piétonne 1');
     });
 
-    test('deux trajets TC : libellé « Alternative TC » avec résumé des lignes', () {
-      const busLeg = RouteTransitLeg(mode: 'BUS', isWalk: false, lineName: '710');
-      const railLeg = RouteTransitLeg(mode: 'RAIL', isWalk: false, lineName: 'S61');
+    test('deux trajets TC : libellé « Alternative TC » avec résumé des lignes',
+        () {
+      const busLeg =
+          RouteTransitLeg(mode: 'BUS', isWalk: false, lineName: '710');
+      const railLeg =
+          RouteTransitLeg(mode: 'RAIL', isWalk: false, lineName: 'S61');
       RouteResult r(String id, List<LatLng> pts, List<RouteTransitLeg> legs) =>
           RouteResult(
             id: id,

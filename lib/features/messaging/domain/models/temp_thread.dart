@@ -26,9 +26,9 @@ class TempThread {
   factory TempThread.fromMap(Map<String, dynamic> m) {
     return TempThread(
       id: (m['id'] as String?) ?? '',
-      createdAt: DateTime.tryParse((m['createdAt'] as String?) ?? '')
-              ?.toUtc() ??
-          DateTime.now().toUtc(),
+      createdAt:
+          DateTime.tryParse((m['createdAt'] as String?) ?? '')?.toUtc() ??
+              DateTime.now().toUtc(),
       durationMinutes: (m['durationMinutes'] as num?)?.toInt() ?? 30,
       participantIds: ((m['participantIds'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())

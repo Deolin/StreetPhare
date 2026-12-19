@@ -350,8 +350,7 @@ class OsmAndRoutingService {
   /// préfixe de chemin — `routed-foot`, `routed-bike`, `routed-car` — et qui
   /// répondent toutes sur `/route/v1/driving/…`.
   /// Ref : https://routing.openstreetmap.de/about.html
-  static const String _kFossgisOsrmBaseUrl =
-      'https://routing.openstreetmap.de';
+  static const String _kFossgisOsrmBaseUrl = 'https://routing.openstreetmap.de';
 
   /// Construit l'URL OSRM (FOSSGIS) correspondant au [profile] demandé.
   ///

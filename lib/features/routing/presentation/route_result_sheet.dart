@@ -527,7 +527,8 @@ class _WarningsBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: const Color(0xFFFFB300).withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFFFB300).withValues(alpha: 0.5)),
+        border:
+            Border.all(color: const Color(0xFFFFB300).withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -597,7 +598,8 @@ class _TransitLegsList extends StatelessWidget {
     if (cleaned.length != 6) return null;
     final rgb = int.tryParse(cleaned, radix: 16);
     if (rgb == null) return null;
-    return Color.fromARGB(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    return Color.fromARGB(
+        255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
   }
 
   String _title(RouteTransitLeg leg) {

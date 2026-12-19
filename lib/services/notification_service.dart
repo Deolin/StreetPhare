@@ -427,7 +427,8 @@ class NotificationService {
     );
 
     if (kDebugMode) {
-      debugPrint('[NotificationService] avertissement surveillance interrompue');
+      debugPrint(
+          '[NotificationService] avertissement surveillance interrompue');
     }
   }
 

@@ -323,14 +323,16 @@ class RoutingEngine {
           if (!_candidateIsSuspicious(start, end, candidate)) {
             onCascadeStep?.call(CascadeStep.local);
             if (kDebugMode) {
-              debugPrint('[RoutingEngine] ✅ SPG (${result.nodesExplored} nœuds, '
+              debugPrint(
+                  '[RoutingEngine] ✅ SPG (${result.nodesExplored} nœuds, '
                   '${result.totalDistanceMeters.round()} m)');
             }
             return withWarnings(candidate);
           }
           suspiciousCandidate ??= candidate;
           if (kDebugMode) {
-            debugPrint('[RoutingEngine] ⚠ Tracé SPG en « arc » → moteur réseau');
+            debugPrint(
+                '[RoutingEngine] ⚠ Tracé SPG en « arc » → moteur réseau');
           }
         }
       } catch (e) {

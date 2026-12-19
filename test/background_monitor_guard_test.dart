@@ -100,7 +100,8 @@ void main() {
     });
 
     test('message in-app non vide', () {
-      expect(BackgroundMonitorGuard.kInAppWarningMessage, contains('Surveillance'));
+      expect(BackgroundMonitorGuard.kInAppWarningMessage,
+          contains('Surveillance'));
     });
   });
 }

@@ -35,8 +35,7 @@ class TrustGroupPhotoStore {
   }
 
   /// Sécurise un identifiant pour en faire un nom de fichier sûr.
-  String _sanitize(String id) =>
-      id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '_');
+  String _sanitize(String id) => id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '_');
 
   Future<File> _profilePhoto() async => File(
         '${(await _folder()).path}${Platform.pathSeparator}my_profile.jpg',

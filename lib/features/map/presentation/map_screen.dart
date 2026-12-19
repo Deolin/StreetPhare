@@ -904,7 +904,8 @@ class _MapScreenState extends State<MapScreen>
     if (pos == null) return const [];
     final center = LatLng(pos.latitude, pos.longitude);
     final outOfZone = _isPlacementOutOfZone;
-    final color = outOfZone ? StreetPhareTheme.danger : StreetPhareTheme.primary;
+    final color =
+        outOfZone ? StreetPhareTheme.danger : StreetPhareTheme.primary;
     return [
       CircleMarker(
         point: center,
@@ -2902,8 +2903,8 @@ class _MapScreenState extends State<MapScreen>
                                 ExpandableAttributionLayer(
                                   alignment: Alignment.bottomLeft,
                                   initialExpansionDuration: Duration.zero,
-                                  expandedBuilder: (context) =>
-                                      const Text('© OpenStreetMap contributors'),
+                                  expandedBuilder: (context) => const Text(
+                                      '© OpenStreetMap contributors'),
                                 ),
                               ],
                             ),

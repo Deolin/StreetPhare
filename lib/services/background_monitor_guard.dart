@@ -48,8 +48,7 @@ class BackgroundMonitorGuard with WidgetsBindingObserver {
         _showWarning = showWarning ??
             (() => NotificationService.instance.showBackgroundStopWarning()),
         _dismissWarning = dismissWarning ??
-            (() =>
-                NotificationService.instance.dismissBackgroundStopWarning()),
+            (() => NotificationService.instance.dismissBackgroundStopWarning()),
         _showInAppWarning = showInAppWarning ?? _showDefaultInAppWarning;
 
   /// Instance de production (démarrée une fois depuis `main.dart`).

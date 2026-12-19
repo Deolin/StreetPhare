@@ -421,9 +421,8 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
 
     // Ne traite que si ce fil nous concerne.
     final toEph = payload['to'] as String?;
-    final isTargeted =
-        (toEph != null && toEph == _localEphemeralId) ||
-            thread.participantIds.contains(_localEphemeralId);
+    final isTargeted = (toEph != null && toEph == _localEphemeralId) ||
+        thread.participantIds.contains(_localEphemeralId);
     if (!isTargeted) return;
 
     final existed = HiveBlockService.instance.threadById(thread.id) != null;
