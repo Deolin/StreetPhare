@@ -61,17 +61,84 @@ LatLng extrapolatePosition({
   return LatLng(fix.latitude + dLat, fix.longitude + dLng);
 }
 
+/// Marge de sécurité (m) ajoutée à la précision GPS avant de conclure à un
+/// écart « hors itinéraire » : absorbe le bruit résiduel du fix et
+/// l'imprécision du tracé (ex. précision 13,7 m → seuil 18,7 m).
+const double kOffRouteSafetyMarginMeters = 5.0;
+
 /// Seuil (m) de détection « hors itinéraire » : jamais moins que
-/// [baseMeters], et au moins la précision GPS courante — un fix imprécis
-/// (perte de signal, tunnel, ville dense) ne doit pas déclencher un faux
-/// écart, ni provoquer une demande de recalcul intempestive.
+/// [baseMeters], et au moins la précision GPS courante AUGMENTÉE de
+/// [marginMeters] — un fix imprécis (perte de signal, tunnel, ville dense)
+/// ne doit pas déclencher un faux écart, ni provoquer une demande de recalcul
+/// intempestive. Exemple : précision 13,7 m (Motorola) → seuil 18,7 m.
 double offRouteThresholdMeters({
   required double gpsAccuracyMeters,
   double baseMeters = 10.0,
+  double marginMeters = kOffRouteSafetyMarginMeters,
 }) {
-  if (!gpsAccuracyMeters.isFinite || gpsAccuracyMeters <= 0) return baseMeters;
-  return math.max(baseMeters, gpsAccuracyMeters);
+  final accuracy = gpsAccuracyMeters.isFinite && gpsAccuracyMeters > 0
+      ? gpsAccuracyMeters
+      : 0.0;
+  return math.max(baseMeters, accuracy + marginMeters);
 }
+
+/// Évalue un écart « hors itinéraire » pour UN fix GPS réel.
+///
+/// La précision utilisée est celle du fix GPS **brut** de l'appareil en cours
+/// d'utilisation (celle qui est affichée dans le panneau de débogage, ex.
+/// 13,7 m sur un Motorola) : le seuil est recalculé à chaque fix
+/// (`précision + marge de sécurité`, plancher au seuil de base).
+///
+/// Le calcul ne se fait jamais sur une position extrapolée entre deux fixes
+/// (dead reckoning) : en voiture, où la carte extrapole la position pour la
+/// fluidité, on attend l'arrivée du fix pour vérifier l'écart, avec la même
+/// règle de seuil qu'à pied.
+///
+/// Retourne :
+///   * `null` si le fix doit être ignoré (précision inconnue — `hasAccuracy`
+///     faux — ou trop dégradée, ou fix périmé en véhicule : on attend alors
+///     un nouveau fix GPS fiable) ;
+///   * `true` si l'écart au tracé dépasse le seuil (fix hors itinéraire) ;
+///   * `false` si le fix est sur l'itinéraire (écart ≤ seuil).
+bool? evaluateOffRouteFix({
+  required double distanceToRouteMeters,
+  required double gpsAccuracyMeters,
+  required double fixAgeSeconds,
+  bool hasAccuracy = true,
+  bool vehicleMode = false,
+  double baseMeters = 10.0,
+  double marginMeters = kOffRouteSafetyMarginMeters,
+  double maxAccuracyMeters = kMaxTrustedAccuracyMeters,
+  double maxVehicleFixAgeSeconds = 3.0,
+}) {
+  if (!distanceToRouteMeters.isFinite || distanceToRouteMeters < 0) return null;
+  // Précision non mesurée par l'appareil (`hasAccuracy == false` → le plugin
+  // met 0.0 par défaut) ou invalide : on ne l'interprète jamais comme une
+  // précision parfaite (0 m) — on attend un fix dont la précision est réelle.
+  if (!hasAccuracy) return null;
+  if (!gpsAccuracyMeters.isFinite || gpsAccuracyMeters <= 0) return null;
+  if (gpsAccuracyMeters > maxAccuracyMeters) return null;
+  // En véhicule, un fix trop ancien (rejoué / mis en cache / GPS coupé) ne
+  // reflète plus la position réelle à la vitesse de déplacement : on attend
+  // le prochain fix GPS frais avant de conclure à une sortie de route.
+  if (vehicleMode &&
+      fixAgeSeconds.isFinite &&
+      fixAgeSeconds > maxVehicleFixAgeSeconds) {
+    return null;
+  }
+  final threshold = offRouteThresholdMeters(
+    gpsAccuracyMeters: gpsAccuracyMeters,
+    baseMeters: baseMeters,
+    marginMeters: marginMeters,
+  );
+  return distanceToRouteMeters > threshold;
+}
+
+/// Nombre minimal de fixes GPS consécutifs hors itinéraire avant de
+/// solliciter l'utilisateur : en voiture notamment, un écart doit être
+/// constaté sur plusieurs fixes réels successifs (jamais sur une position
+/// extrapolée entre deux fixes).
+const int kOffRouteMinConsecutiveFixes = 3;
 
 /// Rayon (m) d'arrivée à destination : en dessous, l'utilisateur est
 /// considéré arrivé (félicitations + proposition de terminer la navigation).
@@ -98,4 +165,3 @@ bool isWithinArrivalRadius({
   }
   return const Distance().distance(position, destination) <= radiusMeters;
 }
-

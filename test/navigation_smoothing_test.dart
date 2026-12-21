@@ -73,17 +73,178 @@ void main() {
   });
 
   group('offRouteThresholdMeters', () {
-    test('précision fine → seuil de base 10 m', () {
+    test('précision fine → seuil de base 10 m (marge absorbée)', () {
       expect(offRouteThresholdMeters(gpsAccuracyMeters: 5), 10.0);
     });
 
-    test('précision dégradée → le seuil suit la précision GPS', () {
-      expect(offRouteThresholdMeters(gpsAccuracyMeters: 25), 25.0);
+    test('précision 13,7 m (Motorola) → seuil 18,7 m (précision + 5 m)', () {
+      expect(
+        offRouteThresholdMeters(gpsAccuracyMeters: 13.7),
+        closeTo(18.7, 1e-9),
+      );
+      expect(kOffRouteSafetyMarginMeters, 5.0);
+    });
+
+    test('précision dégradée → précision GPS + marge de 5 m', () {
+      expect(offRouteThresholdMeters(gpsAccuracyMeters: 25), 30.0);
     });
 
     test('précision inconnue → seuil de base', () {
       expect(offRouteThresholdMeters(gpsAccuracyMeters: -1), 10.0);
       expect(offRouteThresholdMeters(gpsAccuracyMeters: double.nan), 10.0);
+    });
+
+    test('marge et seuil de base personnalisables', () {
+      expect(
+        offRouteThresholdMeters(gpsAccuracyMeters: 13.7, marginMeters: 0),
+        closeTo(13.7, 1e-9),
+      );
+      expect(
+        offRouteThresholdMeters(gpsAccuracyMeters: 13.7, marginMeters: 10),
+        closeTo(23.7, 1e-9),
+      );
+      expect(
+        offRouteThresholdMeters(gpsAccuracyMeters: 5, baseMeters: 20),
+        20.0,
+      );
+    });
+  });
+
+  group('evaluateOffRouteFix (fix GPS brut uniquement)', () {
+    test('écart sous le seuil (précision 13,7 m + 5 m) → pas hors itinéraire',
+        () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 18.0,
+          gpsAccuracyMeters: 13.7,
+          fixAgeSeconds: 0.5,
+        ),
+        isFalse,
+      );
+    });
+
+    test('écart au-delà de 18,7 m (précision 13,7 m) → hors itinéraire', () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 19.0,
+          gpsAccuracyMeters: 13.7,
+          fixAgeSeconds: 0.5,
+        ),
+        isTrue,
+      );
+    });
+
+    test('fix imprécis (> 40 m) → ignoré (null)', () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 100.0,
+          gpsAccuracyMeters: 80.0,
+          fixAgeSeconds: 0.5,
+        ),
+        isNull,
+      );
+    });
+
+    test('précision non mesurée par l\'appareil (hasAccuracy faux) → ignoré',
+        () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 100.0,
+          gpsAccuracyMeters: 0.0,
+          hasAccuracy: false,
+          fixAgeSeconds: 0.5,
+        ),
+        isNull,
+      );
+    });
+
+    test('précision 0 ou NaN (valeur factice) → ignoré, jamais 0 m', () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 100.0,
+          gpsAccuracyMeters: 0.0,
+          fixAgeSeconds: 0.5,
+        ),
+        isNull,
+      );
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 100.0,
+          gpsAccuracyMeters: double.nan,
+          fixAgeSeconds: 0.5,
+        ),
+        isNull,
+      );
+    });
+
+    test('distance invalide → ignoré (null)', () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: double.nan,
+          gpsAccuracyMeters: 5.0,
+          fixAgeSeconds: 0.5,
+        ),
+        isNull,
+      );
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: -3.0,
+          gpsAccuracyMeters: 5.0,
+          fixAgeSeconds: 0.5,
+        ),
+        isNull,
+      );
+    });
+
+    test('en voiture, fix frais → même règle de calcul (précision + marge)',
+        () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 19.0,
+          gpsAccuracyMeters: 13.7,
+          fixAgeSeconds: 1.0,
+          vehicleMode: true,
+        ),
+        isTrue,
+      );
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 18.0,
+          gpsAccuracyMeters: 13.7,
+          fixAgeSeconds: 1.0,
+          vehicleMode: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('en voiture, fix périmé (> 3 s) → ignoré, on attend le prochain fix',
+        () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 80.0,
+          gpsAccuracyMeters: 5.0,
+          fixAgeSeconds: 5.0,
+          vehicleMode: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('hors véhicule, la fraîcheur exigée en voiture ne bloque rien', () {
+      expect(
+        evaluateOffRouteFix(
+          distanceToRouteMeters: 80.0,
+          gpsAccuracyMeters: 5.0,
+          fixAgeSeconds: 5.0,
+          vehicleMode: false,
+        ),
+        isTrue,
+      );
+    });
+
+    test('confirmation : au moins 3 fixes consécutifs requis', () {
+      expect(kOffRouteMinConsecutiveFixes, 3);
     });
   });
 

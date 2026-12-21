@@ -130,7 +130,9 @@ class _MapScreenState extends State<MapScreen>
   static const double _defaultZoom = 13.0;
 
   /// Seuil d'écart à la Route Safe (mètres) au-delà duquel on propose de
-  /// recalculer l'itinéraire pendant le tracking.
+  /// recalculer l'itinéraire pendant le tracking. Le seuil effectif tient
+  /// compte de la précision du fix GPS + une marge de sécurité de 5 m
+  /// (cf. `offRouteThresholdMeters` / `evaluateOffRouteFix`).
   /// (La distance maximale de signalement est `kMaxReportDistanceMeters`,
   /// définie dans `features/reports/domain/models/report_zone.dart`.)
   static const double _kOffRouteThresholdMeters = 10.0;
@@ -236,6 +238,12 @@ class _MapScreenState extends State<MapScreen>
   /// Premier fix GPS (fiable) constaté hors de l'itinéraire : sert de
   /// debounce avant de solliciter l'utilisateur (écart confirmé sur ~4 s).
   DateTime? _offRouteSince;
+
+  /// Nombre de fixes GPS consécutifs constatés hors itinéraire (remis à zéro
+  /// dès qu'un fix est sur l'itinéraire, ignoré ou qu'un trou de signal
+  /// survient). En voiture, l'écart n'est validé qu'après plusieurs fixes
+  /// réels successifs — jamais sur une position extrapolée entre deux fixes.
+  int _offRouteConsecutiveFixes = 0;
 
   /// Dernière fois où l'utilisateur a été sollicité pour un recalcul
   /// (cooldown anti-spam).
@@ -568,6 +576,7 @@ class _MapScreenState extends State<MapScreen>
     // dérive pas de cap à partir de deux fixes trop éloignés dans le temps.
     if (dtPrev > 4.0) {
       _offRouteSince = null;
+      _offRouteConsecutiveFixes = 0;
       _movementAccumulator = 0.0;
     }
 
@@ -1393,16 +1402,23 @@ class _MapScreenState extends State<MapScreen>
       );
   }
 
-  /// Met à jour le suivi de la Route Safe à partir d'une position GPS :
+  /// Met à jour le suivi de la Route Safe à partir d'un fix GPS :
   ///   - grise la portion déjà parcourue (pour éviter de rebrousser chemin),
   ///   - détecte un écart > seuil et le signale, avec garde-fous GPS
-  ///     (fix imprécis ignoré, écart à confirmer ~4 s, cooldown anti-spam).
+  ///     (fix imprécis ignoré, écart à confirmer ~4 s sur plusieurs fixes,
+  ///     cooldown anti-spam).
+  ///
+  /// ⚠️ N'est appelée QUE depuis `_onPositionUpdate`, avec le fix GPS **brut**
+  /// (jamais avec la position extrapolée/lissée du ticker) : en voiture
+  /// notamment, la sortie de route n'est vérifiée qu'à l'arrivée d'un fix GPS
+  /// réel et frais, avec la même règle de seuil (précision + marge 5 m).
   void _updateRouteTracking(Position p) {
     final route = _safeRoutePoints;
     if (!_isTracking || route == null || route.length < 2) {
       _passedRoutePoints = null;
       _offRouteArmed = true;
       _offRouteSince = null;
+      _offRouteConsecutiveFixes = 0;
       return;
     }
 
@@ -1420,24 +1436,35 @@ class _MapScreenState extends State<MapScreen>
     // Un fix imprécis (perte de signal, tunnel, ville dense, reprise après
     // coupure) ne doit ni déclencher ni réarmer la détection « hors
     // itinéraire » : sinon l'app sollicite l'utilisateur à tort et en boucle.
-    final accuracy = p.accuracy;
-    if (accuracy.isFinite && accuracy > _kMaxAccuracyForOffRouteMeters) {
+    // En véhicule, un fix trop ancien (rejoué / mis en cache) est également
+    // ignoré : on attend le prochain fix GPS frais.
+    final fixAgeSeconds =
+        DateTime.now().difference(p.timestamp).inMicroseconds / 1e6;
+    final offRoute = evaluateOffRouteFix(
+      distanceToRouteMeters: split.distanceMeters,
+      gpsAccuracyMeters: p.accuracy,
+      hasAccuracy: p.hasAccuracy,
+      fixAgeSeconds: fixAgeSeconds,
+      vehicleMode: _vehicleMode,
+      baseMeters: _kOffRouteThresholdMeters,
+      maxAccuracyMeters: _kMaxAccuracyForOffRouteMeters,
+    );
+    if (offRoute == null) {
       _offRouteSince = null;
+      _offRouteConsecutiveFixes = 0;
       return;
     }
 
-    // Le seuil ne peut pas être plus petit que la précision GPS courante.
-    final threshold = offRouteThresholdMeters(
-      gpsAccuracyMeters: accuracy,
-      baseMeters: _kOffRouteThresholdMeters,
-    );
-
-    if (split.distanceMeters > threshold) {
-      // Debounce : l'écart doit persister (fixes stables successifs) avant
-      // de solliciter l'utilisateur.
+    if (offRoute) {
+      // Debounce : l'écart doit persister sur plusieurs fixes GPS réels
+      // successifs (≥ kOffRouteMinConsecutiveFixes) et pendant au moins
+      // _kOffRouteConfirmDelay avant de solliciter l'utilisateur.
+      _offRouteConsecutiveFixes++;
       final now = DateTime.now();
       _offRouteSince ??= now;
-      final confirmed = now.difference(_offRouteSince!) >= _kOffRouteConfirmDelay;
+      final confirmed =
+          now.difference(_offRouteSince!) >= _kOffRouteConfirmDelay &&
+              _offRouteConsecutiveFixes >= kOffRouteMinConsecutiveFixes;
       final cooldownOk = _lastOffRoutePromptAt == null ||
           now.difference(_lastOffRoutePromptAt!) >= _kOffRoutePromptCooldown;
       if (_offRouteArmed && confirmed && cooldownOk && !_offRoutePromptActive) {
@@ -1450,6 +1477,7 @@ class _MapScreenState extends State<MapScreen>
       // le debounce.
       _offRouteArmed = true;
       _offRouteSince = null;
+      _offRouteConsecutiveFixes = 0;
     }
   }
 
@@ -1553,6 +1581,7 @@ class _MapScreenState extends State<MapScreen>
     _transitMonitor = null;
     _offRouteArmed = true;
     _offRouteSince = null;
+    _offRouteConsecutiveFixes = 0;
     _lastOffRoutePromptAt = null;
     _applyWakelock();
     _stopSmoothTickerIfIdle();
@@ -1990,6 +2019,7 @@ class _MapScreenState extends State<MapScreen>
       _arrivalPromptActive = false;
       _offRouteArmed = true;
       _offRouteSince = null;
+      _offRouteConsecutiveFixes = 0;
       _lastOffRoutePromptAt = null;
       _initTransitAlightMonitor(selected);
       _applyWakelock();
@@ -3784,6 +3814,7 @@ class _MapScreenState extends State<MapScreen>
                                           _transitMonitor = null;
                                           _offRouteArmed = true;
                                           _offRouteSince = null;
+                                          _offRouteConsecutiveFixes = 0;
                                           _applyWakelock();
                                         },
                                         child: Padding(
