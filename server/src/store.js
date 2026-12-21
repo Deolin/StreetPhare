@@ -28,8 +28,10 @@ const log = (category, message) => {
   console.log(`[${ts}] - [${category}] ${message}`);
 };
 
-/// Chemin du fichier de persistance (configurable).
-const STORE_PATH = config.storePath || path.join(__dirname, '..', 'data', 'store.json');
+/// Chemin du fichier de persistance (configurable, surchargeable par
+/// `STORE_PATH` pour isoler les tests).
+const STORE_PATH = config.storePath || process.env.STORE_PATH ||
+  path.join(__dirname, '..', 'data', 'store.json');
 const STORE_TMP_PATH = STORE_PATH + '.tmp';
 const SAVE_DEBOUNCE_MS = 2000; // throttle d'écriture disque
 const MEDIC_MISSION_TIMEOUT_MS = 30 * 1000; // délai de réponse street-medic
@@ -211,6 +213,32 @@ class Store {
   // ALERTES
   // ═══════════════════════════════════════════════════════════════════════
 
+  /// Fait passer le statut d'un signalement à `validated` dès que le
+  /// consensus est atteint (≥ `consensusThreshold` votes distincts ou
+  /// validation éclaireur/admin). Ne ressuscite jamais un signalement
+  /// `rejected` / `voided` / `tombstone`.
+  ///
+  /// Retourne `true` si le statut vient de passer à `validated`.
+  promoteIfConsensus(alert) {
+    if (!alert) return false;
+    if (alert.status === 'rejected' ||
+        alert.status === 'voided' ||
+        alert.status === 'tombstone') {
+      return false;
+    }
+    const votes = Array.isArray(alert.votes) ? alert.votes.length : 0;
+    const reached = Boolean(alert.scoutValidated) ||
+      votes >= config.consensusThreshold;
+    if (reached && alert.status !== 'validated') {
+      const nowIso = new Date().toISOString();
+      alert.status = 'validated';
+      alert.validatedAt = nowIso;
+      alert.updatedAt = nowIso;
+      return true;
+    }
+    return false;
+  }
+
   addAlert(alert) {
     // Filtrage anti-faux-positif sur la densité : ignore les rapports de densité
     // sous le seuil de foule configuré (ex: 25 utilisateurs minimum).
@@ -234,8 +262,21 @@ class Store {
       }
       // Propagation des champs mutables lors de la réplication
       // Primary ↔ Backup : le statut (validé/rejeté) doit être
-      // synchronisé, pas seulement les votes.
-      if (alert.status !== undefined) existing.status = alert.status;
+      // synchronisé, pas seulement les votes. En revanche, un statut DÉJÀ
+      // terminal (validated/rejected/voided/tombstone) n'est jamais
+      // rétrogradé par une copie locale obsolète (`pending`/`active`).
+      if (alert.status !== undefined) {
+        const incoming = alert.status;
+        const terminal = existing.status === 'validated' ||
+          existing.status === 'rejected' ||
+          existing.status === 'voided' ||
+          existing.status === 'tombstone';
+        const escalated = incoming === 'validated' ||
+          incoming === 'rejected' ||
+          incoming === 'voided' ||
+          incoming === 'tombstone';
+        if (!terminal || escalated) existing.status = incoming;
+      }
       if (alert.type !== undefined) existing.type = alert.type;
       if (alert.lat !== undefined) existing.lat = alert.lat;
       if (alert.lng !== undefined) existing.lng = alert.lng;
@@ -246,20 +287,25 @@ class Store {
       if (alert.voidedAt !== undefined) existing.voidedAt = alert.voidedAt;
       if (alert.lastVoteAt !== undefined) existing.lastVoteAt = alert.lastVoteAt;
       if (alert.downvotes !== undefined) existing.downvotes = alert.downvotes;
+      // Consensus atteint par la fusion des votes → validation automatique.
+      this.promoteIfConsensus(existing);
       existing.updatedAt = nowIso;
       this._scheduleSave();
       return existing;
     }
-    this.alerts.push({
+    const stored = {
       ...alert,
       downvotes: Array.isArray(alert.downvotes) ? alert.downvotes : [],
       createdAt: alert.createdAt || nowIso,
       lastVoteAt: alert.lastVoteAt || alert.createdAt || nowIso,
       updatedAt: nowIso,
-    });
+    };
+    if (!stored.status) stored.status = 'pending';
+    this.promoteIfConsensus(stored);
+    this.alerts.push(stored);
     this._scheduleSave();
-    this.emit('alert_added', this.alerts[this.alerts.length - 1]);
-    return this.alerts[this.alerts.length - 1];
+    this.emit('alert_added', stored);
+    return stored;
   }
 
   /// Fusionne un signalement dans une alerte existante de MÊME type et proche
@@ -292,6 +338,8 @@ class Store {
       if (!target.votes.includes(v)) target.votes.push(v);
     }
     const nowIso = new Date().toISOString();
+    // Validation automatique dès que la fusion atteint le seuil de consensus.
+    this.promoteIfConsensus(target);
     target.lastVoteAt = nowIso;
     target.updatedAt = nowIso;
     // Tombstone le signalement absorbé : les clients supprimeront leur copie
@@ -370,10 +418,11 @@ class Store {
       }
       alert.lastVoteAt = nowIso;
       alert.updatedAt = nowIso;
-      const validated = alert.scoutValidated || alert.status === 'validated' || alert.votes.length >= config.consensusThreshold;
-      if (validated && alert.status === 'active') {
-        alert.status = 'validated';
-      }
+      // Promotion automatique à `validated` dès le seuil de consensus
+      // (quel que soit le statut initial : pending, active…).
+      this.promoteIfConsensus(alert);
+      const validated = alert.scoutValidated || alert.status === 'validated' ||
+        alert.votes.length >= config.consensusThreshold;
       this._scheduleSave();
       return {
         alert,
@@ -617,10 +666,28 @@ class Store {
   // ═══════════════════════════════════════════════════════════════════════
 
   addMeshMessage(payload) {
+    const kind = payload.kind || 'mesh';
+    // ── Messages de « bruit » éphémères : relayés en direct mais JAMAIS
+    // persistés dans le backlog store-and-forward ────────────────────────
+    // Pings de présence (toutes les 15 s/appareil), ACKs applicatifs, gossip
+    // et demandes de payloads saturaient le backlog (welcome limité à 50
+    // messages) et en évincaient les vrais messages chat/alertes, empêchant
+    // le rattrapage des messages manqués pendant une déconnexion.
+    const ephemeralKinds = new Set([
+      'ping', 'ack', 'gossip', 'alert_request', 'sync_from',
+    ]);
+    if (ephemeralKinds.has(kind)) {
+      this.recordPeerActivity(payload.sender_id || 'unknown');
+      this._msgTimestamps.push(Date.now());
+      if (this._msgTimestamps.length > 1000) {
+        this._msgTimestamps = this._msgTimestamps.slice(-1000);
+      }
+      return null;
+    }
     const msg = {
       id: require('uuid').v4(),
       seq: ++this.meshSeq,
-      kind: payload.kind || 'mesh',
+      kind,
       data: payload.data || payload,
       receivedAt: new Date().toISOString(),
       senderId: payload.sender_id || 'unknown',
@@ -1297,7 +1364,11 @@ class Store {
     for (const u of userIds) {
       if (!a.votes.includes(u)) { a.votes.push(u); added++; }
     }
-    if (added) { a.updatedAt = new Date().toISOString(); this._scheduleSave(); }
+    if (added) {
+      this.promoteIfConsensus(a);
+      a.updatedAt = new Date().toISOString();
+      this._scheduleSave();
+    }
     return added;
   }
 

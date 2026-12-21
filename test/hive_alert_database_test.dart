@@ -209,6 +209,102 @@ void main() {
         );
         expect(db.getById('merge-status')!.status, AlertStatus.active);
       });
+
+      test('propage un statut `validated` reçu du réseau (pair/serveur)',
+          () async {
+        await db.insertOrMerge(
+          _testAlert(
+            id: 'merge-validated',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.active,
+          ),
+        );
+        await db.insertOrMerge(
+          _testAlert(
+            id: 'merge-validated',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.validated,
+          ),
+        );
+        expect(db.getById('merge-validated')!.status, AlertStatus.validated);
+      });
+
+      test('ne rétrograde jamais un statut `validated`', () async {
+        await db.insertOrMerge(
+          _testAlert(
+            id: 'merge-no-downgrade',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.validated,
+          ),
+        );
+        await db.insertOrMerge(
+          _testAlert(
+            id: 'merge-no-downgrade',
+            confirmations: {'u1'},
+            status: AlertStatus.pending,
+          ),
+        );
+        expect(
+          db.getById('merge-no-downgrade')!.status,
+          AlertStatus.validated,
+        );
+      });
+    });
+
+    // ── 3 bis. upsertFromServer() ──────────────────────────────────────
+    group('upsertFromServer()', () {
+      test('promeut `pending` → `validated` quand le serveur valide',
+          () async {
+        await db.upsert(
+          _testAlert(id: 'srv-valid', confirmations: {'u1'}),
+        );
+        await db.upsertFromServer(
+          _testAlert(
+            id: 'srv-valid',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.validated,
+          ),
+        );
+        final alert = db.getById('srv-valid')!;
+        expect(alert.status, AlertStatus.validated);
+        expect(alert.confirmations.length, 3);
+      });
+
+      test('un écho serveur obsolète `pending` ne rétrograde pas `validated`',
+          () async {
+        await db.upsert(
+          _testAlert(
+            id: 'srv-no-downgrade',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.validated,
+          ),
+        );
+        await db.upsertFromServer(
+          _testAlert(
+            id: 'srv-no-downgrade',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.pending,
+          ),
+        );
+        expect(
+          db.getById('srv-no-downgrade')!.status,
+          AlertStatus.validated,
+        );
+      });
+
+      test('le rejet serveur reste prioritaire', () async {
+        await db.upsert(
+          _testAlert(
+            id: 'srv-reject',
+            confirmations: {'u1', 'u2', 'u3'},
+            status: AlertStatus.validated,
+          ),
+        );
+        await db.upsertFromServer(
+          _testAlert(id: 'srv-reject', status: AlertStatus.rejected),
+        );
+        expect(db.getById('srv-reject')!.status, AlertStatus.rejected);
+      });
     });
 
     // ── 4. purgeExpired() ──────────────────────────────────────────────
@@ -443,6 +539,15 @@ void main() {
         final pending = db.getPendingUpload();
         expect(pending.any((a) => a.id == 'upload-done'), isFalse);
       });
+
+      test('inclut aussi les alertes `validated` non uploadées', () async {
+        await db.upsert(_testAlert(
+          id: 'upload-validated',
+          status: AlertStatus.validated,
+        ));
+        final pending = db.getPendingUpload();
+        expect(pending.any((a) => a.id == 'upload-validated'), isTrue);
+      });
     });
 
     group('markUploaded()', () {
@@ -460,6 +565,20 @@ void main() {
 
       test('ne fait rien pour un id inexistant', () async {
         await db.markUploaded('inexistant', 'server'); // ne doit pas lever
+      });
+
+      test('ne rétrograde jamais un statut `validated` en `active`',
+          () async {
+        await db.upsert(_testAlert(
+          id: 'mark-validated',
+          status: AlertStatus.validated,
+          confirmations: {'u1', 'u2', 'u3'},
+        ));
+        await db.markUploaded('mark-validated', 'https://server.local');
+
+        final alert = db.getById('mark-validated')!;
+        expect(alert.status, AlertStatus.validated);
+        expect(alert.uploadedTo, 'https://server.local');
       });
     });
 

@@ -21,6 +21,11 @@ enum AlertStatus {
 
   /// Alerte rejetée (quorum insuffisant, TTL expiré avant validation).
   rejected,
+
+  /// Alerte validée par le serveur (consensus ≥3 votes atteint côté
+  /// serveur, ou validation éclaireur/admin). Statut terminal : elle reste
+  /// visible jusqu'à son TTL de type et ne doit jamais être rétrogradée.
+  validated,
 }
 
 /// Type d'alerte aligné sur le contrat serveur Node.js
@@ -82,10 +87,7 @@ class Alert {
       densityValue: json['density_value'] as int?,
       createdAt: _parseDate(json['createdAt'] ?? json['timestamp']),
       ttlHours: (json['ttl_hours'] as int?) ?? 24,
-      status: AlertStatus.values.firstWhere(
-        (s) => s.name == statusStr,
-        orElse: () => AlertStatus.pending,
-      ),
+      status: alertStatusFromName(statusStr),
       confirmations: ((json['votes'] ?? json['confirmations']) as List?)
               ?.map((e) => e.toString())
               .toSet() ??
@@ -113,6 +115,30 @@ class Alert {
     if (value == null) return DateTime.now().toUtc();
     final parsed = DateTime.tryParse(value.toString());
     return (parsed ?? DateTime.now()).toUtc();
+  }
+
+  /// Résout un [AlertStatus] à partir d'un identifiant texte serveur :
+  ///   - `pending` → [AlertStatus.pending]
+  ///   - `active` → [AlertStatus.active]
+  ///   - `validated` → [AlertStatus.validated] (ne doit JAMAIS retomber sur
+  ///     `pending`, sinon un signalement validé est traité comme « en attente »
+  ///     puis masqué au bout de la durée d'affichage pending)
+  ///   - `rejected` / `voided` / `void` / `tombstone` → [AlertStatus.rejected]
+  static AlertStatus alertStatusFromName(String? name) {
+    switch ((name ?? '').toLowerCase()) {
+      case 'validated':
+        return AlertStatus.validated;
+      case 'active':
+        return AlertStatus.active;
+      case 'rejected':
+      case 'voided':
+      case 'void':
+      case 'tombstone':
+        return AlertStatus.rejected;
+      case 'pending':
+      default:
+        return AlertStatus.pending;
+    }
   }
 
   /// Résout un [AlertType] à partir d'un identifiant texte, qu'il provienne
@@ -225,8 +251,14 @@ class Alert {
   /// confirmations distinctes).
   bool get isValidatedByConsensus => confirmations.length >= 3;
 
+  /// `true` si l'alerte est confirmée (par consensus local ou par le
+  /// serveur/éclaireur) et donc pleinement visible.
+  bool get isConfirmed =>
+      status == AlertStatus.active || status == AlertStatus.validated;
+
   /// Ajoute une confirmation. Passe le statut à [AlertStatus.active]
-  /// dès que le seuil de consensus est atteint.
+  /// dès que le seuil de consensus est atteint (sans rétrograder un statut
+  /// déjà `validated`).
   /// Met à jour [lastModifiedAt] à chaque ajout.
   bool addConfirmation(String ephemeralUserId) {
     if (confirmations.add(ephemeralUserId)) {

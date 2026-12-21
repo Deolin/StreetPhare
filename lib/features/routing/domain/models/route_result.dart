@@ -43,6 +43,29 @@ class RestrictedSegment {
   final String reason;
 }
 
+/// Arrêt d'un tronçon en transports en commun (nom + position GPS).
+///
+/// Utilisé pour détecter par la position l'avant-dernier arrêt d'un trajet
+/// TC (alerte « descendez à l'arrêt suivant »).
+class RouteTransitStop {
+  const RouteTransitStop({
+    required this.name,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  /// Nom de l'arrêt tel que fourni par le réseau (OTP/GTFS).
+  final String name;
+
+  /// Latitude de l'arrêt (degrés).
+  final double latitude;
+
+  /// Longitude de l'arrêt (degrés).
+  final double longitude;
+
+  LatLng get latLng => LatLng(latitude, longitude);
+}
+
 /// Un tronçon (leg) d'un itinéraire en transports en commun :
 /// marche d'accès, trajet en bus/tram/train, correspondance, etc.
 class RouteTransitLeg {
@@ -60,6 +83,11 @@ class RouteTransitLeg {
     this.distanceMeters = 0,
     this.stopCount = 0,
     this.colorHex,
+    this.stops = const <RouteTransitStop>[],
+    this.fromLatitude,
+    this.fromLongitude,
+    this.toLatitude,
+    this.toLongitude,
   });
 
   /// Mode de déplacement : `WALK`, `BUS`, `TRAM`, `RAIL`, `SUBWAY`, `FERRY`…
@@ -100,6 +128,47 @@ class RouteTransitLeg {
 
   /// Couleur de la ligne au format hexadécimal `RRGGBB` (optionnel).
   final String? colorHex;
+
+  /// Arrêts intermédiaires du tronçon (dans l'ordre de parcours, avec leur
+  /// position GPS). Le DERNIER élément est l'avant-dernier arrêt du trajet
+  /// (juste avant l'arrêt de descente, qui est [toName]/[toLatitude]).
+  final List<RouteTransitStop> stops;
+
+  /// Position GPS de l'arrêt de montée (optionnelle).
+  final double? fromLatitude;
+  final double? fromLongitude;
+
+  /// Position GPS de l'arrêt de descente (optionnelle).
+  final double? toLatitude;
+  final double? toLongitude;
+
+  /// Avant-dernier arrêt du tronçon (celui juste avant la descente).
+  ///
+  /// C'est le dernier arrêt intermédiaire connu ; à défaut (tronçon sans
+  /// arrêt intermédiaire listé) l'arrêt de montée si sa position est connue.
+  RouteTransitStop? get penultimateStop {
+    if (stops.isNotEmpty) return stops.last;
+    final lat = fromLatitude;
+    final lon = fromLongitude;
+    if (lat == null || lon == null) return null;
+    return RouteTransitStop(
+      name: fromName ?? '',
+      latitude: lat,
+      longitude: lon,
+    );
+  }
+
+  /// Arrêt de descente (destination du tronçon), avec sa position si connue.
+  RouteTransitStop? get alightingStop {
+    final lat = toLatitude;
+    final lon = toLongitude;
+    if (lat == null || lon == null) return null;
+    return RouteTransitStop(
+      name: toName ?? '',
+      latitude: lat,
+      longitude: lon,
+    );
+  }
 
   /// Durée formatée : « 4 min », « 1h05 ».
   String get durationLabel {

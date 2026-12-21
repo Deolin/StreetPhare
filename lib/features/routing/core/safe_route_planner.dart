@@ -44,9 +44,19 @@ class SafeRoutePlanner {
     RoutingProfile profile = RoutingProfile.pedestrian,
     AvoidanceFilters filters = const AvoidanceFilters(),
   }) async {
-    // 0) Collecte les dangers visibles (transmis au moteur central pour
-    //    l'évitement des zones à risque).
-    final dangers = _collectDangerPoints(filters);
+    // 0) Collecte des dangers visibles :
+    //    - `dangers`     : ceux dont le filtre d'évitement est activé
+    //                      (contournement / pénalités dans le moteur) ;
+    //    - `riskDangers` : TOUS les dangers visibles (catégories dont le
+    //                      filtre est désactivé incluses) pour le score de
+    //                      risque total : un danger traversé est compté même
+    //                      s'il n'a pas été évité.
+    final visibleAlerts = _collectVisibleAlerts();
+    final riskDangers = visibleAlerts.map(DangerPoint.fromAlert).toList();
+    final dangers = visibleAlerts
+        .where((a) => filters.shouldAvoid(a.type))
+        .map(DangerPoint.fromAlert)
+        .toList();
 
     // 1) Demande les alternatives au moteur central (cascade routable
     //    SPG → natif GraphHopper → serveur/OSRM).
@@ -57,6 +67,7 @@ class SafeRoutePlanner {
       flags: const RoutingFlags(includeAlternatives: true, maxAlternatives: 3),
       avoidFilters: filters,
       avoidPoints: dangers,
+      riskPoints: riskDangers,
     );
 
     var routes = List<RouteResult>.from(result.routes);
@@ -156,15 +167,16 @@ class SafeRoutePlanner {
     return segments;
   }
 
-  List<DangerPoint> _collectDangerPoints(AvoidanceFilters filters) {
+  /// Alertes visibles/évitables (tous types confondus).
+  ///
+  /// Contrairement à l'évitement (piloté par [AvoidanceFilters]), le score de
+  /// risque total doit considérer TOUS les dangers visibles, y compris ceux
+  /// dont le filtre est désactivé ou ceux finalement traversés.
+  List<Alert> _collectVisibleAlerts() {
     try {
-      final alerts = AlertVisibilityPolicy.filterAvoidable(
+      return AlertVisibilityPolicy.filterAvoidable(
         HiveAlertDatabase.instance.getAllValid(),
       );
-      return alerts
-          .where((a) => filters.shouldAvoid(a.type))
-          .map(DangerPoint.fromAlert)
-          .toList();
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[SafeRoutePlanner] collecte dangers impossible : $e');

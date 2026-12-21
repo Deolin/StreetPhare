@@ -312,4 +312,79 @@ void main() {
       expect(ranked.last.label, '🛤 Alternative TC 1 : 🚌 710 → 🚆 S61');
     });
   });
+
+  group('OTP — arrêts TC avec positions (détection descente)', () {
+    test('la requête GraphQL demande lat/lon des arrêts intermédiaires', () {
+      expect(OpenTripPlannerService.kPlanQuery,
+          contains('intermediateStops { name lat lon }'));
+    });
+
+    test('stops, avant-dernier arrêt et arrêt de descente sont extraits', () {
+      final json = {
+        'data': {
+          'plan': {
+            'itineraries': [
+              {
+                'startTime': _t0,
+                'endTime': _tEnd,
+                'duration': 1200,
+                'legs': [
+                  {
+                    'mode': 'BUS',
+                    'transitLeg': true,
+                    'startTime': _t0,
+                    'endTime': _tEnd,
+                    'duration': 1200,
+                    'distance': 4200.0,
+                    'from': {
+                      'name': 'FLEURUS Camp Dandois',
+                      'lat': 50.474401,
+                      'lon': 4.54392,
+                    },
+                    'to': {
+                      'name': 'CHARLEROI Palais',
+                      'lat': 50.414917,
+                      'lon': 4.444568,
+                    },
+                    'legGeometry': {
+                      'coordinates': [
+                        [4.54392, 50.474401],
+                        [4.444568, 50.414917],
+                      ],
+                    },
+                    'route': {'shortName': '710', 'longName': 'Fleurus - Charleroi'},
+                    'trip': {'tripHeadsign': 'Charleroi'},
+                    'agency': {'name': 'TEC'},
+                    'intermediateStops': [
+                      {
+                        'name': 'FLEURUS Martinroux',
+                        'lat': 50.466563,
+                        'lon': 4.536983,
+                      },
+                      {
+                        'name': 'CHARLEROI Rue du Fort',
+                        'lat': 50.4158,
+                        'lon': 4.4444,
+                      },
+                    ],
+                  },
+                ],
+              }
+            ],
+          },
+        },
+      };
+      final routes = OpenTripPlannerService.parseGraphQlPlan(jsonEncode(json));
+      expect(routes, hasLength(1));
+      final leg = routes.first.transitLegs.single;
+      expect(leg.stops, hasLength(2));
+      expect(leg.stops.first.name, 'FLEURUS Martinroux');
+      expect(leg.penultimateStop?.name, 'CHARLEROI Rue du Fort');
+      expect(leg.penultimateStop?.latitude, closeTo(50.4158, 1e-6));
+      expect(leg.alightingStop?.name, 'CHARLEROI Palais');
+      expect(leg.alightingStop?.latitude, closeTo(50.414917, 1e-6));
+      expect(leg.fromLatitude, closeTo(50.474401, 1e-6));
+      expect(leg.stopCount, 3); // 2 arrêts intermédiaires + 1
+    });
+  });
 }

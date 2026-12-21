@@ -51,8 +51,11 @@ class AlertVisibilityPolicy {
       return (alert.densityValue ?? 0) >= minCrowdDensityThreshold;
     }
 
-    // Règle 1 : consensus collectif atteint.
-    if (alert.status == AlertStatus.active) return true;
+    // Règle 1 : consensus collectif atteint (côté serveur ou éclaireur).
+    if (alert.status == AlertStatus.active ||
+        alert.status == AlertStatus.validated) {
+      return true;
+    }
     if (alert.isValidatedByConsensus) return true;
 
     // Règle 2 : seuil de 3 votes atteint.

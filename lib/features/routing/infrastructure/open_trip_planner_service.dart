@@ -83,7 +83,7 @@ query plan(
         route { shortName longName color textColor }
         trip { tripHeadsign }
         agency { name }
-        intermediateStops { name }
+        intermediateStops { name lat lon }
       }
     }
   }
@@ -327,6 +327,23 @@ query plan(
     final stopCount = isTransit ? ((stops is List ? stops.length : 0) + 1) : 0;
     final distanceMeters = (rawLeg['distance'] as num?)?.toDouble() ?? 0;
 
+    // Arrêts intermédiaires avec position GPS (détection par position de
+    // l'avant-dernier arrêt pour l'alerte de descente en navigation TC).
+    final parsedStops = <RouteTransitStop>[];
+    if (stops is List) {
+      for (final rawStop in stops) {
+        if (rawStop is! Map<String, dynamic>) continue;
+        final lat = _parseDouble(rawStop['lat']);
+        final lon = _parseDouble(rawStop['lon']);
+        if (lat == null || lon == null) continue;
+        parsedStops.add(RouteTransitStop(
+          name: _clean(rawStop['name']) ?? '',
+          latitude: lat,
+          longitude: lon,
+        ));
+      }
+    }
+
     final info = RouteTransitLeg(
       mode: mode,
       isWalk: !isTransit,
@@ -343,9 +360,23 @@ query plan(
       distanceMeters: distanceMeters,
       stopCount: stopCount,
       colorHex: _clean(route?['color']),
+      stops: parsedStops,
+      fromLatitude: _parseDouble(from?['lat']),
+      fromLongitude: _parseDouble(from?['lon']),
+      toLatitude: _parseDouble(to?['lat']),
+      toLongitude: _parseDouble(to?['lon']),
     );
 
     return _ParsedLeg(points: _decodeLegGeometry(rawLeg), info: info);
+  }
+
+  /// Convertit une valeur JSON numérique en double fini (sinon null).
+  static double? _parseDouble(dynamic value) {
+    if (value is num) {
+      final d = value.toDouble();
+      return d.isFinite ? d : null;
+    }
+    return null;
   }
 
   /// Retourne null pour une chaîne vide / absente / sentinelle OTP.

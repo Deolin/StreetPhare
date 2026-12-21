@@ -11,7 +11,7 @@ const store = require('../store');
 const sync = require('../sync');
 const runtimeConfig = require('../runtimeConfig');
 const { broadcast, broadcastToAll } = require('../services/broadcast');
-const { routingEngine } = require('../services/routing');
+const { routingEngine, routeCrossesAvoid } = require('../services/routing');
 const { tileRouting } = require('../services/tileRouting');
 const { authenticateToken, requireRole, requireScout, requireSuperAdmin, canManageRoleMiddleware } = require('../middleware/auth');
 const scoutService = require('../auth/scoutService');
@@ -166,7 +166,10 @@ router.post('/alerts', reportLimiter, (req, res) => {
     userId,
     eventId: resolvedEventCode,
     votes: isScout ? [] : (userId ? [userId] : []),
-    status: isScout ? 'validated' : 'active',
+    // Citoyen : `pending` tant que le consensus (< 3 votes) n'est pas
+    // atteint → `store.promoteIfConsensus` le passe `validated` dès le
+    // seuil franchi. Éclaireur : validation instantanée.
+    status: isScout ? 'validated' : 'pending',
     scoutValidated: isScout,
     uploadedTo: '',
   };
@@ -174,6 +177,9 @@ router.post('/alerts', reportLimiter, (req, res) => {
   // 1) Anti-doublon : fusion si même type à ≤ 50 m
   const merged = !isScout ? store.mergeNearbyIdentical(alert) : null;
   const saved = merged || store.addAlert(alert);
+  // Promotion automatique si le seuil de consensus est atteint
+  // (éclaireur, ou votes cumulés par la fusion/upsert).
+  store.promoteIfConsensus(saved);
 
   // 2) Détection de signalement contradictoire/différent au même endroit (≤ 50 m)
   const conflicts = store.findContradictoryNearby(saved);
@@ -197,7 +203,8 @@ router.post('/alerts', reportLimiter, (req, res) => {
   // Diffusion temps réel :
   //   - Éclaireur : validation immédiate (bypass consensus).
   //   - Citoyen : validation dès atteinte du seuil de consensus.
-  const validated = isScout || ((saved.votes || []).length >= config.consensusThreshold);
+  const validated = isScout || saved.status === 'validated' ||
+    ((saved.votes || []).length >= config.consensusThreshold);
   // En cas de fusion (deux utilisateurs au même endroit), on diffuse aussi le
   // résultat même sous le seuil de consensus : le point vient d'être recentré
   // et incrémenté d'un vote.
@@ -320,8 +327,10 @@ router.post('/alerts/:id/vote', (req, res) => {
   if (!userId) return res.status(400).json({ error: 'userId requis' });
 
   if (!alert.votes) alert.votes = [];
+  let addedVote = false;
   if (!alert.votes.includes(userId)) {
     alert.votes.push(userId);
+    addedVote = true;
     const nowIso = new Date().toISOString();
     alert.lastVoteAt = nowIso;
     alert.updatedAt = nowIso;
@@ -330,7 +339,14 @@ router.post('/alerts/:id/vote', (req, res) => {
     sync.enqueueAlert(alert);
   }
 
-  const validated = alert.votes.length >= config.consensusThreshold;
+  // Promotion automatique : au franchissement du seuil de consensus, le
+  // signalement passe à `validated` (statut visible pour tous les clients).
+  const promoted = store.promoteIfConsensus(alert);
+  if (promoted && !addedVote) {
+    sync.enqueueAlert(alert);
+  }
+  const validated = alert.status === 'validated' ||
+    alert.votes.length >= config.consensusThreshold;
 
   // Diffusion temps réel : le signalement devient visible pour tout le
   // réseau (mobiles connectés + admin + Backup) dès le franchissement du seuil.
@@ -1374,10 +1390,12 @@ router.get('/route', async (req, res) => {
   try {
     // ── 1) Graphe statique pré-chargé (Fleurus, si présent) ──────────────
     let r = null;
+    let staticCrossesAvoid = false;
     try {
       r = routingEngine.route(
         lat1, lon1, lat2, lon2, avoidPoints, requestedProfile,
       );
+      staticCrossesAvoid = routeCrossesAvoid(r, avoidPoints);
     } catch (e) {
       // Graphe statique absent (ex : déploiement sans données Fleurus) :
       // on enchaîne sur les tuiles dynamiques sans renvoyer d'erreur.
@@ -1387,9 +1405,12 @@ router.get('/route', async (req, res) => {
     let tilesUsed = 0;
 
     // ── 2) Tuiles OSM dynamiques (monde entier) ──────────────────────────
-    if (!r) {
+    // Aussi lorsque le graphe statique (extrait Fleurus partiel) n'a PAS pu
+    // éviter une zone de danger (rue unique / pont sans contournement dans
+    // l'extrait) : le réseau OSM complet des tuiles peut offrir un détour.
+    if (!r || staticCrossesAvoid) {
       try {
-        r = await tileRouting.route({
+        const r2 = await tileRouting.route({
           fromLat: lat1,
           fromLon: lon1,
           toLat: lat2,
@@ -1397,7 +1418,8 @@ router.get('/route', async (req, res) => {
           avoidPoints,
           profile: requestedProfile,
         });
-        if (r) {
+        if (r2 && (!r || !routeCrossesAvoid(r2, avoidPoints))) {
+          r = r2;
           source = 'streetphare_dynamic';
           const stats = tileRouting.lastRouteTiles || [];
           tilesUsed = stats.length;

@@ -178,7 +178,11 @@ class RoutingEngine {
   /// [profile] : profil de déplacement.
   /// [flags] : options de routage.
   /// [avoidFilters] : filtres d'évitement (StreetPhare legacy).
-  /// [avoidPoints] : points à éviter (dangers validés).
+  /// [avoidPoints] : points à éviter (dangers des catégories filtrées).
+  /// [riskPoints] : dangers à compter dans le score de risque total — TOUS
+  ///   les dangers visibles, y compris ceux d'une catégorie dont le filtre
+  ///   d'évitement est désactivé ou ceux finalement traversés (contournement
+  ///   impossible). Si vide, retombe sur [avoidPoints] (rétrocompatible).
   Future<RouteComputeResult> computeRoute({
     required LatLng start,
     required LatLng end,
@@ -186,6 +190,7 @@ class RoutingEngine {
     RoutingFlags flags = const RoutingFlags(),
     AvoidanceFilters avoidFilters = const AvoidanceFilters(),
     List<DangerPoint> avoidPoints = const [],
+    List<DangerPoint> riskPoints = const [],
   }) async {
     // Met à jour le profil courant pour le label.
     _lastProfile = profile;
@@ -196,6 +201,11 @@ class RoutingEngine {
     final dangerPoints = avoidPoints.isNotEmpty
         ? avoidPoints
         : _collectDangerPoints(avoidFilters);
+
+    // Dangers comptés dans le score de risque total : tous les dangers
+    // visibles (même non évités / catégories non filtrées) pour que le total
+    // reflète ce que le tracé traverse réellement.
+    final scorePoints = riskPoints.isNotEmpty ? riskPoints : dangerPoints;
 
     // Avertissements accumulés pendant la cascade (ex : repli TC → piéton).
     final cascadeWarnings = <String>[];
@@ -214,6 +224,19 @@ class RoutingEngine {
     // Tracé local « en arc » (détour excessif) conservé en secours si le
     // moteur réseau (OSRM) échoue (ex : hors-ligne).
     RouteComputeResult? suspiciousCandidate;
+
+    // Tracé valide mais qui traverse ENCORE une zone de danger : un moteur au
+    // réseau incomplet (extrait Fleurus partiel : rue unique / pont sans
+    // contournement) ne peut pas faire mieux. On le garde en secours et on
+    // poursuit la cascade pour laisser une chance à un moteur au réseau plus
+    // complet (tuiles OSM serveur, GraphHopper natif, OSRM).
+    RouteComputeResult? dangerCandidate;
+
+    /// Vrai si le tracé principal du résultat traverse une zone de danger.
+    bool crossesDanger(RouteComputeResult c) =>
+        dangerPoints.isNotEmpty &&
+        c.routes.isNotEmpty &&
+        routeCrossesAnyDanger(c.routes.first.points, dangerPoints);
 
     // ── TRANSIT : OpenTripPlanner (moteur serveur des transports en commun) ──
     // OTP est le moteur dédié aux trajets multi-paliers (marche + TC). S'il
@@ -234,7 +257,7 @@ class RoutingEngine {
           // OTP peut ne proposer que la marche (trajet court, pas de service
           // TC à cette heure…) : on le signale sans masquer le tracé.
           final hasAnyTransit = otpRoutes.any((r) => r.hasTransit);
-          return withWarnings(_applyRiskScore(
+          return withWarnings(applyRiskScore(
             RouteComputeResult(
               routes: otpRoutes,
               source: 'server',
@@ -245,7 +268,7 @@ class RoutingEngine {
                           'itinéraire piéton proposé.'
                     ],
             ),
-            dangerPoints,
+            scorePoints,
           ));
         }
       } catch (e) {
@@ -269,26 +292,39 @@ class RoutingEngine {
         timeout: kServerRouteTimeout,
       );
       if (serverRoutes.isNotEmpty) {
-        final candidate = _applyRiskScore(
+        final candidate = applyRiskScore(
           RouteComputeResult(routes: serverRoutes, source: 'server'),
-          dangerPoints,
+          scorePoints,
         );
         if (!_candidateIsSuspicious(start, end, candidate)) {
-          onCascadeStep?.call(CascadeStep.server);
-          if (kDebugMode) {
-            debugPrint('[RoutingEngine] ✅ Serveur StreetPhare → '
-                '${serverRoutes.first.points.length} points');
+          if (crossesDanger(candidate)) {
+            // Le graphe serveur n'a pas pu éviter le danger (réseau partiel) :
+            // on garde ce tracé en secours et on poursuit vers un moteur au
+            // réseau plus complet qui pourra peut-être contourner.
+            dangerCandidate ??= candidate;
+            if (kDebugMode) {
+              debugPrint('[RoutingEngine] ⚠ Serveur : tracé traversant une '
+                  'zone de danger (contournement introuvable sur ce graphe) '
+                  '→ moteur réseau');
+            }
+          } else {
+            onCascadeStep?.call(CascadeStep.server);
+            if (kDebugMode) {
+              debugPrint('[RoutingEngine] ✅ Serveur StreetPhare → '
+                  '${serverRoutes.first.points.length} points');
+            }
+            return withWarnings(candidate);
           }
-          return withWarnings(candidate);
-        }
-        // Détour « en arc » : le réseau Fleurus est coupé aux limites de
-        // l'extrait OSM. On garde ce tracé en secours mais on poursuit vers
-        // le moteur réseau (données OSM complètes).
-        suspiciousCandidate ??= candidate;
-        if (kDebugMode) {
-          debugPrint('[RoutingEngine] ⚠ Tracé serveur en « arc » '
-              '(détour > $_kMaxPlausibleDetourRatio× la ligne droite) '
-              '→ moteur réseau');
+        } else {
+          // Détour « en arc » : le réseau Fleurus est coupé aux limites de
+          // l'extrait OSM. On garde ce tracé en secours mais on poursuit vers
+          // le moteur réseau (données OSM complètes).
+          suspiciousCandidate ??= candidate;
+          if (kDebugMode) {
+            debugPrint('[RoutingEngine] ⚠ Tracé serveur en « arc » '
+                '(détour > $_kMaxPlausibleDetourRatio× la ligne droite) '
+                '→ moteur réseau');
+          }
         }
       }
     } catch (e) {
@@ -319,20 +355,29 @@ class RoutingEngine {
         );
         if (result.success) {
           final candidate =
-              _applyRiskScore(_toRouteComputeResult(result), dangerPoints);
+              applyRiskScore(_toRouteComputeResult(result), scorePoints);
           if (!_candidateIsSuspicious(start, end, candidate)) {
-            onCascadeStep?.call(CascadeStep.local);
+            if (crossesDanger(candidate)) {
+              dangerCandidate ??= candidate;
+              if (kDebugMode) {
+                debugPrint('[RoutingEngine] ⚠ SPG : tracé traversant une zone '
+                    'de danger → moteur réseau');
+              }
+            } else {
+              onCascadeStep?.call(CascadeStep.local);
+              if (kDebugMode) {
+                debugPrint(
+                    '[RoutingEngine] ✅ SPG (${result.nodesExplored} nœuds, '
+                    '${result.totalDistanceMeters.round()} m)');
+              }
+              return withWarnings(candidate);
+            }
+          } else {
+            suspiciousCandidate ??= candidate;
             if (kDebugMode) {
               debugPrint(
-                  '[RoutingEngine] ✅ SPG (${result.nodesExplored} nœuds, '
-                  '${result.totalDistanceMeters.round()} m)');
+                  '[RoutingEngine] ⚠ Tracé SPG en « arc » → moteur réseau');
             }
-            return withWarnings(candidate);
-          }
-          suspiciousCandidate ??= candidate;
-          if (kDebugMode) {
-            debugPrint(
-                '[RoutingEngine] ⚠ Tracé SPG en « arc » → moteur réseau');
           }
         }
       } catch (e) {
@@ -357,21 +402,30 @@ class RoutingEngine {
               .toList(),
         );
         if (!nativeResult.isEmpty) {
-          final candidate = _applyRiskScore(
+          final candidate = applyRiskScore(
             RouteComputeResult(
               routes: nativeResult.routes,
               source: 'local',
             ),
-            dangerPoints,
+            scorePoints,
           );
           if (!_candidateIsSuspicious(start, end, candidate)) {
-            onCascadeStep?.call(CascadeStep.local);
-            return withWarnings(candidate);
-          }
-          suspiciousCandidate ??= candidate;
-          if (kDebugMode) {
-            debugPrint(
-                '[RoutingEngine] ⚠ Tracé GraphHopper en « arc » → moteur réseau');
+            if (crossesDanger(candidate)) {
+              dangerCandidate ??= candidate;
+              if (kDebugMode) {
+                debugPrint('[RoutingEngine] ⚠ GraphHopper : tracé traversant '
+                    'une zone de danger → moteur réseau');
+              }
+            } else {
+              onCascadeStep?.call(CascadeStep.local);
+              return withWarnings(candidate);
+            }
+          } else {
+            suspiciousCandidate ??= candidate;
+            if (kDebugMode) {
+              debugPrint(
+                  '[RoutingEngine] ⚠ Tracé GraphHopper en « arc » → moteur réseau');
+            }
           }
         }
       } catch (e) {
@@ -389,9 +443,9 @@ class RoutingEngine {
       );
       if (osrmRoutes.isNotEmpty) {
         onCascadeStep?.call(CascadeStep.osmand);
-        return withWarnings(_applyRiskScore(
+        return withWarnings(applyRiskScore(
           RouteComputeResult(routes: osrmRoutes, source: 'osmand'),
-          dangerPoints,
+          scorePoints,
         ));
       }
     } catch (e) {
@@ -399,8 +453,23 @@ class RoutingEngine {
     }
 
     // ── SECOURS HORS-LIGNE ───────────────────────────────────────────────
-    // Le moteur réseau n'a pas répondu : on renvoie le tracé local (même
-    // suspect) plutôt qu'un échec total, en signalant son approximation.
+    // Le moteur réseau n'a pas répondu : on renvoie le meilleur tracé local
+    // plutôt qu'un échec total, en signalant ses limites.
+    // 1) Tracé « en arc » accepté s'il ne traverse aucune zone de danger.
+    if (suspiciousCandidate != null && !crossesDanger(suspiciousCandidate)) {
+      cascadeWarnings.add(
+          'Itinéraire calculé sur un réseau local partiel : le tracé peut être approximatif.');
+      return withWarnings(suspiciousCandidate);
+    }
+    // 2) Tracé valide mais qui n'a pu éviter aucune zone de danger (aucun
+    //    contournement disponible sur les réseaux interrogés).
+    if (dangerCandidate != null) {
+      cascadeWarnings.add(
+          'Impossible d\'éviter entièrement les zones de danger signalées : '
+          'aucun contournement disponible, le tracé proposé en traverse une.');
+      return withWarnings(dangerCandidate);
+    }
+    // 3) Dernier recours : tracé local approximatif (même traversant).
     if (suspiciousCandidate != null) {
       cascadeWarnings.add(
           'Itinéraire calculé sur un réseau local partiel : le tracé peut être approximatif.');
@@ -436,16 +505,41 @@ class RoutingEngine {
     }
   }
 
+  /// Vrai si la polyligne [points] passe à moins de `radiusMeters` d'au moins
+  /// un [DangerPoint] de [dangerPoints] (rayon propre à chaque danger).
+  ///
+  /// Garde-fou de la cascade : un tracé qui traverse encore une zone de danger
+  /// n'est pas accepté comme succès d'un niveau — on tente les niveaux
+  /// suivants (réseau OSM plus complet) avant de s'y résoudre.
+  @visibleForTesting
+  static bool routeCrossesAnyDanger(
+    List<LatLng> points,
+    List<DangerPoint> dangerPoints,
+  ) {
+    if (points.length < 2 || dangerPoints.isEmpty) return false;
+    for (final danger in dangerPoints) {
+      if (routeCrossesDanger(points, [danger.latLng],
+          radiusMeters: danger.radiusMeters)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Applique le score de risque calculé aux itinéraires retournés.
   ///
   /// Le score est la somme des contributions des dangers traversés
   /// (1.0 au centre d'un danger, décroissant jusqu'à 0 au bord du rayon).
-  RouteComputeResult _applyRiskScore(
+  /// [riskPoints] doit contenir TOUS les dangers visibles (y compris ceux
+  /// dont le filtre d'évitement est désactivé ou ceux finalement traversés) :
+  /// un danger traversé est compté même s'il n'a pas pu être évité.
+  @visibleForTesting
+  static RouteComputeResult applyRiskScore(
     RouteComputeResult result,
-    List<DangerPoint> dangerPoints,
+    List<DangerPoint> riskPoints,
   ) {
-    if (dangerPoints.isEmpty || result.routes.isEmpty) return result;
-    final dangerLatLngs = dangerPoints.map((p) => p.latLng).toList();
+    if (riskPoints.isEmpty || result.routes.isEmpty) return result;
+    final dangerLatLngs = riskPoints.map((p) => p.latLng).toList();
     final scored = result.routes
         .map((r) => r.copyWith(
               totalRiskScore: computeRiskScore(r.points, dangerLatLngs),

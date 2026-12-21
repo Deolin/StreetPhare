@@ -90,6 +90,11 @@ class NetworkCoordinator with WidgetsBindingObserver {
   bool _lifecyclePaused = false;
   DateTime? _lastBackgroundTimestamp;
 
+  /// `true` si le mesh P2P (BLE/Wi-Fi/relay) a été stoppé après le timeout
+  /// d'écoute passive en arrière-plan et doit être redémarré au retour au
+  /// premier plan.
+  bool _meshStoppedInBackground = false;
+
   // [3] Mode dégradé : basculement Hive pur si TOUS les serveurs sont hors ligne.
   /// true = aucun serveur (3000 ni 3001) n'est joignable →
   ///  mode local décentralisé via Hive + pings espacés de 3 min.
@@ -428,6 +433,10 @@ class NetworkCoordinator with WidgetsBindingObserver {
           debugPrint('[NetworkCoordinator] BLE — arrêt écoute passive '
               '(timeout 5 min écoulé)');
         }
+        // stop() SANS dispose des transports : le mesh est redémarrable au
+        // retour au premier plan (sinon BLE/Wi-Fi/relay restaient morts
+        // jusqu'au prochain lancement de l'app).
+        _meshStoppedInBackground = true;
         unawaited(_mesh?.stop());
       }
     });
@@ -443,6 +452,18 @@ class NetworkCoordinator with WidgetsBindingObserver {
   void _onAppForegrounded() {
     if (!_lifecyclePaused) return;
     _lifecyclePaused = false;
+
+    // Le mesh P2P a été stoppé après le timeout d'écoute passive (5 min) :
+    // on le redémarre (transports non disposés) pour retrouver BLE,
+    // Wi-Fi Direct et le relay WebSocket.
+    if (_meshStoppedInBackground) {
+      _meshStoppedInBackground = false;
+      unawaited(_mesh?.start());
+      if (kDebugMode) {
+        debugPrint('[NetworkCoordinator] Mesh P2P redémarré '
+            '(retour au premier plan)');
+      }
+    }
 
     final downtime = _lastBackgroundTimestamp != null
         ? DateTime.now().toUtc().difference(_lastBackgroundTimestamp!)
@@ -741,8 +762,14 @@ class NetworkCoordinator with WidgetsBindingObserver {
         // PRIORITÉ LOCALE : diffusion uniquement sur BLE/Wi-Fi local.
         await _mesh!.broadcastRawJsonLocal(wrapper);
       } else {
-        // ARRIÈRE-PLAN : tous les transports (y compris relay distant).
-        await _mesh!.broadcastRawJson(wrapper);
+        // PROPAGATION DISTANTE FIABLE : outbox persistante + enveloppe v1
+        // (ACK + retransmissions, relay inclus). Un message envoyé pendant une
+        // micro-coupure du relay n'est plus perdu : il est réémis et rejoué
+        // via le backlog serveur (`welcome`) à la reconnexion du pair.
+        await _mesh!.broadcastRawJsonReliable(
+          wrapper,
+          kind: 'hive_p2p_message',
+        );
       }
     } catch (e, st) {
       // Capture les pertes de connexion, timeouts, fermetures de socket.
@@ -758,7 +785,10 @@ class NetworkCoordinator with WidgetsBindingObserver {
         if (localPriorityOnly) {
           await _mesh?.broadcastRawJsonLocal(wrapper);
         } else {
-          await _mesh?.broadcastRawJson(wrapper);
+          await _mesh?.broadcastRawJsonReliable(
+            wrapper,
+            kind: 'hive_p2p_message',
+          );
         }
       } catch (_) {
         if (kDebugMode) {
@@ -1013,7 +1043,7 @@ class NetworkCoordinator with WidgetsBindingObserver {
   /// l'upload pour les alertes validées.
   void _onDatabaseChanged(List<Alert> alerts) {
     final validated = alerts
-        .where((a) => a.status == AlertStatus.active && a.uploadedTo.isEmpty)
+        .where((a) => a.isConfirmed && a.uploadedTo.isEmpty)
         .toList();
     if (validated.isNotEmpty) {
       unawaited(_uploadValidatedAlerts());
@@ -1126,7 +1156,7 @@ class NetworkCoordinator with WidgetsBindingObserver {
   /// Purge les alertes expirées.
   Future<void> _purgeAndMaybeSync() async {
     await _db.purgeExpired(onBeforeDelete: (alert) async {
-      if (alert.status == AlertStatus.active && alert.uploadedTo.isEmpty) {
+      if (alert.isConfirmed && alert.uploadedTo.isEmpty) {
         await _failover.uploadAlerts([alert.toJson()]);
       }
     });
@@ -1162,10 +1192,11 @@ class NetworkCoordinator with WidgetsBindingObserver {
       await s.cancel();
     }
     _subs.clear();
-    await _mesh?.stop();
+    await _mesh?.stop(disposeTransports: true);
     await _failover.stop();
     _hiveOnlyMode = false;
     _initialized = false;
     _lifecyclePaused = false;
+    _meshStoppedInBackground = false;
   }
 }

@@ -1,19 +1,22 @@
 // lib/features/settings/presentation/settings_screen.dart
 //
-// Page "Paramètres" de StreetPhare — v2.2
+// Page "Paramètres" de StreetPhare — v2.3 (menu catégorisé)
 //
-// Sections (dans l'ordre d'affichage) :
-//   1. ★ Événements (EN PREMIER — accès rapide rejoindre une manif)
-//   2. Mode Malvoyant / Accessibilité
-//   3. Messagerie Hive P2P (filtre messages)
-//   4. Thème de l'application
-//   5. Mode Économe + Filtre de notifications
-//   6. Filtres d'évitement (Route Safe)
-//   7. Cartes — Cache & Mise à jour
-//   8. Service arrière-plan (notifications persistantes)
-//   9. Contacts d'urgence (Bouton Panic)
-//  10. Guide de l'application (tutoriel)
-//  11. À propos
+// L'écran d'accueil présente un accès rapide « Événements » puis les
+// CATÉGORIES de réglages (voir `settings_categories.dart`) ; chaque catégorie
+// ouvre une page dédiée regroupant ses sections :
+//   • Carte & itinéraires ........ filtres d'évitement, cartes & cache
+//   • Apparence & accessibilité .. thème, skin, malvoyant, langue
+//   • Alertes & autonomie ........ mode économe, service arrière-plan, canaux
+//   • Messagerie & confiance ..... filtre des messages, bloqués, groupe
+//   • Urgence & sécurité ......... contacts PANIC, Street-medic
+//   • Application & aide ......... identifiant, tutoriel, partage APK,
+//                                  bug report, à propos
+//
+// Auparavant, les ~20 sections étaient empilées dans un seul écran : les
+// utilisateurs s'y perdaient.
+
+import 'dart:async';
 
 import 'package:app_settings/app_settings.dart';
 import 'package:flutter/foundation.dart';
@@ -48,29 +51,73 @@ import '../../tutorial/presentation/tutorial_screen.dart';
 import '../data/app_preferences_store.dart';
 import '../data/panic_contact.dart';
 import '../data/panic_contact_store.dart';
+import 'settings_categories.dart';
 
 // ============================================================================
 // SettingsScreen
 // ============================================================================
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({
+    super.key,
+    this.openCategory,
+    this.highlightSection,
+  });
+
+  /// Raccourci direct : ouvre directement la page de cette catégorie au lieu
+  /// de l'accueil « catégories » (ex : dialogue « Aucun contact d'urgence »
+  /// → catégorie Urgence & sécurité).
+  final SettingsCategoryId? openCategory;
+
+  /// Section à mettre en surbrillance (clignotement) à l'ouverture, pour
+  /// montrer précisément l'option concernée à l'utilisateur.
+  final SettingsSectionId? highlightSection;
+
+  /// Ouvre les Paramètres directement sur la bonne section (raccourci
+  /// contextuel depuis un dialogue / une alerte).
+  ///
+  /// La catégorie est déduite de [section] via [settingsCategoryForSection]
+  /// (ou fournie explicitement via [category]). Pour une section épinglée
+  /// hors catégorie (ex : `events`), l'accueil est ouvert avec la
+  /// surbrillance sur cette section.
+  static Future<void> openAt(
+    BuildContext context, {
+    SettingsSectionId? section,
+    SettingsCategoryId? category,
+  }) {
+    final targetCategory = category ??
+        (section != null ? settingsCategoryForSection(section)?.id : null);
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          openCategory: targetCategory,
+          highlightSection: section,
+        ),
+      ),
+    );
+  }
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final ScrollController _scrollController = ScrollController();
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
+    // Raccourci direct vers une catégorie : on affiche directement sa page
+    // (le bouton retour ramène à l'écran d'origine — carte, dialogue…).
+    final openCategoryId = widget.openCategory;
+    if (openCategoryId != null) {
+      final category = kSettingsCategories.firstWhere(
+        (c) => c.id == openCategoryId,
+        orElse: () => kSettingsCategories.first,
+      );
+      return _SettingsCategoryScreen(
+        category: category,
+        highlightSection: widget.highlightSection,
+      );
+    }
+
     final onSurface = Theme.of(context).colorScheme.onSurface;
     return Scaffold(
       appBar: AppBar(
@@ -85,46 +132,396 @@ class _SettingsScreenState extends State<SettingsScreen> {
         iconTheme: IconThemeData(color: onSurface),
       ),
       body: MarsBackground(
-        child: Scrollbar(
-          controller: _scrollController,
-          thumbVisibility: true,
-          child: SingleChildScrollView(
-            controller: _scrollController,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: ValueListenableBuilder<AppLanguage>(
-              valueListenable: AppLocale.instance,
-              builder: (context, _, child) {
-                final s = AppLocale.instance.strings;
-                return Column(
-                  children: [
-                    _EventsSection(strings: s),
-                    const _MyIdentifierSection(),
-                    _LanguageSection(strings: s),
-                    _LowVisionSection(strings: s),
-                    _MessageFilterSection(strings: s),
-                    _BlockedUsersSection(strings: s),
-                    _ThemeSection(strings: s),
-                    _SkinSection(strings: s),
-                    _BatterySaverSection(strings: s),
-                    _AndroidNotificationSection(strings: s),
-                    _AvoidanceFiltersSection(strings: s),
-                    _MapCacheSection(strings: s),
-                    const _StreetMedicSection(),
-                    _BackgroundServiceSection(strings: s),
-                    _PanicContactsSection(strings: s),
-                    const _TrustGroupSection(),
-                    _ShareApkSection(strings: s),
-                    _TutorialSection(strings: s),
-                    _AboutSection(strings: s),
-                    _BugReportSection(strings: s),
-                  ],
+        child: ValueListenableBuilder<AppLanguage>(
+          valueListenable: AppLocale.instance,
+          builder: (context, language, child) {
+            final s = AppLocale.instance.strings;
+            final eventsSection = _EventsSection(strings: s);
+            return _SettingsScrollView(
+              children: [
+                // Accès rapide conservé en tête : rejoindre une manifestation.
+                // Surbrillance si l'utilisateur arrive ici par un raccourci
+                // ciblant cette section (ex : alerte « aucun événement »).
+                if (widget.highlightSection == SettingsSectionId.events)
+                  _BlinkingSectionHighlight(child: eventsSection)
+                else
+                  eventsSection,
+                // Index des catégories : chaque catégorie ouvre sa propre page
+                // (l'empilement de toutes les sections était illisible).
+                _HomeCategoriesHeader(language: language),
+                for (final category in kSettingsCategories)
+                  _CategoryTile(category: category, language: language),
+                const SizedBox(height: 12),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// Menu par catégories — accueil + pages de catégorie
+// ============================================================================
+
+/// Conteneur défilant commun aux écrans Réglages (barre de défilement
+/// toujours visible, fond géré par l'appelant).
+class _SettingsScrollView extends StatefulWidget {
+  const _SettingsScrollView({required this.children});
+  final List<Widget> children;
+
+  @override
+  State<_SettingsScrollView> createState() => _SettingsScrollViewState();
+}
+
+class _SettingsScrollViewState extends State<_SettingsScrollView> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scrollbar(
+      controller: _controller,
+      thumbVisibility: true,
+      child: SingleChildScrollView(
+        controller: _controller,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(children: widget.children),
+      ),
+    );
+  }
+}
+
+/// En-tête de l'accueil : titre + aide (« Réglages par catégorie »).
+class _HomeCategoriesHeader extends StatelessWidget {
+  const _HomeCategoriesHeader({required this.language});
+  final AppLanguage language;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      child: Row(
+        children: [
+          Icon(
+            Icons.category_outlined,
+            color: StreetPhareTheme.primary,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  settingsCategoriesTitle(language),
+                  style: TextStyle(
+                    color: onSurface,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  settingsCategoriesHint(language),
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Carte d'une catégorie sur l'écran d'accueil des réglages.
+class _CategoryTile extends StatelessWidget {
+  const _CategoryTile({required this.category, required this.language});
+
+  final SettingsCategory category;
+  final AppLanguage language;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return _Card(
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: category.color.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(category.icon, color: category.color, size: 24),
+        ),
+        title: Text(
+          settingsCategoryTitle(category.id, language),
+          style: TextStyle(
+            color: onSurface,
+            fontWeight: FontWeight.w600,
+            fontSize: 15,
+          ),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            settingsCategorySubtitle(category.id, language),
+            style: TextStyle(
+              color: onSurface.withValues(alpha: 0.65),
+              fontSize: 12,
+              height: 1.3,
+            ),
+          ),
+        ),
+        trailing:
+            Icon(Icons.chevron_right, color: onSurface.withValues(alpha: 0.4)),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => _SettingsCategoryScreen(category: category),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Page d'une catégorie : rappel du contexte + sections la composant.
+class _SettingsCategoryScreen extends StatelessWidget {
+  const _SettingsCategoryScreen({
+    required this.category,
+    this.highlightSection,
+  });
+  final SettingsCategory category;
+
+  /// Section à faire clignoter à l'ouverture (raccourci direct depuis un
+  /// dialogue/une alerte) pour montrer où se trouve l'option.
+  final SettingsSectionId? highlightSection;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Scaffold(
+      appBar: AppBar(
+        title: ValueListenableBuilder<AppLanguage>(
+          valueListenable: AppLocale.instance,
+          builder: (context, language, _) => Text(
+            settingsCategoryTitle(category.id, language),
+            style: TextStyle(color: onSurface, fontWeight: FontWeight.w600),
+          ),
+        ),
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        iconTheme: IconThemeData(color: onSurface),
+      ),
+      body: MarsBackground(
+        child: ValueListenableBuilder<AppLanguage>(
+          valueListenable: AppLocale.instance,
+          builder: (context, language, _) {
+            final s = AppLocale.instance.strings;
+            return _SettingsScrollView(
+              children: [
+                _CategoryHeader(category: category, language: language),
+                for (final id in category.sections)
+                  for (final w in _sectionWidgetsFor(id, s))
+                    if (highlightSection == id)
+                      _BlinkingSectionHighlight(child: w)
+                    else
+                      w,
+                const SizedBox(height: 16),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Surbrillance clignotante autour d'une section de réglages : entoure la
+/// carte ciblée d'un halo coloré qui pulse quelques secondes, puis laisse un
+/// fin liseré pour situer l'option. Purement visuel (IgnorePointer).
+class _BlinkingSectionHighlight extends StatefulWidget {
+  const _BlinkingSectionHighlight({required this.child});
+  final Widget child;
+
+  @override
+  State<_BlinkingSectionHighlight> createState() =>
+      _BlinkingSectionHighlightState();
+}
+
+class _BlinkingSectionHighlightState
+    extends State<_BlinkingSectionHighlight>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 450),
+  );
+
+  /// Durée totale du clignotement avant de laisser un simple liseré.
+  static const Duration _blinkDuration = Duration(seconds: 3);
+
+  Timer? _stopTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.repeat(reverse: true);
+    _stopTimer = Timer(_blinkDuration, () {
+      if (mounted) {
+        _controller.stop();
+        _controller.value = 0;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _stopTimer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final t = _controller.value; // 0..1
+                final color = StreetPhareTheme.primary;
+                // Marge identique au `_Card` (horizontal 12, vertical 6) pour
+                // que le halo épouse la carte.
+                return Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: color.withValues(alpha: 0.25 + 0.75 * t),
+                        width: 3,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.5 * t),
+                          blurRadius: 18,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               },
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Bandeau d'introduction d'une page de catégorie (icône + résumé).
+class _CategoryHeader extends StatelessWidget {
+  const _CategoryHeader({required this.category, required this.language});
+  final SettingsCategory category;
+  final AppLanguage language;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: category.color.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(category.icon, color: category.color, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              settingsCategorySubtitle(category.id, language),
+              style: TextStyle(
+                color: onSurface.withValues(alpha: 0.7),
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
       ),
     );
+  }
+}
+
+/// Construit les widgets de section correspondant à [id].
+List<Widget> _sectionWidgetsFor(SettingsSectionId id, AppStrings s) {
+  switch (id) {
+    case SettingsSectionId.events:
+      return [_EventsSection(strings: s)];
+    case SettingsSectionId.myIdentifier:
+      return const [_MyIdentifierSection()];
+    case SettingsSectionId.language:
+      return [_LanguageSection(strings: s)];
+    case SettingsSectionId.lowVision:
+      return [_LowVisionSection(strings: s)];
+    case SettingsSectionId.messageFilter:
+      return [_MessageFilterSection(strings: s)];
+    case SettingsSectionId.blockedUsers:
+      return [_BlockedUsersSection(strings: s)];
+    case SettingsSectionId.theme:
+      return [_ThemeSection(strings: s)];
+    case SettingsSectionId.skin:
+      return [_SkinSection(strings: s)];
+    case SettingsSectionId.batterySaver:
+      return [_BatterySaverSection(strings: s)];
+    case SettingsSectionId.androidChannels:
+      return [_AndroidNotificationSection(strings: s)];
+    case SettingsSectionId.avoidanceFilters:
+      return [_AvoidanceFiltersSection(strings: s)];
+    case SettingsSectionId.mapCache:
+      return [_MapCacheSection(strings: s)];
+    case SettingsSectionId.transportMode:
+      return const [_TransportModeSection()];
+    case SettingsSectionId.streetMedic:
+      return const [_StreetMedicSection()];
+    case SettingsSectionId.backgroundService:
+      return [_BackgroundServiceSection(strings: s)];
+    case SettingsSectionId.transitAlerts:
+      return const [_TransitAlertsSection()];
+    case SettingsSectionId.panicContacts:
+      return [_PanicContactsSection(strings: s)];
+    case SettingsSectionId.trustGroup:
+      return const [_TrustGroupSection()];
+    case SettingsSectionId.shareApk:
+      return [_ShareApkSection(strings: s)];
+    case SettingsSectionId.tutorial:
+      return [_TutorialSection(strings: s)];
+    case SettingsSectionId.about:
+      return [_AboutSection(strings: s)];
+    case SettingsSectionId.bugReport:
+      return [_BugReportSection(strings: s)];
   }
 }
 
@@ -829,6 +1226,107 @@ class _BatterySaverSection extends StatelessWidget {
 }
 
 // ============================================================================
+// [5c] Section MODE DE DÉPLACEMENT PAR DÉFAUT (navigation directe)
+// ============================================================================
+
+class _TransportModeSection extends StatelessWidget {
+  const _TransportModeSection();
+
+  /// Valeur sentinelle UI pour « demander à chaque fois » (null en stockage).
+  static const String _askValue = 'ask';
+
+  static const List<({String value, String label, IconData icon})> _options = [
+    (
+      value: _askValue,
+      label: 'Demander à chaque fois',
+      icon: Icons.help_outline,
+    ),
+    (value: 'pedestrian', label: 'Piéton', icon: Icons.directions_walk),
+    (value: 'car', label: 'Voiture', icon: Icons.directions_car),
+    (
+      value: 'transit',
+      label: 'Transports en commun',
+      icon: Icons.directions_bus,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return _Card(
+      child: ValueListenableBuilder<AppPreferences>(
+        valueListenable: AppPreferencesStore.instance,
+        builder: (context, prefs, _) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                icon: Icons.alt_route,
+                title: 'Mode de déplacement par défaut',
+                color: Color(0xFF0277BD),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 30),
+                child: Text(
+                  'Avec un mode défini, la navigation démarre directement '
+                  'sans demander le mode à chaque itinéraire — pratique pour '
+                  'enchaîner plusieurs trajets l\'un après l\'autre. '
+                  '« Demander à chaque fois » affiche la fenêtre de choix.',
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.65),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              RadioGroup<String>(
+                groupValue: prefs.defaultTransportMode ?? _askValue,
+                onChanged: (v) {
+                  if (v == null) return;
+                  AppPreferencesStore.instance
+                      .setDefaultTransportMode(v == _askValue ? null : v);
+                },
+                child: Column(
+                  children: [
+                    for (final o in _options)
+                      RadioListTile<String>(
+                        value: o.value,
+                        title: Row(
+                          children: [
+                            Icon(
+                              o.icon,
+                              size: 18,
+                              color: onSurface.withValues(alpha: 0.75),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                o.label,
+                                style: TextStyle(
+                                  color: onSurface,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        activeColor: StreetPhareTheme.primary,
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ============================================================================
 // [6] Section FILTRES D'ÉVITEMENT
 // ============================================================================
 
@@ -1301,6 +1799,71 @@ class _BackgroundServiceSectionState extends State<_BackgroundServiceSection> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// [8b] Section ALERTES TRANSPORTS EN COMMUN (navigation TC)
+// ============================================================================
+
+class _TransitAlertsSection extends StatelessWidget {
+  const _TransitAlertsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return _Card(
+      child: ValueListenableBuilder<AppPreferences>(
+        valueListenable: AppPreferencesStore.instance,
+        builder: (context, prefs, _) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                icon: Icons.directions_bus,
+                title: 'Alertes transports en commun',
+                color: Color(0xFFE65100),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 30),
+                child: Text(
+                  'En navigation TC, StreetPhare prévient (message + vibration '
+                  '+ son) à l\'avant-dernier arrêt qu\'il faut descendre au '
+                  'suivant, et à l\'approche de l\'arrivée (−20 s puis −5 s).',
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.65),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                title: Text(
+                  'Son des alertes de descente',
+                  style: TextStyle(color: onSurface, fontSize: 14),
+                ),
+                subtitle: Text(
+                  prefs.transitAlightSoundEnabled
+                      ? 'Son activé (la vibration reste toujours active)'
+                      : 'Son coupé (vibration et message visuel conservés)',
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+                value: prefs.transitAlightSoundEnabled,
+                onChanged: (v) =>
+                    AppPreferencesStore.instance.setTransitAlightSound(v),
+                activeThumbColor: const Color(0xFFE65100),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

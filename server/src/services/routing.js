@@ -379,6 +379,61 @@ class RoutingEngine {
 
 // Singleton partagé.
 const routingEngine = new RoutingEngine();
+/**
+ * Distance minimale (mètres) entre un point (lat, lon) et une polyligne
+ * `[[lat, lon], ...]` (projection équirectangulaire locale).
+ */
+function minDistancePointToPolyline(lat, lon, points) {
+  if (!Array.isArray(points) || points.length === 0) return Infinity;
+  if (points.length === 1) {
+    return haversineMeters(lat, lon, points[0][0], points[0][1]);
+  }
+  const cos = Math.cos((lat * Math.PI) / 180);
+  const px = lon * 111320 * cos;
+  const py = lat * 110540;
+  let best = Infinity;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const ax = a[1] * 111320 * cos;
+    const ay = a[0] * 110540;
+    const bx = b[1] * 111320 * cos;
+    const by = b[0] * 110540;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const cx = ax + t * dx;
+    const cy = ay + t * dy;
+    const d = Math.hypot(px - cx, py - cy);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/**
+ * Vrai si l'itinéraire [route] traverse le rayon d'au moins une zone à éviter
+ * (`avoidPoints` : `{ lat, lon, radius }`).
+ *
+ * Utilisé pour détecter qu'un moteur (graphe statique partiel) n'a PAS pu
+ * contourner un danger : on peut alors tenter un moteur au réseau plus
+ * complet (tuiles OSM dynamiques) avant de se résoudre à traverser la zone.
+ */
+function routeCrossesAvoid(route, avoidPoints) {
+  if (!route || !Array.isArray(route.points)) return false;
+  if (!Array.isArray(avoidPoints) || avoidPoints.length === 0) return false;
+  for (const p of avoidPoints) {
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    const radius = Number.isFinite(p.radius) ? p.radius : 25;
+    if (minDistancePointToPolyline(p.lat, p.lon, route.points) <= radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+
 
 module.exports = {
   routingEngine,
@@ -386,5 +441,7 @@ module.exports = {
   routeInGraph,
   nearestInGraph,
   connectedNodesOf,
+  minDistancePointToPolyline,
+  routeCrossesAvoid,
   MAX_SNAP_DISTANCE_M,
 };

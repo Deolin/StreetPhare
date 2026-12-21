@@ -161,6 +161,13 @@ class AppPreferences {
         ? Map<String, bool>.from(rawChannels
             .map((k, v) => MapEntry(k.toString(), v as bool? ?? true)))
         : const {};
+    // Migration (v2) : avant l'option « mode par défaut » des paramètres,
+    // `defaultTransportMode` ne servait qu'à pré-remplir la popup (dernier
+    // mode choisi). On le conserve donc comme `lastTransportMode` et on
+    // repart sur « demander à chaque fois » (defaultTransportMode = null).
+    final v2Settings = json['transportDefaultV2'] == true;
+    final rawDefault = json['defaultTransportMode'] as String?;
+    final rawLast = json['lastTransportMode'] as String?;
     return AppPreferences(
       batterySaverEnabled: (json['batterySaver'] as bool?) ?? false,
       notificationFilter: NotificationFilter.values.firstWhere(
@@ -182,7 +189,10 @@ class AppPreferences {
         orElse: () => MessageFilter.all,
       ),
       mapCacheMaxAgeDays: (json['mapCacheMaxAgeDays'] as int?) ?? 7,
-      defaultTransportMode: json['defaultTransportMode'] as String?,
+      defaultTransportMode: v2Settings ? rawDefault : null,
+      lastTransportMode: rawLast ?? rawDefault,
+      transitAlightSoundEnabled:
+          (json['transitAlightSound'] as bool?) ?? true,
     );
   }
   const AppPreferences({
@@ -198,6 +208,8 @@ class AppPreferences {
     this.mapCacheMaxAgeDays = 7,
     this.androidChannelSettings = const {},
     this.defaultTransportMode,
+    this.lastTransportMode,
+    this.transitAlightSoundEnabled = true,
   });
 
   final bool batterySaverEnabled;
@@ -225,10 +237,22 @@ class AppPreferences {
   /// Clés : 'alerts', 'events', 'panic', 'messages'
   final Map<String, bool> androidChannelSettings;
 
-  /// Mode de transport par défaut pour le routage.
-  /// Valeurs : 'pedestrian', 'car', 'transit' (stocké en String).
-  /// Si null, l'utilisateur n'a pas encore configuré sa préférence.
+  /// Mode de transport par défaut (Réglages → Carte & itinéraires).
+  ///
+  /// Valeurs : `'pedestrian'`, `'car'`, `'transit'`. `null` = « demander à
+  /// chaque fois » (popup de choix à chaque calcul d'itinéraire). Quand un
+  /// mode est défini, la navigation démarre directement avec ce mode, sans
+  /// popup — pratique pour enchaîner plusieurs trajets.
   final String? defaultTransportMode;
+
+  /// Dernier mode de transport utilisé (pré-remplit la popup de choix quand
+  /// aucun mode par défaut n'est défini).
+  final String? lastTransportMode;
+
+  /// Audio paramétrable : émet un son (système) en plus de la vibration
+  /// lors des alertes de descente en navigation transports en commun
+  /// (avant-dernier arrêt, arrivée −20 s / −5 s). Activé par défaut.
+  final bool transitAlightSoundEnabled;
 
   /// Retourne si un canal Android est activé (actif par défaut).
   bool isAndroidChannelEnabled(String channelId) =>
@@ -247,6 +271,9 @@ class AppPreferences {
     int? mapCacheMaxAgeDays,
     Map<String, bool>? androidChannelSettings,
     String? defaultTransportMode,
+    bool clearDefaultTransportMode = false,
+    String? lastTransportMode,
+    bool? transitAlightSoundEnabled,
   }) {
     return AppPreferences(
       batterySaverEnabled: batterySaverEnabled ?? this.batterySaverEnabled,
@@ -261,7 +288,12 @@ class AppPreferences {
       mapCacheMaxAgeDays: mapCacheMaxAgeDays ?? this.mapCacheMaxAgeDays,
       androidChannelSettings:
           androidChannelSettings ?? this.androidChannelSettings,
-      defaultTransportMode: defaultTransportMode ?? this.defaultTransportMode,
+      defaultTransportMode: clearDefaultTransportMode
+          ? null
+          : (defaultTransportMode ?? this.defaultTransportMode),
+      lastTransportMode: lastTransportMode ?? this.lastTransportMode,
+      transitAlightSoundEnabled:
+          transitAlightSoundEnabled ?? this.transitAlightSoundEnabled,
     );
   }
 
@@ -278,6 +310,9 @@ class AppPreferences {
         'mapCacheMaxAgeDays': mapCacheMaxAgeDays,
         'androidChannels': androidChannelSettings,
         'defaultTransportMode': defaultTransportMode,
+        'lastTransportMode': lastTransportMode,
+        'transportDefaultV2': true,
+        'transitAlightSound': transitAlightSoundEnabled,
       };
 }
 
@@ -364,8 +399,21 @@ class AppPreferencesStore extends ValueNotifier<AppPreferences> {
     return update(value.copyWith(androidChannelSettings: updated));
   }
 
-  /// Définit le mode de transport par défaut.
-  /// [mode] : 'pedestrian', 'car', ou 'transit'.
-  Future<void> setDefaultTransportMode(String mode) =>
-      update(value.copyWith(defaultTransportMode: mode));
+  /// Définit le mode de transport par défaut (Réglages → Carte &
+  /// itinéraires). `null` = « demander à chaque fois » (popup).
+  Future<void> setDefaultTransportMode(String? mode) => update(
+        value.copyWith(
+          defaultTransportMode: mode,
+          clearDefaultTransportMode: mode == null,
+        ),
+      );
+
+  /// Mémorise le dernier mode choisi dans la popup (pré-remplissage).
+  Future<void> setLastTransportMode(String mode) =>
+      update(value.copyWith(lastTransportMode: mode));
+
+  /// Active/désactive le son des alertes de descente en navigation TC
+  /// (la vibration et le message visuel restent toujours actifs).
+  Future<void> setTransitAlightSound(bool enabled) =>
+      update(value.copyWith(transitAlightSoundEnabled: enabled));
 }

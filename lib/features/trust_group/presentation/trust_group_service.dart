@@ -40,6 +40,9 @@ class TrustSignalKind {
   static const String rotate = 'trust_rotate';
   static const String followRequest = 'trust_follow_request';
   static const String followAccept = 'trust_follow_accept';
+
+  /// Profil partagé d'un membre : pseudo + photo (miniature).
+  static const String profile = 'trust_profile';
 }
 
 /// Service singleton de groupe de confiance.
@@ -50,15 +53,25 @@ class TrustGroupService {
   static const String _kMyFixedId = 'trust_group_my_fixed_id';
   static const String _kMembers = 'trust_group_members';
   static const String _kMyAlias = 'trust_group_my_alias';
+  static const String _kShareChoice = 'trust_group_share_choice';
   static const String _kPendingFollowRequests =
       'trust_group_pending_follow_requests';
 
   /// Intervalle de diffusion de la position locale.
   static const Duration broadcastInterval = Duration(seconds: 15);
 
+  /// Intervalle du « check ponctuel » : vérifie que l'état réel du partage
+  /// correspond au choix de l'utilisateur et répare les incohérences.
+  static const Duration sharingCheckInterval = Duration(seconds: 20);
+
   String _myFixedId = '';
   String _myAlias = 'Ami';
   bool _loaded = false;
+
+  /// Choix EXPLICITE de l'utilisateur pour le partage de position :
+  /// `'on'`, `'off'`, ou `null` (jamais exprimé → les démarrages automatiques
+  /// liés aux demandes de suivi sont autorisés).
+  String? _shareChoice;
 
   /// Liste de confiance (alias + ID fixe de chaque ami).
   final ValueNotifier<List<TrustGroupMember>> members =
@@ -68,17 +81,42 @@ class TrustGroupService {
   final ValueNotifier<Map<String, FriendPosition>> positions =
       ValueNotifier<Map<String, FriendPosition>>({});
 
-  /// `true` si le partage de position est actif.
-  bool sharingEnabled = false;
+  /// Notifieur du partage effectif (utilisé par l'UI pour refléter l'état
+  /// réel de diffusion).
+  final ValueNotifier<bool> sharingNotifier = ValueNotifier<bool>(false);
+
+  /// `true` si le partage de position est réellement actif (diffusion en
+  /// cours).
+  bool get sharingEnabled => sharingNotifier.value;
+
+  /// Notifieur du pseudo local (pseudo partagé avec la photo).
+  final ValueNotifier<String> myPseudoNotifier = ValueNotifier<String>('Ami');
 
   Timer? _broadcastTimer;
+
+  /// Timer du « check ponctuel » de cohérence du partage.
+  Timer? _sharingCheckTimer;
+
+  /// Dernière diffusion effective de la position (pour l'indicateur UI).
+  DateTime? _lastBroadcastAt;
+  DateTime? get lastBroadcastAt => _lastBroadcastAt;
 
   /// ID secondaire fixe de CET appareil (à partager avec ses amis).
   String get myFixedId => _myFixedId;
   bool get isLoaded => _loaded;
 
-  /// Pseudonyme local affiché aux autres lors d'une demande de suivi.
+  /// Pseudonyme local partagé aux amis de confiance (avec la photo).
+  String get myPseudo => _myAlias;
+
+  /// Ancien nom de [myPseudo] (compatibilité).
   String get myAlias => _myAlias;
+
+  /// Vrai si l'utilisateur a explicitement coupé le partage de position
+  /// (les démarrages automatiques sont alors refusés).
+  bool get isSharingExplicitlyDisabled => _shareChoice == 'off';
+
+  /// Vrai si l'utilisateur a explicitement activé le partage de position.
+  bool get isSharingExplicitlyEnabled => _shareChoice == 'on';
 
   /// Demandes de suivi reçues, en attente d'acceptation/refus (persistées).
   final ValueNotifier<List<FollowRequest>> pendingFollowRequests =
@@ -104,6 +142,8 @@ class TrustGroupService {
         await prefs.setString(_kMyFixedId, _myFixedId);
       }
       _myAlias = prefs.getString(_kMyAlias) ?? 'Ami';
+      myPseudoNotifier.value = _myAlias;
+      _shareChoice = prefs.getString(_kShareChoice);
 
       final rawMembers = prefs.getString(_kMembers);
       if (rawMembers != null && rawMembers.isNotEmpty) {
@@ -127,6 +167,14 @@ class TrustGroupService {
       _loaded = true;
       debugPrint('[TrustGroup] chargé — myFixedId=$_myFixedId '
           '(${members.value.length} membres)');
+
+      // Choix utilisateur persisté : reprise du partage s'il l'avait
+      // explicitement activé, et démarrage du « check ponctuel » qui garantit
+      // que l'état réel de diffusion reste conforme au choix.
+      if (_shareChoice == 'on') {
+        _beginBroadcast();
+      }
+      _ensureSharingCheckTimer();
     } catch (e) {
       debugPrint('[TrustGroup] échec chargement : $e');
     }
@@ -154,18 +202,59 @@ class TrustGroupService {
   // Gestion des membres
   // --------------------------------------------------------------------------
 
-  /// Ajoute un ami de confiance (alias local + ID fixe partagé hors-ligne).
-  Future<void> addMember(String alias, String fixedId) async {
+  /// Ajoute (ou met à jour) un ami de confiance.
+  ///
+  /// [pseudo] : pseudo PARTAGÉ par l'ami (demande de suivi / acceptation).
+  /// [alias] : alias LOCAL optionnel choisi par l'utilisateur (surnom).
+  Future<void> addMember({
+    required String fixedId,
+    String? pseudo,
+    String? alias,
+  }) async {
     final cleaned = _normalizeFixedId(fixedId);
     if (cleaned.isEmpty || cleaned == _myFixedId) return;
+    final cleanedPseudo = pseudo?.trim() ?? '';
+    final cleanedAlias = alias?.trim() ?? '';
+    final idx = members.value.indexWhere((m) => m.fixedId == cleaned);
+    final existing = idx >= 0 ? members.value[idx] : null;
     final list = List<TrustGroupMember>.from(members.value)
       ..removeWhere((m) => m.fixedId == cleaned)
       ..add(TrustGroupMember(
-        alias: alias.trim().isEmpty ? 'Ami' : alias.trim(),
         fixedId: cleaned,
+        pseudo: cleanedPseudo.isNotEmpty
+            ? cleanedPseudo
+            : (existing?.pseudo ?? 'Ami'),
+        alias: cleanedAlias.isNotEmpty ? cleanedAlias : existing?.alias,
       ));
     members.value = list;
     await _persist();
+  }
+
+  /// Définit l'ALIAS LOCAL (surnom) d'un ami ; vide → revient au pseudo
+  /// partagé par l'ami.
+  Future<void> setMemberAlias(String fixedId, String alias) async {
+    final idx = members.value.indexWhere((m) => m.fixedId == fixedId);
+    if (idx < 0) return;
+    final cleaned = alias.trim();
+    final updated = List<TrustGroupMember>.from(members.value)
+      ..[idx] = members.value[idx].copyWith(
+        alias: cleaned.isEmpty ? null : cleaned,
+        clearAlias: cleaned.isEmpty,
+      );
+    members.value = updated;
+    await _persist();
+  }
+
+  /// Met à jour le pseudo PARTAGÉ reçu d'un ami (s'il figure dans le groupe).
+  void _updateMemberPseudo(String fixedId, String pseudo) {
+    final trimmed = pseudo.trim();
+    if (fixedId.isEmpty || trimmed.isEmpty) return;
+    final idx = members.value.indexWhere((m) => m.fixedId == fixedId);
+    if (idx < 0 || members.value[idx].pseudo == trimmed) return;
+    final updated = List<TrustGroupMember>.from(members.value)
+      ..[idx] = members.value[idx].copyWith(pseudo: trimmed);
+    members.value = updated;
+    unawaited(_persist());
   }
 
   /// Retire un ami de confiance.
@@ -194,11 +283,31 @@ class TrustGroupService {
     debugPrint('[TrustGroup] ID fixe roté → $_myFixedId');
   }
 
-  /// Définit le pseudonyme local (affiché aux autres lors d'une demande).
+  /// Définit le pseudo local (partagé avec la photo aux amis de confiance)
+  /// et rediffuse immédiatement le profil pour que les amis le voient.
   Future<void> setAlias(String alias) async {
     _myAlias = alias.trim().isEmpty ? 'Ami' : alias.trim();
+    myPseudoNotifier.value = _myAlias;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kMyAlias, _myAlias);
+    await broadcastMyProfile();
+  }
+
+  /// Change le pseudo partagé (alias explicite de [setAlias]).
+  Future<void> setMyPseudo(String pseudo) => setAlias(pseudo);
+
+  /// Diffuse le profil (pseudo + photo) aux amis de confiance.
+  ///
+  /// Envoyé au changement de pseudo ou de photo ; les amis mettent à jour
+  /// leur affichage (pseudo partagé + miniature) à la réception.
+  Future<void> broadcastMyProfile() async {
+    if (_myFixedId.isEmpty) return;
+    await _broadcastSignal(TrustSignalKind.profile, {
+      'fid': _myFixedId,
+      'pseudo': _myAlias,
+      'ts': DateTime.now().toUtc().toIso8601String(),
+      'photo': await _profilePhotoBase64(),
+    });
   }
 
   /// Définit la photo de profil locale (miniature partagée avec les amis lors
@@ -208,12 +317,14 @@ class TrustGroupService {
     photosRevision.value++;
     debugPrint('[TrustGroup] photo de profil enregistrée '
         '(${bytes.length} octets)');
+    unawaited(broadcastMyProfile());
   }
 
   /// Supprime la photo de profil (retour à l'avatar par défaut de l'app).
   Future<void> removeProfilePhoto() async {
     await TrustGroupPhotoStore.instance.deleteProfilePhoto();
     photosRevision.value++;
+    unawaited(broadcastMyProfile());
   }
 
   /// Définit une photo LOCALE pour un ami (visible uniquement par
@@ -235,9 +346,15 @@ class TrustGroupService {
 
   /// Encode la photo de profil en base64 si elle existe, sinon `null`.
   Future<String?> _profilePhotoBase64() async {
-    final bytes = await TrustGroupPhotoStore.instance.readProfilePhoto();
-    if (bytes == null || bytes.isEmpty) return null;
-    return base64Encode(bytes);
+    try {
+      final bytes = await TrustGroupPhotoStore.instance.readProfilePhoto();
+      if (bytes == null || bytes.isEmpty) return null;
+      return base64Encode(bytes);
+    } catch (e) {
+      // Stockage indisponible (plateforme non supportée…) : profil sans photo.
+      debugPrint('[TrustGroup] photo de profil illisible : $e');
+      return null;
+    }
   }
 
   /// Enregistre la photo partagée d'un ami (base64) si fournie.
@@ -274,27 +391,99 @@ class TrustGroupService {
   // Partage de position
   // --------------------------------------------------------------------------
 
-  /// Démarre la diffusion périodique de la position locale.
+  /// Choix EXPLICITE de l'utilisateur (interrupteur de l'écran) : persisté
+  /// pour survivre aux redémarrages. `false` empêche tout redémarrage
+  /// automatique du partage (demandes de suivi, acceptations…).
+  Future<void> setSharingChoice(bool enabled) async {
+    _shareChoice = enabled ? 'on' : 'off';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kShareChoice, _shareChoice!);
+    } catch (e) {
+      debugPrint('[TrustGroup] échec persistance choix partage : $e');
+    }
+    if (enabled) {
+      _beginBroadcast();
+    } else {
+      _endBroadcast();
+    }
+    _ensureSharingCheckTimer();
+  }
+
+  /// Démarre la diffusion périodique de la position locale — démarrage
+  /// AUTOMATIQUE (demande de suivi, acceptation…). Refusé si l'utilisateur a
+  /// explicitement coupé le partage.
   void startSharing() {
-    if (sharingEnabled) return;
-    sharingEnabled = true;
-    _broadcastTimer?.cancel();
+    if (isSharingExplicitlyDisabled) {
+      debugPrint('[TrustGroup] partage auto ignoré : coupé par l\'utilisateur');
+      return;
+    }
+    _beginBroadcast();
+  }
+
+  /// Arrête la diffusion périodique (sans modifier le choix utilisateur).
+  void stopSharing() {
+    _endBroadcast();
+  }
+
+  void _beginBroadcast() {
+    if (_myFixedId.isEmpty) return;
+    sharingNotifier.value = true;
+    if (_broadcastTimer != null) return;
     _broadcastTimer = Timer.periodic(broadcastInterval, (_) {
       unawaited(_broadcastCurrentPosition());
     });
     unawaited(_broadcastCurrentPosition());
   }
 
-  /// Arrête la diffusion périodique.
-  void stopSharing() {
-    sharingEnabled = false;
+  void _endBroadcast() {
+    sharingNotifier.value = false;
     _broadcastTimer?.cancel();
     _broadcastTimer = null;
   }
 
+  /// Check ponctuel : vérifie que l'état RÉEL de diffusion correspond au
+  /// choix de l'utilisateur et répare les incohérences :
+  ///   * partage encore actif alors que l'utilisateur l'a coupé → arrêt ;
+  ///   * partage explicitement activé mais diffusion arrêtée → reprise ;
+  ///   * partage marqué actif mais timer perdu (veille, service interrompu)
+  ///     → recréation du timer.
+  ///
+  /// Appelé périodiquement ([sharingCheckInterval]), à l'ouverture de l'écran
+  /// du groupe de confiance et après chaque changement de choix.
+  Future<void> verifySharingState() async {
+    if (!_loaded || _myFixedId.isEmpty) return;
+
+    if (isSharingExplicitlyDisabled &&
+        (sharingEnabled || _broadcastTimer != null)) {
+      debugPrint('[TrustGroup] check ponctuel : partage encore actif alors '
+          'que désactivé par l\'utilisateur → arrêt immédiat');
+      _endBroadcast();
+      return;
+    }
+    if (isSharingExplicitlyEnabled && !sharingEnabled) {
+      debugPrint('[TrustGroup] check ponctuel : partage activé par '
+          'l\'utilisateur mais diffusion arrêtée → reprise');
+      _beginBroadcast();
+      return;
+    }
+    if (sharingEnabled && _broadcastTimer == null) {
+      // Timer perdu (veille, service interrompu…) : on le recrée.
+      _beginBroadcast();
+    }
+  }
+
+  void _ensureSharingCheckTimer() {
+    _sharingCheckTimer ??= Timer.periodic(sharingCheckInterval, (_) {
+      unawaited(verifySharingState());
+    });
+  }
+
   /// Diffuse immédiatement la position courante sur le maillage P2P local.
   Future<void> _broadcastCurrentPosition() async {
-    if (!sharingEnabled || _myFixedId.isEmpty) return;
+    if (!sharingEnabled || isSharingExplicitlyDisabled || _myFixedId.isEmpty) {
+      return;
+    }
     try {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -309,15 +498,22 @@ class TrustGroupService {
   }
 
   /// Diffuse explicitement une position (lat/lng) au groupe de confiance.
+  /// Refusé si l'utilisateur a coupé le partage ou si la diffusion est
+  /// inactive. Le pseudo partagé est joint au payload (mis à jour en continu
+  /// côté amis).
   Future<void> broadcastPosition(double lat, double lng) async {
     if (_myFixedId.isEmpty) return;
+    if (isSharingExplicitlyDisabled || !sharingEnabled) return;
     final payload = <String, dynamic>{
       'fid': _myFixedId,
+      'pseudo': _myAlias,
+      'alias': _myAlias, // compatibilité anciens clients
       'lat': lat,
       'lng': lng,
       'ts': DateTime.now().toUtc().toIso8601String(),
     };
     await _broadcastSignal(TrustSignalKind.position, payload);
+    _lastBroadcastAt = DateTime.now();
   }
 
   /// Diffuse un signal du groupe de confiance sur le maillage P2P local.
@@ -344,6 +540,8 @@ class TrustGroupService {
 
     if (kind == TrustSignalKind.position) {
       _handlePosition(payload);
+    } else if (kind == TrustSignalKind.profile) {
+      _handleProfile(payload);
     } else if (kind == TrustSignalKind.rotate) {
       // Un ami a déclenché PANIC → on fait tourner notre propre ID fixe.
       unawaited(rotateMyFixedId());
@@ -371,7 +569,8 @@ class TrustGroupService {
     startSharing();
     await _broadcastSignal(TrustSignalKind.followRequest, {
       'fid': _myFixedId,
-      'alias': _myAlias,
+      'pseudo': _myAlias,
+      'alias': _myAlias, // compatibilité anciens clients
       'fromEph': fromEphemeralId,
       'toEph': toEphemeralId,
       'photo': await _profilePhotoBase64(),
@@ -390,7 +589,10 @@ class TrustGroupService {
     // Si l'utilisateur suit en retour, on conserve la photo partagée par le
     // demandeur ; sinon on la purge (aucun membre n'est ajouté).
     if (followBack) {
-      await addMember(request.fromAlias, request.fromFixedId);
+      await addMember(
+        fixedId: request.fromFixedId,
+        pseudo: request.fromAlias,
+      );
     } else {
       await TrustGroupPhotoStore.instance
           .deleteSharedFriendPhoto(request.fromFixedId);
@@ -403,7 +605,8 @@ class TrustGroupService {
 
     await _broadcastSignal(TrustSignalKind.followAccept, {
       'fid': _myFixedId,
-      'alias': _myAlias,
+      'pseudo': _myAlias,
+      'alias': _myAlias, // compatibilité anciens clients
       'toEph': request.fromEphemeralId,
       'toFid': request.fromFixedId,
       'photo': await _profilePhotoBase64(),
@@ -429,7 +632,9 @@ class TrustGroupService {
       return; // Pas pour nous.
     }
     final fid = (payload['fid'] as String?) ?? '';
-    final alias = (payload['alias'] as String?) ?? 'Ami';
+    final alias = (payload['pseudo'] as String?) ??
+        (payload['alias'] as String?) ??
+        'Ami';
     final fromEph = (payload['fromEph'] as String?) ?? '';
     if (fid.isEmpty) return;
 
@@ -501,11 +706,13 @@ class TrustGroupService {
       return;
     }
     final fid = (payload['fid'] as String?) ?? '';
-    final alias = (payload['alias'] as String?) ?? 'Ami';
+    final alias = (payload['pseudo'] as String?) ??
+        (payload['alias'] as String?) ??
+        'Ami';
     if (fid.isEmpty) return;
     // Enregistre la photo de profil partagée par l'acceptant.
     unawaited(_storeSharedPhoto(fid, payload['photo'] as String?));
-    unawaited(addMember(alias, fid));
+    unawaited(addMember(fixedId: fid, pseudo: alias));
 
     // Le demandeur partage aussi sa position s'il ne le faisait pas encore :
     // l'échange devient visible des deux côtés dès l'acceptation.
@@ -531,6 +738,13 @@ class TrustGroupService {
     final isTrusted = members.value.any((m) => m.fixedId == fid);
     if (!isTrusted) return; // Aucune autre carte ne doit afficher la position.
 
+    // Le pseudo partagé voyage avec la position : on met à jour le membre
+    // (l'alias local éventuel reste prioritaire pour l'affichage).
+    final pseudo = (payload['pseudo'] as String?) ??
+        (payload['alias'] as String?) ??
+        '';
+    if (pseudo.isNotEmpty) _updateMemberPseudo(fid, pseudo);
+
     final map = Map<String, FriendPosition>.from(positions.value)
       ..[fid] = FriendPosition(
         fixedId: fid,
@@ -541,6 +755,31 @@ class TrustGroupService {
     // Purge les positions obsolètes.
     map.removeWhere((_, p) => p.isStale);
     positions.value = map;
+  }
+
+  /// Profil partagé (pseudo + photo) d'un ami du groupe : met à jour son
+  /// pseudo partagé et sa miniature (ou la retire s'il n'a plus de photo).
+  void _handleProfile(Map<String, dynamic> payload) {
+    final fid = (payload['fid'] as String?) ?? '';
+    if (fid.isEmpty) return;
+    if (!members.value.any((m) => m.fixedId == fid)) return;
+    final pseudo = (payload['pseudo'] as String?) ??
+        (payload['alias'] as String?) ??
+        '';
+    _updateMemberPseudo(fid, pseudo);
+    final photo = payload['photo'] as String?;
+    if (photo == null || photo.isEmpty) {
+      // L'ami n'a plus de photo → on retire la miniature partagée.
+      unawaited(TrustGroupPhotoStore.instance
+          .deleteSharedFriendPhoto(fid)
+          .then((_) {
+        photosRevision.value++;
+      }).catchError((Object e) {
+        debugPrint('[TrustGroup] suppression photo partagée impossible : $e');
+      }));
+    } else {
+      unawaited(_storeSharedPhoto(fid, photo));
+    }
   }
 
   /// PANIC : dissout le groupe de confiance (protection, pas punition).
@@ -557,8 +796,38 @@ class TrustGroupService {
     await rotateMyFixedId();
   }
 
-  /// Libère les ressources (timer).
+  /// Libère les ressources (timers).
   void dispose() {
+    _sharingCheckTimer?.cancel();
+    _sharingCheckTimer = null;
     stopSharing();
+  }
+
+  /// Réinitialise l'état en mémoire (tests unitaires uniquement) : annule les
+  /// timers et remet tous les champs à leur valeur initiale.
+  @visibleForTesting
+  void debugReset() {
+    _broadcastTimer?.cancel();
+    _broadcastTimer = null;
+    _sharingCheckTimer?.cancel();
+    _sharingCheckTimer = null;
+    sharingNotifier.value = false;
+    myPseudoNotifier.value = 'Ami';
+    _myFixedId = '';
+    _myAlias = 'Ami';
+    _shareChoice = null;
+    _lastBroadcastAt = null;
+    _loaded = false;
+    members.value = const [];
+    positions.value = {};
+    pendingFollowRequests.value = const [];
+    lastIncomingRequest.value = null;
+  }
+
+  /// Force le choix interne de partage (tests unitaires uniquement) pour
+  /// simuler un état incohérent face au « check ponctuel ».
+  @visibleForTesting
+  void debugSetShareChoice(String? choice) {
+    _shareChoice = choice;
   }
 }

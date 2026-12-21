@@ -66,12 +66,14 @@ import '../../reports/domain/models/report_zone.dart';
 import '../../reports/presentation/report_bottom_sheet.dart';
 import '../../routing/core/models/routing_profile.dart';
 import '../../routing/core/safe_route_planner.dart';
+import '../../routing/core/transit_alight_monitor.dart';
 import '../../routing/data/avoidance_filter_store.dart';
 import '../../routing/domain/models/route_result.dart';
 import '../../routing/presentation/route_result_sheet.dart';
 import '../../scout/scout_certified_badge.dart';
 import '../../settings/data/app_preferences_store.dart';
 import '../../settings/data/panic_contact_store.dart';
+import '../../settings/presentation/settings_categories.dart';
 import '../../settings/presentation/settings_screen.dart';
 import '../../streetmedic/presentation/streetmedic_overlay.dart';
 import '../../streetmedic/presentation/streetmedic_service.dart';
@@ -79,6 +81,7 @@ import '../../trust_group/presentation/trust_friend_avatar.dart';
 import '../../trust_group/presentation/trust_group_service.dart';
 import '../local_first_tile_provider.dart';
 import 'heading_fusion.dart';
+import 'navigation_smoothing.dart';
 import 'widgets/long_press_detector.dart';
 import 'widgets/restricted_segment_layer.dart';
 import 'widgets/safe_route_layer.dart';
@@ -131,6 +134,22 @@ class _MapScreenState extends State<MapScreen>
   /// (La distance maximale de signalement est `kMaxReportDistanceMeters`,
   /// définie dans `features/reports/domain/models/report_zone.dart`.)
   static const double _kOffRouteThresholdMeters = 10.0;
+
+  /// Durée minimale d'écart confirmé avant de proposer un recalcul : évite
+  /// les fausses alertes d'un fix GPS isolé / imprécis (perte de signal).
+  static const Duration _kOffRouteConfirmDelay = Duration(seconds: 4);
+
+  /// Délai minimal entre deux propositions « hors itinéraire » (anti-spam).
+  static const Duration _kOffRoutePromptCooldown = Duration(seconds: 45);
+
+  /// Précision GPS (m) au-delà de laquelle un fix est ignoré pour la
+  /// détection « hors itinéraire » (signal dégradé / reprise après coupure).
+  static const double _kMaxAccuracyForOffRouteMeters = 40.0;
+
+  /// Délai de grâce après le lancement d'un itinéraire avant de pouvoir
+  /// déclencher l'arrivée (évite une félicitation immédiate si la
+  /// destination est déjà à portée au moment du calcul).
+  static const Duration _kArrivalGracePeriod = Duration(seconds: 8);
 
   Position? _userPosition;
   String? _positionError;
@@ -214,6 +233,46 @@ class _MapScreenState extends State<MapScreen>
   /// `true` pendant l'affichage du dialogue « hors itinéraire ».
   bool _offRoutePromptActive = false;
 
+  /// Premier fix GPS (fiable) constaté hors de l'itinéraire : sert de
+  /// debounce avant de solliciter l'utilisateur (écart confirmé sur ~4 s).
+  DateTime? _offRouteSince;
+
+  /// Dernière fois où l'utilisateur a été sollicité pour un recalcul
+  /// (cooldown anti-spam).
+  DateTime? _lastOffRoutePromptAt;
+
+  /// Horodatage d'acceptation de l'itinéraire courant (délai de grâce avant
+  /// la détection d'arrivée).
+  DateTime? _routeStartedAt;
+
+  /// Vrai quand l'utilisateur a déjà été félicité pour son arrivée sur
+  /// l'itinéraire courant (évite de répéter le message à chaque fix).
+  bool _arrivalPromptShown = false;
+
+  /// Vrai pendant l'affichage du dialogue « Vous êtes arrivé(e) ».
+  bool _arrivalPromptActive = false;
+
+  /// Moniteur de descente TC du tronçon en cours (navigation transports en
+  /// commun) : alerte à l'avant-dernier arrêt + approche de l'arrivée.
+  TransitAlightMonitor? _transitMonitor;
+
+  /// Mode « véhicule » (voiture) : vitesse GPS élevée → le cap suit le
+  /// déplacement GPS, pas l'orientation physique du téléphone.
+  bool _vehicleMode = false;
+
+  /// Horodatage du dernier fix GPS reçu (extrapolation fluide + détection
+  /// des trous de signal).
+  DateTime? _lastFixAt;
+
+  /// Position affichée (lissée + extrapolée entre deux fixes) pour le
+  /// marqueur utilisateur et le centrage de la carte.
+  LatLng? _displayPosition;
+
+  /// Notifie le `MarkerLayer` de la position lissée (évite un rebuild
+  /// complet de l'écran à chaque frame du ticker de suivi).
+  final ValueNotifier<LatLng?> _displayPositionNotifier =
+      ValueNotifier<LatLng?>(null);
+
   /// Portions restreintes (sens interdit / barrage…) du dernier itinéraire
   /// voiture/urgence, à surligner en rouge sur la carte.
   List<RestrictedSegment> _restrictedSegments = const [];
@@ -221,6 +280,15 @@ class _MapScreenState extends State<MapScreen>
   /// Marqueur local immédiat d'un signalement tout juste émis (avant consensus).
   LatLng? _localReportMarker;
   AlertType? _localReportType;
+
+  /// Durée d'affichage du marqueur local temporaire après un signalement
+  /// (5 minutes : le temps de s'éloigner / d'être confirmé par les pairs).
+  static const Duration _kLocalReportMarkerLifetime = Duration(minutes: 5);
+
+  /// Timer d'effacement du marqueur local temporaire (annulé/remplacé à
+  /// chaque nouveau signalement pour qu'un ancien timer n'efface pas un
+  /// marqueur plus récent).
+  Timer? _localReportTimer;
 
   /// Type de signalement en cours de placement (mode « choisir l'endroit »).
   ReportType? _pendingReportType;
@@ -342,6 +410,8 @@ class _MapScreenState extends State<MapScreen>
     _accelSub?.cancel();
     _userAccelSub?.cancel();
     _smoothTicker?.dispose();
+    _displayPositionNotifier.dispose();
+    _localReportTimer?.cancel();
     unawaited(WakelockPlus.disable());
     _collectivePanicSub?.cancel();
     _proximityValidationSub?.cancel();
@@ -458,24 +528,74 @@ class _MapScreenState extends State<MapScreen>
   void _onPositionUpdate(Position p) {
     if (!mounted) return;
 
-    // [2] Seuil GPS 5 m : calcule le déplacement effectif depuis la
-    // dernière position connue. Si < 5 m → cache la flèche directionnelle.
+    final now = DateTime.now();
     final prev = _previousPosition;
+    final prevFixAt = _lastFixAt;
+    double speed = p.speed > 0 ? p.speed : 0.0; // m/s (négatif/0 = inconnu)
+    double distFromPrev = 0;
+    double dtPrev = 0;
+
     if (prev != null) {
-      final dist = Geolocator.distanceBetween(
+      distFromPrev = Geolocator.distanceBetween(
         prev.latitude,
         prev.longitude,
         p.latitude,
         p.longitude,
       );
-      _movementAccumulator += dist;
+      if (prevFixAt != null) {
+        dtPrev = now.difference(prevFixAt).inMicroseconds / 1e6;
+      }
+      // Fallback vitesse : certains appareils renvoient speed = 0/absent.
+      if (speed <= 0 && dtPrev > 0.2 && dtPrev < 5.0 && distFromPrev > 1.0) {
+        final computed = distFromPrev / dtPrev;
+        if (computed <= 70.0) speed = computed;
+      }
+    }
+
+    // ── Mode véhicule (hystérésis sur la vitesse GPS) ──────────────────
+    // En voiture : le cap de l'utilisateur suit le déplacement GPS, pas
+    // l'orientation physique du téléphone (phone en poche / sur support).
+    final vehicle = nextVehicleMode(current: _vehicleMode, speedMps: speed);
+    if (vehicle != _vehicleMode) {
+      _vehicleMode = vehicle;
+      if (kDebugMode) {
+        debugPrint('[MapScreen] mode véhicule: $_vehicleMode '
+            '(${(speed * 3.6).round()} km/h)');
+      }
+    }
+
+    // Trous de signal GPS (> 4 s) : on réinitialise les debounces et on ne
+    // dérive pas de cap à partir de deux fixes trop éloignés dans le temps.
+    if (dtPrev > 4.0) {
+      _offRouteSince = null;
+      _movementAccumulator = 0.0;
+    }
+
+    if (prev != null) {
+      // [2] Seuil GPS 5 m : calcule le déplacement effectif depuis la
+      // dernière position connue. Si < 5 m → cache la flèche directionnelle.
+      _movementAccumulator += distFromPrev;
       if (_movementAccumulator >= 5.0) {
         _hasMovedBeyondThreshold = true;
       }
-      // Cap GPS réel (valeurs satellites) : corrige en douceur le cap
-      // fusionné dès que l'utilisateur avance suffisamment vite.
-      final currentSpeed = p.speed < 0 ? 0 : p.speed;
-      if (dist > 2.0 && currentSpeed > 1.0) {
+
+      // Saut GPS impossible (trou de signal, fix aberrant) : on ignore ce
+      // fix pour le calcul de cap plutôt que de faire sauter l'orientation.
+      final plausibleJump = !(dtPrev > 3.0 ||
+          (dtPrev > 0 && distFromPrev / dtPrev > 70.0));
+
+      if (_vehicleMode) {
+        // Cap = direction du déplacement (course GPS), référence prioritaire.
+        if (p.heading >= 0) {
+          _gpsBearing = p.heading;
+        } else if (plausibleJump && distFromPrev > 2.0) {
+          _gpsBearing = _computeBearingDeg(prev, p);
+        }
+        if (_gpsBearing >= 0) {
+          _headingFusion.feedAbsolute(_gpsBearing, 0.7);
+        }
+      } else if (plausibleJump && distFromPrev > 2.0 && speed > 1.0) {
+        // À pied / vélo : le cap GPS corrige en douceur le cap fusionné.
         _gpsBearing = _computeBearingDeg(prev, p);
         _headingFusion.feedAbsolute(_gpsBearing, 0.35);
       }
@@ -486,12 +606,13 @@ class _MapScreenState extends State<MapScreen>
     }
 
     // Réinitialise l'accumulateur si l'appareil s'est arrêté (speed ≈ 0).
-    if (p.speed < 0.3) {
+    if (speed < 0.3) {
       _movementAccumulator = 0.0;
       _hasMovedBeyondThreshold = false;
     }
 
     _previousPosition = p;
+    _lastFixAt = now;
     StreetMedicService.instance.updatePosition(p.latitude, p.longitude);
     // On diffère le setState au prochain frame pour garantir l'exécution
     // sur le thread principal Flutter (UI Thread).
@@ -499,18 +620,36 @@ class _MapScreenState extends State<MapScreen>
       if (!mounted) return;
       // Tracking Route Safe : progression grisée + détection d'écart.
       _updateRouteTracking(p);
+      // Navigation TC : alerte avant-dernier arrêt + approche de l'arrivée.
+      _updateTransitAlightAlerts(p);
+
+      // Position affichée : recalage direct sur le fix s'il est très loin de
+      // la position lissée (reprise après perte de GPS), sinon le ticker
+      // interpole/extrapole en douceur. Hors suivi (pas de ticker actif), le
+      // marqueur reste strictement sur le dernier fix.
+      final fix = LatLng(p.latitude, p.longitude);
+      final smoothingActive = _followUser || _followHeading || _isTracking;
+      if (!smoothingActive) {
+        _displayPosition = fix;
+        _displayPositionNotifier.value = fix;
+      } else if (_displayPosition == null ||
+          const Distance().distance(_displayPosition!, fix) > 100) {
+        _displayPosition = fix;
+        _displayPositionNotifier.value = fix;
+      }
+
       setState(() {
         _userPosition = p;
-        _userSpeed = p.speed < 0 ? 0 : p.speed;
-        // Fallback : cap GPS si aucun compas/mag disponible.
-        if (p.heading >= 0 && _compassHeading < 0) {
+        _userSpeed = speed;
+        // Fallback : cap GPS si aucun compas/mag disponible (hors véhicule).
+        if (!_vehicleMode && p.heading >= 0 && _compassHeading < 0) {
           _headingFusion.feedAbsolute(p.heading, 0.5);
         }
         _userHeading = _headingFusion.heading;
       });
       // Suivi fluide : la rotation et le centrage sont interpolés par le
-      // ticker (chemin angulaire le plus court + corrections GPS).
-      if (_followUser || _followHeading) _ensureSmoothTicker();
+      // ticker (chemin angulaire le plus court + extrapolation GPS).
+      if (_followUser || _followHeading || _isTracking) _ensureSmoothTicker();
     });
   }
 
@@ -595,6 +734,10 @@ class _MapScreenState extends State<MapScreen>
     _compassSub = events.listen((event) {
       final h = event.heading;
       if (h == null || !mounted) return;
+      // En véhicule : le cap suit le déplacement GPS (calculé depuis les
+      // positions), PAS l'orientation physique du téléphone — en voiture
+      // l'appareil n'est pas forcément pointé dans le sens de la marche.
+      if (_vehicleMode) return;
       // Le compas est fusionné avec le cap GPS, puis la carte est orientée de
       // façon fluide par le ticker (plus aucune rotation brutale).
       double trust = 0.18;
@@ -667,12 +810,16 @@ class _MapScreenState extends State<MapScreen>
 
   /// Arrête le ticker dès qu'aucun suivi n'est plus nécessaire.
   void _stopSmoothTickerIfIdle() {
-    if (_followUser || _followHeading) return;
+    if (_followUser || _followHeading || _isTracking) return;
     _smoothTicker?.stop();
   }
 
   /// Interpole, à chaque frame, la rotation et le centrage de la carte vers
   /// leurs cibles courantes (rotation fluide + suivi GPS fluide).
+  ///
+  /// La cible de position est extrapolée entre deux fixes GPS (dead
+  /// reckoning court, vitesse + cap) : sans cela la carte avançait par
+  /// saccades d'un fix à l'autre (≈1 Hz), surtout visible en voiture.
   void _onSmoothTick(Duration elapsed) {
     if (!mounted || !_mapReady) return;
     final dt = _lastSmoothTick == null
@@ -685,24 +832,58 @@ class _MapScreenState extends State<MapScreen>
       try {
         final current = _mapController.camera.rotation;
         final delta = shortestAngleDelta(current, target);
-        final t = 1.0 - math.exp(-dt * 14.0);
+        // En véhicule, rotation un peu plus douce pour absorber le bruit du
+        // cap GPS (1 Hz) sans à-coups.
+        final rate = _vehicleMode ? 7.0 : 14.0;
+        final t = 1.0 - math.exp(-dt * rate);
         final next = delta.abs() < 0.05 ? target : current + delta * t;
         _mapController.rotate(next);
       } catch (_) {}
     }
 
-    if (_followUser && _userPosition != null) {
-      try {
-        final c = _mapController.camera.center;
-        final target = LatLng(
-          _userPosition!.latitude,
-          _userPosition!.longitude,
-        );
-        final t = 1.0 - math.exp(-dt * 8.0);
-        final lat = c.latitude + (target.latitude - c.latitude) * t;
-        final lng = c.longitude + (target.longitude - c.longitude) * t;
-        _mapController.move(LatLng(lat, lng), _mapController.camera.zoom);
-      } catch (_) {}
+    final pos = _userPosition;
+    if (pos != null && (_followUser || _followHeading || _isTracking)) {
+      final fix = LatLng(pos.latitude, pos.longitude);
+      final fixAt = _lastFixAt;
+      final elapsedSinceFix = fixAt == null
+          ? 0.0
+          : DateTime.now().difference(fixAt).inMicroseconds / 1e6;
+
+      // Extrapolation courte entre deux fixes (plafonnée : ne « décolle »
+      // pas si le signal GPS est perdu).
+      final target = _userSpeed > 1.5
+          ? extrapolatePosition(
+              fix: fix,
+              speedMps: _userSpeed,
+              headingDeg: _userHeading,
+              elapsedSeconds: elapsedSinceFix,
+            )
+          : fix;
+
+      var display = _displayPosition ?? fix;
+      // Saut GPS important (reprise après perte de signal) → recalage direct.
+      if (const Distance().distance(display, fix) > 100) {
+        display = fix;
+      }
+      // Lissage exponentiel de la position affichée : absorbe les micro-
+      // sauts des fixes GPS et fait glisser le marqueur en continu.
+      final tPos = 1.0 - math.exp(-dt * 4.0);
+      final nextDisplay = LatLng(
+        display.latitude + (target.latitude - display.latitude) * tPos,
+        display.longitude + (target.longitude - display.longitude) * tPos,
+      );
+      _displayPosition = nextDisplay;
+      _displayPositionNotifier.value = nextDisplay;
+
+      if (_followUser) {
+        try {
+          final c = _mapController.camera.center;
+          final t = 1.0 - math.exp(-dt * 8.0);
+          final lat = c.latitude + (nextDisplay.latitude - c.latitude) * t;
+          final lng = c.longitude + (nextDisplay.longitude - c.longitude) * t;
+          _mapController.move(LatLng(lat, lng), _mapController.camera.zoom);
+        } catch (_) {}
+      }
     }
   }
 
@@ -720,10 +901,12 @@ class _MapScreenState extends State<MapScreen>
     return _hasMovedBeyondThreshold && _userHeading >= 0 && _userSpeed > 0.5;
   }
 
-  Marker _buildUserMarker() {
+  Marker _buildUserMarker([LatLng? displayPosition]) {
     final pos = _userPosition!;
+    final point = displayPosition ??
+        LatLng(pos.latitude, pos.longitude);
     return Marker(
-      point: LatLng(pos.latitude, pos.longitude),
+      point: point,
       width: 56,
       height: 56,
       child: UserHeadingMarker(
@@ -1162,9 +1345,12 @@ class _MapScreenState extends State<MapScreen>
             ),
             onPressed: () {
               Navigator.of(ctx).pop();
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
+              // Raccourci direct : Paramètres (accueil) avec surbrillance
+              // clignotante sur la section « Événements ».
+              unawaited(SettingsScreen.openAt(
+                context,
+                section: SettingsSectionId.events,
+              ));
             },
             child: Text(
               s.mapAddEventButton,
@@ -1209,28 +1395,359 @@ class _MapScreenState extends State<MapScreen>
 
   /// Met à jour le suivi de la Route Safe à partir d'une position GPS :
   ///   - grise la portion déjà parcourue (pour éviter de rebrousser chemin),
-  ///   - détecte un écart > [_kOffRouteThresholdMeters] et le signale.
+  ///   - détecte un écart > seuil et le signale, avec garde-fous GPS
+  ///     (fix imprécis ignoré, écart à confirmer ~4 s, cooldown anti-spam).
   void _updateRouteTracking(Position p) {
     final route = _safeRoutePoints;
     if (!_isTracking || route == null || route.length < 2) {
       _passedRoutePoints = null;
       _offRouteArmed = true;
+      _offRouteSince = null;
       return;
     }
+
+    // ── Arrivée à destination ────────────────────────────────────────────
+    // Dès que l'utilisateur atteint la destination (rayon d'arrivée, fix
+    // fiable), on le félicite et on lui propose de terminer la navigation.
+    // On n'évalue alors plus l'écart « hors itinéraire ».
+    if (_checkArrival(p)) return;
 
     final user = LatLng(p.latitude, p.longitude);
     final split = _splitRouteAtUser(user, route);
     _passedRoutePoints = split.passed;
 
-    if (split.distanceMeters > _kOffRouteThresholdMeters) {
-      if (_offRouteArmed && !_offRoutePromptActive) {
+    // ── Robustesse GPS ───────────────────────────────────────────────────
+    // Un fix imprécis (perte de signal, tunnel, ville dense, reprise après
+    // coupure) ne doit ni déclencher ni réarmer la détection « hors
+    // itinéraire » : sinon l'app sollicite l'utilisateur à tort et en boucle.
+    final accuracy = p.accuracy;
+    if (accuracy.isFinite && accuracy > _kMaxAccuracyForOffRouteMeters) {
+      _offRouteSince = null;
+      return;
+    }
+
+    // Le seuil ne peut pas être plus petit que la précision GPS courante.
+    final threshold = offRouteThresholdMeters(
+      gpsAccuracyMeters: accuracy,
+      baseMeters: _kOffRouteThresholdMeters,
+    );
+
+    if (split.distanceMeters > threshold) {
+      // Debounce : l'écart doit persister (fixes stables successifs) avant
+      // de solliciter l'utilisateur.
+      final now = DateTime.now();
+      _offRouteSince ??= now;
+      final confirmed = now.difference(_offRouteSince!) >= _kOffRouteConfirmDelay;
+      final cooldownOk = _lastOffRoutePromptAt == null ||
+          now.difference(_lastOffRoutePromptAt!) >= _kOffRoutePromptCooldown;
+      if (_offRouteArmed && confirmed && cooldownOk && !_offRoutePromptActive) {
         _offRouteArmed = false;
+        _lastOffRoutePromptAt = now;
         unawaited(_promptOffRoute());
       }
     } else {
-      // Retour sur l'itinéraire : on réarme la détection.
+      // Retour sur l'itinéraire : on réarme la détection et on réinitialise
+      // le debounce.
       _offRouteArmed = true;
+      _offRouteSince = null;
     }
+  }
+
+  /// Détecte l'arrivée à destination et propose de terminer la navigation.
+  ///
+  /// Retourne `true` si l'utilisateur est arrivé (le reste du suivi — écart
+  /// hors-itinéraire — n'est alors plus évalué).
+  bool _checkArrival(Position p) {
+    // Destination : point mémorisé du calcul, sinon fin du tracé.
+    final dest = _routeDestination ??
+        (_safeRoutePoints != null && _safeRoutePoints!.isNotEmpty
+            ? _safeRoutePoints!.last
+            : null);
+    if (dest == null) return false;
+
+    final pos = LatLng(p.latitude, p.longitude);
+    if (!isWithinArrivalRadius(
+      position: pos,
+      destination: dest,
+      gpsAccuracyMeters: p.accuracy,
+    )) {
+      return false;
+    }
+
+    // Délai de grâce : évite une félicitation immédiate quand la destination
+    // était déjà à portée au moment du calcul de l'itinéraire.
+    final startedAt = _routeStartedAt;
+    if (startedAt != null &&
+        DateTime.now().difference(startedAt) < _kArrivalGracePeriod) {
+      return false;
+    }
+
+    if (!_arrivalPromptShown && !_arrivalPromptActive) {
+      _arrivalPromptShown = true;
+      unawaited(_promptArrival());
+    }
+    return true;
+  }
+
+  /// Dialogue de fin de navigation : félicite l'utilisateur (« Vous êtes
+  /// arrivé(e) ») et propose de terminer la navigation (arrêt du suivi +
+  /// suppression du tracé).
+  Future<void> _promptArrival() async {
+    if (_arrivalPromptActive || !mounted) return;
+    _arrivalPromptActive = true;
+
+    final label = _routeDestinationLabel;
+    final stopNavigation = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.flag, color: Color(0xFF2E7D32), size: 28),
+            SizedBox(width: 10),
+            Expanded(child: Text('Vous êtes arrivé(e)')),
+          ],
+        ),
+        content: Text(
+          label.isEmpty
+              ? 'Vous êtes arrivé(e) à destination.'
+              : 'Vous êtes arrivé(e) à destination :\n$label',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Continuer'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.stop_circle_outlined, size: 18),
+            label: const Text('Terminer la navigation'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: StreetPhareTheme.primary,
+              foregroundColor: Colors.black,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    _arrivalPromptActive = false;
+    if (stopNavigation == true && mounted) {
+      _finishNavigation();
+    }
+  }
+
+  /// Termine la navigation : arrête le suivi de l'itinéraire et supprime le
+  /// tracé de la carte (Route Safe + portion parcourue + restrictions).
+  void _finishNavigation() {
+    if (!mounted) return;
+    setState(() {
+      _safeRoutePoints = null;
+      _passedRoutePoints = null;
+      _restrictedSegments = const [];
+    });
+    _routeDestination = null;
+    _routeDestinationLabel = '';
+    _routeStartedAt = null;
+    _arrivalPromptShown = false;
+    _transitMonitor = null;
+    _offRouteArmed = true;
+    _offRouteSince = null;
+    _lastOffRoutePromptAt = null;
+    _applyWakelock();
+    _stopSmoothTickerIfIdle();
+    if (kDebugMode) {
+      debugPrint('[MapScreen] arrivée confirmée — navigation terminée, '
+          'trajet supprimé');
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF2E7D32),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 4),
+          content: Row(
+            children: [
+              Icon(Icons.flag, color: Colors.white, size: 20),
+              SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Navigation terminée — trajet supprimé.',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+  }
+
+  // --------------------------------------------------------------------------
+  // Navigation transports en commun — alerte de descente
+  // --------------------------------------------------------------------------
+
+  /// Initialise le moniteur de descente TC pour un itinéraire accepté.
+  void _initTransitAlightMonitor(RouteResult route) {
+    final transitLegs =
+        route.transitLegs.where((l) => !l.isWalk).toList(growable: false);
+    _transitMonitor = transitLegs.isEmpty
+        ? null
+        : TransitAlightMonitor(transitLegs: transitLegs);
+  }
+
+  /// À chaque position GPS : évalue les alertes de descente TC (position de
+  /// l'avant-dernier arrêt, approche temporelle de l'arrivée).
+  void _updateTransitAlightAlerts(Position p) {
+    final monitor = _transitMonitor;
+    if (monitor == null || _safeRoutePoints == null) return;
+    final notifications = monitor.update(
+      now: DateTime.now(),
+      position: LatLng(p.latitude, p.longitude),
+      gpsAccuracyMeters: p.accuracy,
+    );
+    for (final n in notifications) {
+      _dispatchTransitAlight(n);
+    }
+  }
+
+  /// Exécute les effets d'un événement de descente TC : message visuel,
+  /// vibration, et son (si l'audio est activé dans les réglages).
+  void _dispatchTransitAlight(TransitAlightNotification n) {
+    final leg = n.leg;
+    final alightName = (leg.toName ?? '').trim().isEmpty
+        ? 'arrêt suivant'
+        : leg.toName!.trim();
+    final audio =
+        AppPreferencesStore.instance.value.transitAlightSoundEnabled;
+
+    switch (n.event) {
+      case TransitAlightEvent.penultimateStopReached:
+        // Alerte forte : message visuel + vibration insistante + son.
+        _vibrateTransit(3);
+        _playTransitSound(3, enabled: audio);
+        _showTransitAlightDialog(leg);
+        break;
+      case TransitAlightEvent.arrivalIn20s:
+        _vibrateTransit(1);
+        _playTransitSound(1, enabled: audio);
+        _showTransitSnack('Arrivée dans ~20 s — descendez à : $alightName');
+        break;
+      case TransitAlightEvent.arrivalIn5s:
+        _vibrateTransit(2);
+        _playTransitSound(2, enabled: audio);
+        _showTransitSnack(
+          'Descendez maintenant : $alightName',
+          strong: true,
+        );
+        break;
+    }
+  }
+
+  /// Vibration répétée [count] fois (impulsions espacées de 320 ms).
+  void _vibrateTransit(int count) {
+    for (var i = 0; i < count; i++) {
+      Future<void>.delayed(Duration(milliseconds: i * 320), () {
+        if (!mounted) return;
+        HapticFeedback.heavyImpact();
+      });
+    }
+  }
+
+  /// Son système répété [count] fois (désactivable via le réglage
+  /// « Son des alertes de descente » ; la vibration reste toujours active).
+  void _playTransitSound(int count, {required bool enabled}) {
+    if (!enabled) return;
+    for (var i = 0; i < count; i++) {
+      Future<void>.delayed(Duration(milliseconds: i * 320), () {
+        if (!mounted) return;
+        SystemSound.play(SystemSoundType.alert);
+      });
+    }
+  }
+
+  /// Dialogue fort « Descendez à l'arrêt suivant » (avant-dernier arrêt).
+  void _showTransitAlightDialog(RouteTransitLeg leg) {
+    if (!mounted) return;
+    final alight = (leg.toName ?? '').trim();
+    final penultimate = leg.penultimateStop?.name.trim() ?? '';
+    final line = leg.lineName?.trim() ?? '';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.directions_bus, color: Color(0xFFE65100), size: 28),
+            SizedBox(width: 10),
+            Expanded(child: Text('Descendez à l\'arrêt suivant')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              alight.isEmpty ? 'Arrêt suivant' : alight,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              penultimate.isEmpty
+                  ? 'Vous êtes à l\'avant-dernier arrêt du trajet.'
+                  : 'Vous venez de passer : $penultimate.',
+            ),
+            if (line.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('Ligne $line — préparez-vous à descendre.'),
+            ],
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Message visuel (SnackBar) pour l'approche de l'arrivée de descente.
+  void _showTransitSnack(String message, {bool strong = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor:
+              strong ? StreetPhareTheme.danger : const Color(0xFFE65100),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+          content: Row(
+            children: [
+              Icon(
+                strong ? Icons.directions_bus : Icons.notifications_active,
+                color: Colors.white,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  message,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
   }
 
   /// Projette [user] sur la polyline [route] et renvoie :
@@ -1318,7 +1835,7 @@ class _MapScreenState extends State<MapScreen>
       builder: (ctx) => AlertDialog(
         title: const Text('Hors itinéraire'),
         content: const Text(
-          'Vous êtes sorti(e) de la route (écart supérieur à 10 m). '
+          'Vous vous êtes éloigné(e) de la route. '
           'Souhaitez-vous calculer un nouvel itinéraire ?',
         ),
         actions: [
@@ -1348,8 +1865,9 @@ class _MapScreenState extends State<MapScreen>
       await _triggerRouteSafe();
       return;
     }
-    final mode =
-        AppPreferencesStore.instance.value.defaultTransportMode ?? 'pedestrian';
+    final mode = AppPreferencesStore.instance.value.defaultTransportMode ??
+        AppPreferencesStore.instance.value.lastTransportMode ??
+        'pedestrian';
     _offRouteArmed = true;
     await _computeAndShowRoute(
       dest,
@@ -1382,22 +1900,29 @@ class _MapScreenState extends State<MapScreen>
     _routeDestination = destination;
     _routeDestinationLabel = destinationLabel;
 
-    // Popup bloquant AVANT chaque calcul de route. L'utilisateur
-    // doit confirmer son mode de transport. Le choix est pré-rempli
-    // avec la dernière valeur persistée, mais peut être changé.
-    // Annuler = ne pas lancer le calcul.
+    // Choix du mode de transport :
+    //   1. `transportMode` forcé par l'appelant (ex : icône d'événement) ;
+    //   2. mode PAR DÉFAUT défini dans Réglages → Carte & itinéraires :
+    //      la navigation démarre DIRECTEMENT, sans popup (enchaînement de
+    //      plusieurs trajets sans friction) ;
+    //   3. sinon popup bloquante (pré-remplie avec le dernier mode utilisé).
     final prefs = AppPreferencesStore.instance.value;
     String chosenMode;
     if (transportMode != null) {
-      // Mode forcé (ex: appui long sur une icône d'événement) → pas de popup.
       chosenMode = transportMode;
+    } else if (prefs.defaultTransportMode != null) {
+      chosenMode = prefs.defaultTransportMode!;
+      if (kDebugMode) {
+        debugPrint('[Navigation] mode par défaut (paramètres) → $chosenMode '
+            '(lancement direct, sans popup)');
+      }
     } else {
       final chosen = await _showTransportModePopup(
-        currentMode: prefs.defaultTransportMode ?? 'pedestrian',
+        currentMode: prefs.lastTransportMode ?? 'pedestrian',
       );
       if (chosen == null || !mounted) return;
       chosenMode = chosen;
-      await AppPreferencesStore.instance.setDefaultTransportMode(chosenMode);
+      await AppPreferencesStore.instance.setLastTransportMode(chosenMode);
     }
 
     // Détermine le profil de routage selon le mode choisi.
@@ -1452,11 +1977,21 @@ class _MapScreenState extends State<MapScreen>
         return;
       }
 
-      // Le trace est maintenant visible sur la carte.
+      // Le tracé est maintenant visible sur la carte.
       setState(() {
         _safeRoutePoints = selected.points;
         _passedRoutePoints = null;
+        _restrictedSegments = const [];
       });
+      // Nouvelle navigation : réinitialise les garde-fous d'arrivée et
+      // d'écart « hors itinéraire » (délai de grâce avant l'arrivée).
+      _routeStartedAt = DateTime.now();
+      _arrivalPromptShown = false;
+      _arrivalPromptActive = false;
+      _offRouteArmed = true;
+      _offRouteSince = null;
+      _lastOffRoutePromptAt = null;
+      _initTransitAlightMonitor(selected);
       _applyWakelock();
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       _fitRouteBounds(selected.points);
@@ -1535,6 +2070,18 @@ class _MapScreenState extends State<MapScreen>
               icon: Icons.directions_bus,
               label: s.transportModeTransit,
               onTap: () => Navigator.of(ctx).pop('transit'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Astuce : définissez un mode par défaut dans Réglages → '
+              'Carte & itinéraires pour lancer directement les itinéraires '
+              'suivants, sans cette fenêtre.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: StreetPhareTheme.textSecondary,
+                fontSize: 11,
+                height: 1.3,
+              ),
             ),
           ],
         ),
@@ -1699,7 +2246,9 @@ class _MapScreenState extends State<MapScreen>
   Future<void> _triggerSafeRouteToPoint(
       LatLng destination, String label) async {
     final prefs = AppPreferencesStore.instance.value;
-    final mode = prefs.defaultTransportMode ?? 'pedestrian';
+    final mode = prefs.defaultTransportMode ??
+        prefs.lastTransportMode ??
+        'pedestrian';
     await _computeAndShowRoute(destination, label, transportMode: mode);
   }
 
@@ -1903,8 +2452,10 @@ class _MapScreenState extends State<MapScreen>
       _localReportMarker = position;
       _localReportType = type;
     });
-    // Disparaît après 30 s.
-    Future.delayed(const Duration(seconds: 30), () {
+    // Disparaît après 5 minutes (le temps que le signalement soit confirmé
+    // par les pairs ou que l'utilisateur s'éloigne).
+    _localReportTimer?.cancel();
+    _localReportTimer = Timer(_kLocalReportMarkerLifetime, () {
       if (mounted) {
         setState(() {
           _localReportMarker = null;
@@ -1939,11 +2490,13 @@ class _MapScreenState extends State<MapScreen>
           children: [
             Icon(Icons.lightbulb, color: StreetPhareTheme.primary, size: 28),
             const SizedBox(width: 10),
-            Text(
-              s.appTitle,
-              style: TextStyle(
-                color: onSurface,
-                fontWeight: FontWeight.bold,
+            Flexible(
+              child: Text(
+                s.appTitle,
+                style: TextStyle(
+                  color: onSurface,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -2082,8 +2635,14 @@ class _MapScreenState extends State<MapScreen>
             children: [
               Icon(Icons.warning_amber, color: StreetPhareTheme.danger),
               const SizedBox(width: 12),
-              Text(s.mapNoPanicContactTitle,
-                  style: TextStyle(color: StreetPhareTheme.textPrimary)),
+              // Flexible : le titre passe à la ligne au lieu de déborder du
+              // cadre (écrans étroits, grand facteur d'échelle du texte).
+              Flexible(
+                child: Text(
+                  s.mapNoPanicContactTitle,
+                  style: TextStyle(color: StreetPhareTheme.textPrimary),
+                ),
+              ),
             ],
           ),
           content: Text(
@@ -2103,8 +2662,11 @@ class _MapScreenState extends State<MapScreen>
         ),
       );
       if (go == true && mounted) {
-        unawaited(Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const SettingsScreen()),
+        // Raccourci direct : Paramètres → Urgence & sécurité, surbrillance
+        // clignotante sur la section « Contacts d'urgence (PANIC) ».
+        unawaited(SettingsScreen.openAt(
+          context,
+          section: SettingsSectionId.panicContacts,
         ));
       }
       return;
@@ -2123,8 +2685,12 @@ class _MapScreenState extends State<MapScreen>
           children: [
             Icon(Icons.emergency, color: StreetPhareTheme.danger),
             const SizedBox(width: 12),
-            Text(s.mapPanicModeTitle,
-                style: TextStyle(color: StreetPhareTheme.textPrimary)),
+            Flexible(
+              child: Text(
+                s.mapPanicModeTitle,
+                style: TextStyle(color: StreetPhareTheme.textPrimary),
+              ),
+            ),
           ],
         ),
         content: Text(
@@ -2192,8 +2758,12 @@ class _MapScreenState extends State<MapScreen>
             children: [
               Icon(Icons.info_outline, color: StreetPhareTheme.primary),
               const SizedBox(width: 12),
-              Text(s.mapPanicSmsPreparedTitle,
-                  style: TextStyle(color: StreetPhareTheme.textPrimary)),
+              Flexible(
+                child: Text(
+                  s.mapPanicSmsPreparedTitle,
+                  style: TextStyle(color: StreetPhareTheme.textPrimary),
+                ),
+              ),
             ],
           ),
           content: Text(
@@ -2221,8 +2791,12 @@ class _MapScreenState extends State<MapScreen>
           children: [
             Icon(Icons.check_circle, color: StreetPhareTheme.primary),
             const SizedBox(width: 12),
-            Text(s.mapPanicAlertReadyTitle,
-                style: TextStyle(color: StreetPhareTheme.textPrimary)),
+            Flexible(
+              child: Text(
+                s.mapPanicAlertReadyTitle,
+                style: TextStyle(color: StreetPhareTheme.textPrimary),
+              ),
+            ),
           ],
         ),
         content: Text(
@@ -2421,7 +2995,8 @@ class _MapScreenState extends State<MapScreen>
 
     final aliasByFid = <String, String>{};
     for (final m in TrustGroupService.instance.members.value) {
-      aliasByFid[m.fixedId] = m.alias;
+      // Nom affiché : alias local → pseudo partagé → « Ami ».
+      aliasByFid[m.fixedId] = m.displayName;
     }
 
     for (final p in positions.values) {
@@ -2837,15 +3412,22 @@ class _MapScreenState extends State<MapScreen>
                                   RestrictedSegmentLayer(
                                       segments: _restrictedSegments),
                                 if (hasMarkers)
-                                  MarkerLayer(
-                                    markers: [
-                                      if (_userPosition != null)
-                                        _buildUserMarker(),
-                                      ...layers.markers,
-                                      if (_pendingReportType != null &&
-                                          _placementPoint != null)
-                                        _buildPlacementMarker()!,
-                                    ],
+                                  // Position lissée/extrapolée du marqueur
+                                  // utilisateur (mise à jour par le ticker via
+                                  // ValueNotifier, sans rebuild de l'écran).
+                                  ValueListenableBuilder<LatLng?>(
+                                    valueListenable: _displayPositionNotifier,
+                                    builder: (context, displayPos, _) =>
+                                        MarkerLayer(
+                                      markers: [
+                                        if (_userPosition != null)
+                                          _buildUserMarker(displayPos),
+                                        ...layers.markers,
+                                        if (_pendingReportType != null &&
+                                            _placementPoint != null)
+                                          _buildPlacementMarker()!,
+                                      ],
+                                    ),
                                   ),
                                 if (_locating)
                                   Align(
@@ -3195,7 +3777,13 @@ class _MapScreenState extends State<MapScreen>
                                           setState(() {
                                             _safeRoutePoints = null;
                                             _passedRoutePoints = null;
+                                            _restrictedSegments = const [];
                                           });
+                                          _routeStartedAt = null;
+                                          _arrivalPromptShown = false;
+                                          _transitMonitor = null;
+                                          _offRouteArmed = true;
+                                          _offRouteSince = null;
                                           _applyWakelock();
                                         },
                                         child: Padding(

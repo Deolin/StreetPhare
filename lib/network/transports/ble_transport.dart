@@ -55,6 +55,21 @@
 //   - Détection de BleAdapterDisabledException : cooldown de 5 secondes
 //     quand l'adaptateur Bluetooth est désactivé, au lieu de re-tenter
 //     immédiatement en boucle.
+//
+// === Correction coupure Bluetooth v3.2 ===
+//
+//   - Écoute de `statusStream` (BleStatus) : quand l'adaptateur passe
+//     `poweredOff` (ou unauthorized/unsupported), le scan et les
+//     reconnexions sont suspendus et les liens GATT purgés ; au retour
+//     `ready`, GATT server + advertising + scan sont relancés
+//     automatiquement (sans redémarrer l'app).
+//   - Erreur de scan (`Bluetooth disabled (code 1)`) : le flux de scan
+//     s'arrête définitivement côté plugin → reprise planifiée avec backoff
+//     borné (2s → 10s), logguée une seule fois par coupure.
+//   - Reconnexions différées tant que l'adaptateur est indisponible
+//     (détection étendue : « Bluetooth disabled », DeadObjectException…).
+//   - Erreur de notification GATT → connexion morte retirée au lieu d'être
+//     conservée « prête ».
 
 import 'dart:async';
 import 'dart:convert';
@@ -88,7 +103,13 @@ class BleMeshTransport implements MeshTransport {
     FlutterReactiveBle? ble,
     String? peerId,
     Duration pingInterval = const Duration(seconds: 8),
+    Duration scanRestartBaseDelay = const Duration(seconds: 2),
+    Duration scanRestartMaxDelay = const Duration(seconds: 10),
+    Duration nativePeripheralStartDelay = const Duration(milliseconds: 500),
   })  : _pingInterval = pingInterval,
+        _scanRestartBaseDelay = scanRestartBaseDelay,
+        _scanRestartMaxDelay = scanRestartMaxDelay,
+        _nativePeripheralStartDelay = nativePeripheralStartDelay,
         _bleOverride = ble,
         _peerId = peerId ?? _generateRandomPeerId();
 
@@ -127,6 +148,11 @@ class BleMeshTransport implements MeshTransport {
   final _incomingController = StreamController<String>.broadcast();
   @override
   Stream<String> get incoming => _incomingController.stream;
+
+  /// Abonnement au flux GATT natif (EventChannel). Conservé pour être annulé
+  /// dans [stop] — sinon chaque redémarrage du transport empilait un listener
+  /// supplémentaire (événements reçus en double).
+  StreamSubscription<dynamic>? _gattEventSub;
 
   // ── Scan ──────────────────────────────────────────────────────────
   StreamSubscription<DiscoveredDevice>? _scanSub;
@@ -170,6 +196,30 @@ class BleMeshTransport implements MeshTransport {
 
   /// Timestamp de la dernière détection d'adaptateur désactivé.
   DateTime? _lastAdapterDisabledTime;
+
+  /// Paramètres de reprise du scan et du démarrage peripheral natif
+  /// (surchargeables pour les tests).
+  final Duration _scanRestartBaseDelay;
+  final Duration _scanRestartMaxDelay;
+  final Duration _nativePeripheralStartDelay;
+
+  // ── État de l'adaptateur Bluetooth (statusStream) ──────────────────
+  /// `false` quand l'adaptateur est connu comme indisponible (Bluetooth
+  /// coupé, non autorisé…). Tant qu'il est `false`, aucune reconnexion n'est
+  /// planifiée et le scan reste arrêté ; tout est relancé à son retour.
+  bool _adapterAvailable = true;
+
+  /// Abonnement au flux d'état de l'adaptateur BLE.
+  StreamSubscription<BleStatus>? _adapterStatusSub;
+
+  /// Timer de reprise automatique du scan après une erreur (ex : Bluetooth
+  /// coupé en pleine session → `Bluetooth disabled (code 1)`).
+  Timer? _scanRestartTimer;
+  int _scanRestartAttempt = 0;
+
+  /// Anti-spam de logs : vrai une fois l'erreur « Bluetooth désactivé »
+  /// journalisée pour la coupure en cours.
+  bool _loggedScanDisabled = false;
 
   // ── Nettoyage ─────────────────────────────────────────────────────
   Timer? _deadConnectionCleanupTimer;
@@ -223,6 +273,8 @@ class BleMeshTransport implements MeshTransport {
     }
 
     _started = true;
+    _adapterAvailable = true;
+    _loggedScanDisabled = false;
 
     final permissionsOk = await _requestBlePermissions();
     if (!permissionsOk) {
@@ -236,46 +288,21 @@ class BleMeshTransport implements MeshTransport {
     // Enregistre l'identifiant local pour exclusion du compteur HIVE.
     PeerCounterService.instance.setLocalPeerId(_peerId);
 
+    // ── Surveillance de l'adaptateur Bluetooth ────────────────────────
+    // Permet de suspendre proprement le scan et les reconnexions quand
+    // l'utilisateur coupe le Bluetooth (ou quand le service Bluetooth
+    // redémarre : onBluetoothServiceDown / DeadObjectException), puis de
+    // relancer automatiquement scan + advertising à son retour.
+    _subscribeAdapterStatus();
+
     // ── BLE Advertising natif + GATT Server ─────────────────────────
-    // ORDRE CRITIQUE : le GATT server DOIT être démarré AVANT
-    // l'advertising. Si on lance l'advertising en premier, un
-    // client distant peut se connecter et faire discoverServices()
-    // avant que addService() ait terminé → "service introuvable".
-    //
-    // PROTECTION ANTI-CRASH : certain téléphones (ex: 2201116SG) refusent
-    // GattService.registerServer même après `_requestBlePermissions()`,
-    // car la permission BLUETOOTH_CONNECT peut être révoquée après
-    // l'affichage de la popup système. On wrappe dans un try/catch
-    // pour dégrader en mode scan-only sans crasher l'app.
-    try {
-      await _startNativeGattServer();
-      // Petit délai pour laisser addService() + onServiceAdded()
-      // se propager jusqu'au Bluetooth stack.
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      _startNativeAdvertising();
-    } on MissingPluginException catch (e) {
-      if (kDebugMode) {
-        debugPrint('[BLE] Plugin natif GATT/advertising manquant : $e');
-      }
-      // Dégrade en scan-only : pas de broadcast sortant, mais le scan
-      // passif et la connexion GATT entrante restent fonctionnels.
-    } on PlatformException catch (e) {
-      if (kDebugMode) {
-        debugPrint('[BLE] PlatformException GATT/advertising : $e');
-      }
-      // Ex: SecurityException BLUETOOTH_CONNECT → scan-only
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[BLE] Erreur GATT server/advertising : $e');
-      }
-      // Démarrage GATT échoué → BLE en mode scan passif uniquement (réception).
-    }
+    await _startNativePeripheral();
 
     // ── Écoute des données entrantes du GATT server natif ──
     // Le serveur GATT natif reçoit les writes des clients distants
     // et les transmet à Dart via cet EventChannel.
     try {
-      _gattEventChannel.receiveBroadcastStream().listen((event) {
+      _gattEventSub = _gattEventChannel.receiveBroadcastStream().listen((event) {
         if (event is Map) {
           final deviceId = event['deviceId'] as String? ?? '';
           final data = event['data'] as String?;
@@ -308,19 +335,7 @@ class BleMeshTransport implements MeshTransport {
     }
 
     // ── Scan passif avec connexion GATT automatique ──
-    _scanSub = _ble.scanForDevices(
-      withServices: [serviceUuid],
-      scanMode: ScanMode.lowLatency,
-    ).listen(
-      _onDeviceDiscovered,
-      onError: (Object e) {
-        if (kDebugMode) debugPrint('[BLE] scan error: $e');
-        // Si le scan échoue parce que l'adaptateur est désactivé,
-        // on évite de planter et on laisse le scan échouer
-        // silencieusement. L'utilisateur sera notifié via le
-        // ConnectivityService.
-      },
-    );
+    _startScan();
 
     // ── Ping de présence périodique ──
     _pingTimer = Timer.periodic(_pingInterval, (_) {
@@ -353,6 +368,12 @@ class BleMeshTransport implements MeshTransport {
     _stopNativeAdvertising();
     _stopNativeGattServer();
 
+    // Annule l'écoute du flux GATT natif : sans cela, chaque redémarrage du
+    // transport (retour au premier plan) empilait un listener de plus et les
+    // événements GATT étaient délivrés en double.
+    await _gattEventSub?.cancel();
+    _gattEventSub = null;
+
     _pingTimer?.cancel();
     _pingTimer = null;
     _throttleCleanupTimer?.cancel();
@@ -360,8 +381,16 @@ class BleMeshTransport implements MeshTransport {
     _deadConnectionCleanupTimer?.cancel();
     _deadConnectionCleanupTimer = null;
 
-    await _scanSub?.cancel();
-    _scanSub = null;
+    // Coupe la surveillance de l'adaptateur et les reprises de scan.
+    await _adapterStatusSub?.cancel();
+    _adapterStatusSub = null;
+    _scanRestartTimer?.cancel();
+    _scanRestartTimer = null;
+    _scanRestartAttempt = 0;
+    _loggedScanDisabled = false;
+    _adapterAvailable = true;
+
+    _cancelScan();
 
     // Déconnecte tous les devices GATT.
     await _disconnectAll();
@@ -376,6 +405,230 @@ class BleMeshTransport implements MeshTransport {
     _lastAdapterDisabledTime = null;
     _started = false;
   }
+
+  // ──────────────────────────────────────────────────────────────────
+  // Adaptateur Bluetooth (statusStream) : suspension / reprise
+  // ──────────────────────────────────────────────────────────────────
+
+  /// S'abonne au flux d'état de l'adaptateur BLE (`statusStream`).
+  void _subscribeAdapterStatus() {
+    try {
+      unawaited(_adapterStatusSub?.cancel());
+      _adapterStatusSub = _ble.statusStream.listen(
+        _onAdapterStatus,
+        onError: (Object e) {
+          if (kDebugMode) debugPrint('[BLE] statusStream erreur: $e');
+        },
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('[BLE] statusStream indisponible: $e');
+    }
+  }
+
+  /// Réagit aux changements d'état de l'adaptateur Bluetooth.
+  ///
+  /// `ready` = tout est opérationnel ; `unknown` = pas encore déterminé
+  /// (on ne coupe rien). Tout autre état (`poweredOff`, `unauthorized`,
+  /// `unsupported`, `locationServicesDisabled`) suspend scan et reconnexions.
+  void _onAdapterStatus(BleStatus status) {
+    if (kDebugMode) debugPrint('[BLE] adaptateur → $status');
+
+    final available = status == BleStatus.ready || status == BleStatus.unknown;
+
+    if (!available) {
+      final alreadyDown = !_adapterAvailable;
+      _adapterAvailable = false;
+      _lastAdapterDisabledTime = DateTime.now();
+      if (!alreadyDown) _onAdapterUnavailable(status);
+      return;
+    }
+
+    if (status == BleStatus.ready && !_adapterAvailable) {
+      // Retour de l'adaptateur après une coupure : on relance tout.
+      _adapterAvailable = true;
+      _lastAdapterDisabledTime = null;
+      _loggedScanDisabled = false;
+      _onAdapterAvailable();
+      return;
+    }
+
+    _adapterAvailable = true;
+  }
+
+  /// Adaptateur devenu indisponible (Bluetooth coupé, service redémarré…) :
+  /// on arrête proprement le scan et on purge les liens GATT, sans tenter
+  /// d'opérations natives (elles échoueraient avec DeadObjectException).
+  void _onAdapterUnavailable(BleStatus status) {
+    if (kDebugMode) {
+      debugPrint('[BLE] adaptateur indisponible ($status) — scan et '
+          'reconnexions suspendus');
+    }
+    _cancelScan();
+    _scanRestartTimer?.cancel();
+    _scanRestartTimer = null;
+    _scanRestartAttempt = 0;
+
+    for (final t in _reconnectTimers.values) {
+      t.cancel();
+    }
+    _reconnectTimers.clear();
+    _reconnectAttempts.clear();
+    _pendingConnections.clear();
+
+    for (final sub in _connectSubs.values) {
+      unawaited(sub.cancel());
+    }
+    _connectSubs.clear();
+
+    for (final conn in _connections.values) {
+      unawaited(conn.notificationSub.cancel());
+    }
+    _connections.clear();
+  }
+
+  /// Adaptateur revenu `ready` : redémarre GATT server + advertising natifs
+  /// (tués avec l'adaptateur) puis relance le scan.
+  void _onAdapterAvailable() {
+    if (kDebugMode) {
+      debugPrint('[BLE] adaptateur disponible — reprise du scan et de '
+          'l\'advertising');
+    }
+    unawaited(_startNativePeripheral().then((_) {
+      if (_started && _adapterAvailable) _startScan();
+    }));
+  }
+
+  // ──────────────────────────────────────────────────────────────────
+  // Peripheral natif (GATT server + advertising)
+  // ──────────────────────────────────────────────────────────────────
+
+  /// Démarre le GATT server natif PUIS l'advertising.
+  ///
+  /// ORDRE CRITIQUE : le GATT server DOIT être prêt AVANT l'advertising.
+  /// Si on lance l'advertising en premier, un client distant peut se
+  /// connecter et faire discoverServices() avant que addService() ait
+  /// terminé → « service introuvable ».
+  ///
+  /// PROTECTION ANTI-CRASH : certains téléphones (ex: 2201116SG) refusent
+  /// GattService.registerServer même après `_requestBlePermissions()`.
+  /// On wrappe dans un try/catch pour dégrader en mode scan-only.
+  Future<void> _startNativePeripheral() async {
+    try {
+      await _startNativeGattServer();
+      // Petit délai pour laisser addService() + onServiceAdded()
+      // se propager jusqu'au Bluetooth stack.
+      await Future<void>.delayed(_nativePeripheralStartDelay);
+      _startNativeAdvertising();
+    } on MissingPluginException catch (e) {
+      if (kDebugMode) {
+        debugPrint('[BLE] Plugin natif GATT/advertising manquant : $e');
+      }
+    } on PlatformException catch (e) {
+      if (kDebugMode) {
+        debugPrint('[BLE] PlatformException GATT/advertising : $e');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[BLE] Erreur GATT server/advertising : $e');
+      }
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────
+  // Scan : démarrage, arrêt, reprise après erreur
+  // ──────────────────────────────────────────────────────────────────
+
+  /// Démarre (ou redémarre) le scan BLE. Idempotent : ne fait rien si un
+  /// scan est déjà actif ou si l'adaptateur est indisponible.
+  void _startScan() {
+    if (!_started || !_adapterAvailable || _scanSub != null) return;
+
+    _scanSub = _ble.scanForDevices(
+      withServices: [serviceUuid],
+      scanMode: ScanMode.lowLatency,
+    ).listen(
+      _onDeviceDiscovered,
+      onError: _onScanError,
+    );
+    _scanRestartAttempt = 0;
+  }
+
+  /// Annule le scan courant (sans planifier de reprise).
+  void _cancelScan() {
+    final sub = _scanSub;
+    _scanSub = null;
+    if (sub != null) unawaited(sub.cancel());
+  }
+
+  /// Gère une erreur du flux de scan.
+  ///
+  /// Cas typique (logcat) : l'utilisateur coupe le Bluetooth →
+  /// `GenericFailure<ScanFailure>(message: "Bluetooth disabled (code 1)")`.
+  /// Le flux de scan s'arrête alors définitivement si on ne planifie pas de
+  /// reprise : le BLE restait mort jusqu'au redémarrage de l'app.
+  void _onScanError(Object e) {
+    _cancelScan();
+
+    final disabled = isAdapterUnavailableError(e);
+    if (disabled) {
+      // On ne loggue qu'une fois par coupure (évite la rafale de logs).
+      if (!_loggedScanDisabled) {
+        _loggedScanDisabled = true;
+        if (kDebugMode) {
+          debugPrint('[BLE] scan interrompu : Bluetooth désactivé — '
+              'reprise automatique à la réactivation');
+        }
+      }
+      _lastAdapterDisabledTime = DateTime.now();
+    } else if (kDebugMode) {
+      debugPrint('[BLE] scan error (reprise planifiée): $e');
+    }
+
+    // Reprise automatique : soit immédiate via statusStream (`ready`), soit
+    // par ce timer si l'appareil n'émet pas d'événement de statut.
+    _scheduleScanRestart();
+  }
+
+  /// Planifie une nouvelle tentative de scan avec un backoff borné
+  /// (base, ×2, ×4… plafonné à `_scanRestartMaxDelay`).
+  void _scheduleScanRestart() {
+    if (!_started) return;
+    _scanRestartTimer?.cancel();
+    final attempt = _scanRestartAttempt;
+    _scanRestartAttempt = (attempt + 1).clamp(0, 8);
+    final factor = 1 << attempt.clamp(0, 4);
+    final delayMs = (_scanRestartBaseDelay * factor)
+        .inMilliseconds
+        .clamp(0, _scanRestartMaxDelay.inMilliseconds);
+    _scanRestartTimer = Timer(Duration(milliseconds: delayMs), () {
+      _scanRestartTimer = null;
+      if (_started && _adapterAvailable && _scanSub == null) {
+        _startScan();
+      }
+    });
+  }
+
+  /// Vrai si l'erreur indique que l'adaptateur Bluetooth est indisponible
+  /// (coupé, service redémarré…). Exposé pour les tests.
+  @visibleForTesting
+  static bool isAdapterUnavailableError(Object? error) {
+    if (error == null) return false;
+    final s = error.toString().toLowerCase();
+    return s.contains('adapter') ||
+        s.contains('bluetooth disabled') ||
+        s.contains('bluetooth off') ||
+        s.contains('bluetooth is off') ||
+        s.contains('poweredoff') ||
+        s.contains('deadobject');
+  }
+
+  /// Vrai si un scan BLE est actuellement en cours. Exposé pour les tests.
+  @visibleForTesting
+  bool get debugScanActive => _scanSub != null;
+
+  /// Vrai si l'adaptateur est considéré disponible. Exposé pour les tests.
+  @visibleForTesting
+  bool get debugAdapterAvailable => _adapterAvailable;
 
   // ──────────────────────────────────────────────────────────────────
   // broadcast(String payload)
@@ -567,7 +820,9 @@ class BleMeshTransport implements MeshTransport {
         if (kDebugMode) {
           debugPrint('[BLE] déconnecté GATT → $deviceId');
         }
-        _onConnectionFailed(deviceId);
+        // Transmet l'éventuel `failure` (ex: « Bluetooth disabled » quand
+        // l'adaptateur s'éteint) pour ne pas planifier de reconnexion vaine.
+        _onConnectionFailed(deviceId, error: update.failure);
         break;
 
       case DeviceConnectionState.connecting:
@@ -586,25 +841,22 @@ class BleMeshTransport implements MeshTransport {
     _connectSubs.remove(deviceId);
     _connections.remove(deviceId);
 
-    // Détection d'adaptateur Bluetooth désactivé.
-    // L'exception BleAdapterDisabledException arrive en cascade via
-    // RxJava (flutter_reactive_ble wrap l'erreur native Android).
-    if (error != null) {
-      final errStr = error.toString();
-      if (errStr.contains('BleAdapterDisabled') ||
-          errStr.contains('BLUETOOTH_DISABLED') ||
-          errStr.contains('adapter')) {
-        _lastAdapterDisabledTime = DateTime.now();
-        if (kDebugMode) {
-          debugPrint('[BLE] Adaptateur BT désactivé — pause reconnexion '
-              '(${_adapterDisabledCooldown.inSeconds}s)');
-        }
-        // Nettoyage : pas de reconnexion tant que l'adaptateur est off.
-        _reconnectAttempts.remove(deviceId);
-        _reconnectTimers[deviceId]?.cancel();
-        _reconnectTimers.remove(deviceId);
-        return;
+    // Détection d'adaptateur Bluetooth désactivé : soit l'état connu via
+    // statusStream indique l'adaptateur indisponible, soit l'erreur provient
+    // du service Bluetooth (BleAdapterDisabledException, « Bluetooth disabled
+    // (code 1) », DeadObjectException lors d'un redémarrage du service…).
+    if (!_adapterAvailable || isAdapterUnavailableError(error)) {
+      _lastAdapterDisabledTime = DateTime.now();
+      if (kDebugMode) {
+        debugPrint('[BLE] adaptateur BT indisponible — reconnexion différée');
       }
+      // Pas de reconnexion tant que l'adaptateur est absent : la reprise se
+      // fait automatiquement au retour de `ready` (statusStream) ou via la
+      // redécouverte par le scan relancé.
+      _reconnectAttempts.remove(deviceId);
+      _reconnectTimers[deviceId]?.cancel();
+      _reconnectTimers.remove(deviceId);
+      return;
     }
 
     _scheduleReconnect(deviceId);
@@ -669,6 +921,12 @@ class BleMeshTransport implements MeshTransport {
         if (kDebugMode) {
           debugPrint('[BLE] erreur notification $deviceId: $e');
         }
+        // Lien GATT rompu (service Bluetooth redémarré : DeadObjectException,
+        // adaptateur coupé…) : on retire la connexion morte au lieu de la
+        // garder « prête » indéfiniment. La reconnexion est tentée plus tard
+        // si l'adaptateur est disponible.
+        unawaited(_disconnectDevice(deviceId));
+        _onConnectionFailed(deviceId, error: e);
       });
 
       final conn = _BleConnection(
@@ -688,7 +946,7 @@ class BleMeshTransport implements MeshTransport {
       if (kDebugMode) {
         debugPrint('[BLE] erreur découverte services $deviceId: $e');
       }
-      _onConnectionFailed(deviceId);
+      _onConnectionFailed(deviceId, error: e);
     }
   }
 
@@ -772,6 +1030,15 @@ class BleMeshTransport implements MeshTransport {
 
   void _scheduleReconnect(String deviceId) {
     if (!_started) return;
+
+    // Adaptateur indisponible : aucune tentative tant qu'il n'est pas revenu
+    // (la reprise est déclenchée par statusStream et/ou le scan relancé).
+    if (!_adapterAvailable) {
+      _reconnectAttempts.remove(deviceId);
+      _reconnectTimers[deviceId]?.cancel();
+      _reconnectTimers.remove(deviceId);
+      return;
+    }
 
     // Si l'adaptateur Bluetooth a été détecté comme désactivé,
     // on stoppe toute reconnexion pendant le cooldown.
@@ -998,11 +1265,13 @@ class BleMeshTransport implements MeshTransport {
   /// l'appel est silencieusement ignoré.
   void _startNativeAdvertising() {
     try {
-      unawaited(
-        _advertiserChannel.invokeMethod('startAdvertising', {
-          'peerId': _peerId,
-        }),
-      );
+      _advertiserChannel
+          .invokeMethod<void>('startAdvertising', {'peerId': _peerId})
+          .catchError((Object e) {
+        if (kDebugMode) {
+          debugPrint('[BLE] advertising natif non disponible: $e');
+        }
+      });
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[BLE] advertising natif non disponible: $e');
@@ -1013,7 +1282,13 @@ class BleMeshTransport implements MeshTransport {
   /// Arrête la publicité BLE via le canal platform Android.
   void _stopNativeAdvertising() {
     try {
-      unawaited(_advertiserChannel.invokeMethod('stopAdvertising'));
+      _advertiserChannel.invokeMethod<void>('stopAdvertising').catchError(
+        (Object e) {
+          if (kDebugMode) {
+            debugPrint('[BLE] stop advertising natif erreur: $e');
+          }
+        },
+      );
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[BLE] stop advertising natif erreur: $e');
@@ -1035,7 +1310,13 @@ class BleMeshTransport implements MeshTransport {
 
   void _stopNativeGattServer() {
     try {
-      unawaited(_gattChannel.invokeMethod('stopGattServer'));
+      _gattChannel.invokeMethod<void>('stopGattServer').catchError(
+        (Object e) {
+          if (kDebugMode) {
+            debugPrint('[BLE] arrêt GATT server natif erreur: $e');
+          }
+        },
+      );
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[BLE] arrêt GATT server natif erreur: $e');

@@ -5,6 +5,8 @@
 //   - Active/désactive le partage de position.
 //   - Ajoute/retire des amis de confiance (alias + ID fixe).
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +29,14 @@ class TrustGroupScreen extends StatefulWidget {
 class _TrustGroupScreenState extends State<TrustGroupScreen> {
   final _aliasController = TextEditingController();
   final _idController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Check ponctuel à l'ouverture : l'état affiché (interrupteur, diffusion)
+    // reflète la réalité, et toute incohérence est réparée immédiatement.
+    unawaited(TrustGroupService.instance.verifySharingState());
+  }
 
   @override
   void dispose() {
@@ -71,10 +81,36 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
+                      ValueListenableBuilder<String>(
+                        valueListenable: service.myPseudoNotifier,
+                        builder: (context, pseudo, _) => Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Pseudo : $pseudo',
+                                style: TextStyle(
+                                  color: onSurface,
+                                  fontSize: 13,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _showEditPseudoDialog,
+                              icon: const Icon(Icons.edit_outlined, size: 15),
+                              label: const Text('Changer'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       Text(
-                        'Miniature partagée avec vos amis lors de l\'ajout '
-                        '(défaut si absente).',
+                        'Photo et pseudo sont partagés ensemble avec vos amis.',
                         style: TextStyle(
                           color: onSurface.withValues(alpha: 0.6),
                           fontSize: 12,
@@ -135,29 +171,37 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          SwitchListTile(
-            value: service.sharingEnabled,
-            onChanged: (v) {
-              setState(() {
-                if (v) {
-                  service.startSharing();
-                } else {
-                  service.stopSharing();
-                }
-              });
+          ValueListenableBuilder<bool>(
+            valueListenable: service.sharingNotifier,
+            builder: (context, sharing, _) {
+              return SwitchListTile(
+                value: sharing,
+                onChanged: (v) {
+                  // Choix explicite persisté : les démarrages automatiques
+                  // (demandes de suivi, acceptations) ne pourront plus
+                  // réactiver le partage s'il est coupé ici.
+                  unawaited(service.setSharingChoice(v));
+                },
+                title: Text(
+                  'Partager ma position',
+                  style:
+                      TextStyle(color: onSurface, fontWeight: FontWeight.w500),
+                ),
+                subtitle: Text(
+                  sharing
+                      ? 'Diffusée toutes les 15 s à vos amis de confiance '
+                          '(vérification auto toutes les 20 s)'
+                      : 'Désactivé — aucune position n\'est diffusée',
+                  style: TextStyle(
+                    color: sharing
+                        ? const Color(0xFF43A047)
+                        : onSurface.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+                activeTrackColor: StreetPhareTheme.primary,
+              );
             },
-            title: Text(
-              'Partager ma position',
-              style: TextStyle(color: onSurface, fontWeight: FontWeight.w500),
-            ),
-            subtitle: Text(
-              'Diffusée uniquement à vos amis de confiance',
-              style: TextStyle(
-                color: onSurface.withValues(alpha: 0.6),
-                fontSize: 12,
-              ),
-            ),
-            activeTrackColor: StreetPhareTheme.primary,
           ),
           const SizedBox(height: 12),
           Text(
@@ -267,7 +311,7 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                               size: 40,
                             ),
                             title: Text(
-                              m.alias,
+                              m.displayName,
                               style: TextStyle(
                                 color: onSurface,
                                 fontWeight: FontWeight.w500,
@@ -283,6 +327,17 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                                     fontSize: 11,
                                   ),
                                 ),
+                                if ((m.alias?.trim().isNotEmpty ?? false) &&
+                                    m.pseudo.trim().isNotEmpty &&
+                                    m.pseudo.trim() != m.alias!.trim())
+                                  Text(
+                                    'Pseudo partagé : ${m.pseudo}',
+                                    style: TextStyle(
+                                      color:
+                                          onSurface.withValues(alpha: 0.55),
+                                      fontSize: 11,
+                                    ),
+                                  ),
                                 if (service.isFriendSharing(m.fixedId))
                                   const Padding(
                                     padding: EdgeInsets.only(top: 3),
@@ -308,9 +363,22 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                                   ),
                               ],
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline, size: 20),
-                              onPressed: () => service.removeMember(m.fixedId),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Alias local (surnom)',
+                                  icon: const Icon(Icons.edit_outlined,
+                                      size: 20),
+                                  onPressed: () => _showEditAliasDialog(m),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 20),
+                                  onPressed: () =>
+                                      service.removeMember(m.fixedId),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -463,6 +531,130 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
     if (bytes != null) await service.setFriendPhoto(fixedId, bytes);
   }
 
+  /// Dialogue de modification du pseudo local (partagé avec la photo).
+  Future<void> _showEditPseudoDialog() async {
+    final service = TrustGroupService.instance;
+    final controller = TextEditingController(text: service.myPseudo);
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(ctx).colorScheme.surface,
+        title: Text(
+          'Changer mon pseudo',
+          style: TextStyle(color: onSurface, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              maxLength: 24,
+              style: TextStyle(color: onSurface),
+              decoration: InputDecoration(
+                labelText: 'Pseudo partagé (ex. Lina)',
+                labelStyle: TextStyle(color: onSurface.withValues(alpha: 0.6)),
+              ),
+            ),
+            Text(
+              'Ce pseudo est partagé avec la photo à vos amis de confiance.',
+              style: TextStyle(
+                color: onSurface.withValues(alpha: 0.6),
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: StreetPhareTheme.primary,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await service.setMyPseudo(controller.text);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pseudo mis à jour et partagé avec vos amis.'),
+        ),
+      );
+    }
+    controller.dispose();
+  }
+
+  /// Dialogue de définition de l'alias LOCAL d'un ami (surnom qui prime sur
+  /// le pseudo partagé ; vide → revenir au pseudo partagé).
+  Future<void> _showEditAliasDialog(TrustGroupMember member) async {
+    final controller = TextEditingController(text: member.alias ?? '');
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(ctx).colorScheme.surface,
+        title: Text(
+          'Alias pour ${member.displayName}',
+          style: TextStyle(color: onSurface, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              maxLength: 24,
+              style: TextStyle(color: onSurface),
+              decoration: InputDecoration(
+                labelText: 'Alias local (ex. Alice)',
+                labelStyle: TextStyle(color: onSurface.withValues(alpha: 0.6)),
+              ),
+            ),
+            Text(
+              'Visible uniquement par vous. Laissez vide pour afficher son '
+              'pseudo partagé (« ${member.pseudo} »).',
+              style: TextStyle(
+                color: onSurface.withValues(alpha: 0.6),
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: StreetPhareTheme.primary,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await TrustGroupService.instance
+          .setMemberAlias(member.fixedId, controller.text);
+    }
+    controller.dispose();
+  }
+
   Future<void> _showAddDialog() async {
     _aliasController.clear();
     _idController.clear();
@@ -482,7 +674,7 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
               controller: _aliasController,
               style: TextStyle(color: onSurface),
               decoration: InputDecoration(
-                labelText: 'Surnom (ex. Alice)',
+                labelText: 'Alias local (optionnel, ex. Alice)',
                 labelStyle: TextStyle(color: onSurface.withValues(alpha: 0.6)),
               ),
             ),
@@ -518,8 +710,10 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
     if (ok == true && mounted) {
       final id = _idController.text.trim();
       if (id.isEmpty) return;
-      await TrustGroupService.instance
-          .addMember(_aliasController.text.trim(), id);
+      await TrustGroupService.instance.addMember(
+        fixedId: id,
+        alias: _aliasController.text.trim(),
+      );
     }
   }
 }

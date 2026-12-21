@@ -225,6 +225,9 @@ class P2PMeshService {
     await _retransmitDue();
   }
 
+  /// `true` si le service (transports + timers) est démarré.
+  bool get isRunning => _started;
+
   /// Démarre tous les transports et la boucle de gossip.
   Future<void> start() async {
     if (_started) return;
@@ -315,6 +318,22 @@ class P2PMeshService {
     );
   }
 
+  /// Diffuse un payload JSON brut de façon FIABLE : écrit dans l'outbox
+  /// persistante puis émis en enveloppe v1 (ACK + retransmissions avec
+  /// backoff, relay inclus).
+  ///
+  /// Contrairement à [broadcastRawJson] (fire-and-forget, perdu si le relay
+  /// est momentanément coupé), le message survit aux déconnexions et est
+  /// rejoué via le backlog serveur (`welcome`) à la reconnexion.
+  Future<void> broadcastRawJsonReliable(
+    Map<String, dynamic> json, {
+    String kind = 'raw',
+  }) async {
+    await _enqueueReliable(json, kind: kind);
+    // Émission immédiate (sans attendre le tick périodique de 500 ms).
+    unawaited(_retransmitDue());
+  }
+
   /// [1] Diffuse un payload JSON sur les transports LOCAUX uniquement
   /// (BLE + Wi-Fi Direct), en excluant le relay Internet.
   /// Utilisé pour la PRIORITÉ LOCALE dans l'architecture hybride.
@@ -389,10 +408,18 @@ class P2PMeshService {
     );
   }
 
-  /// Arrête le service et libère tous les transports.
-  Future<void> stop() async {
+  /// Arrête le service (timers, abonnements, transports).
+  ///
+  /// Par défaut, les transports ne sont **pas** disposés : le service peut
+  /// être redémarré via [start] (retour au premier plan après une mise en
+  /// veille de l'app). Avec `disposeTransports: true` (arrêt applicatif), les
+  /// contrôleurs de flux des transports sont fermés — un transport disposé
+  /// n'est plus redémarrable.
+  Future<void> stop({bool disposeTransports = false}) async {
     _gossipTimer?.cancel();
+    _gossipTimer = null;
     _discoveryTimer?.cancel();
+    _discoveryTimer = null;
     _retransmitTimer?.cancel();
     _retransmitTimer = null;
     _incomingBacklog.clear();
@@ -408,11 +435,13 @@ class P2PMeshService {
           debugPrint('[P2PMeshService] Erreur stop ${t.name}: $e');
         }
       }
-      try {
-        t.dispose();
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('[P2PMeshService] Erreur dispose ${t.name}: $e');
+      if (disposeTransports) {
+        try {
+          t.dispose();
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('[P2PMeshService] Erreur dispose ${t.name}: $e');
+          }
         }
       }
     }
@@ -628,9 +657,13 @@ class P2PMeshService {
   void _onAlertReceived(Alert alert) {
     if (alert.isExpired()) return;
 
-    // ANR fix : cache anti-dédoublement pour éviter les boucles
-    // de re-propagation infinies lors des bursts.
-    if (_recentlyReceivedAlertIds.contains(alert.id)) return;
+    // Anti-boucle : si l'alerte est DÉJÀ en base ET dans le cache récent,
+    // inutile de la ré-insérer ou de la re-propager.
+    // Si l'alerte a été purgée localement (TTL) entre-temps, `known` est faux
+    // et on la ré-insère (sinon le pair redemandait sans cesse le payload et
+    // l'émetteur re-diffusait en boucle sur le relay).
+    final known = database.getById(alert.id) != null;
+    if (known && _recentlyReceivedAlertIds.contains(alert.id)) return;
     _recentlyReceivedAlertIds.add(alert.id);
     // Nettoie le cache s'il dépasse la taille max.
     if (_recentlyReceivedAlertIds.length > _maxRecentAlertCache) {
@@ -642,13 +675,17 @@ class P2PMeshService {
 
     // Important : on stocke puis on propage (flooding contrôlé).
     // On utilise unawaited pour ne pas bloquer le microtask courant.
-    unawaited(database.insertOrMerge(alert).then((_) {
+    unawaited(database.insertOrMerge(alert).then((isNew) {
       _alertsReceivedController.add(alert);
       if (kDebugMode) {
         debugPrint('[P2PMeshService] alerte reçue : ${alert.id} '
-            '(${alert.confirmations.length}/3)');
+            '(${alert.confirmations.length}/3, nouvelle=$isNew)');
       }
-      // Re-propagation avec un délai aléatoire pour éviter les collisions.
+      // Re-propagation (flooding) UNIQUEMENT si l'alerte est nouvelle
+      // localement : évite la boucle « requête → re-broadcast → requête »
+      // qui saturait le relay (blacklist rate-limit 30 s) et la file
+      // store-and-forward du serveur.
+      if (!isNew) return;
       final ttl = Random().nextInt(2000);
       Future.delayed(Duration(milliseconds: ttl), () {
         if (!alert.isExpired()) {
@@ -942,9 +979,13 @@ class P2PMeshService {
     if (_seenEnvelopeIds.length > _maxSeenEnvelopeIds) {
       _seenEnvelopeIds.remove(_seenEnvelopeIds.first);
     }
-    // ACK uniquement sur les transports LOCAUX (le relay est déjà fiable via
-    // TCP/WSS et n'a pas besoin d'ACK applicatif).
-    unawaited(broadcastRawJsonLocal({
+    // ACK sur TOUS les transports, relay inclus : un pair joignable
+    // uniquement via Internet (aucune liaison BLE/Wi-Fi, ex. appareil hors
+    // de portée radio) doit aussi recevoir l'acquittement — sinon l'émetteur
+    // réémet l'enveloppe jusqu'à 10 fois sur le relay (tempête + rate-limit).
+    // Les autres clients ignorent un ACK qui ne correspond à aucune de leurs
+    // entrées d'outbox ; le serveur ne persiste pas les ACK (backlog propre).
+    unawaited(broadcastRawJson({
       'kind': 'ack',
       'mid': mid,
       'ts': DateTime.now().toUtc().toIso8601String(),

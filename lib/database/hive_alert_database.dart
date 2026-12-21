@@ -122,6 +122,22 @@ class HiveAlertDatabase {
     return isNew;
   }
 
+  /// Rang de progression d'un statut : `pending` < `active` < `validated` <
+  /// `rejected` (terminal). Permet de ne jamais rétrograder un statut déjà
+  /// plus avancé lors d'une fusion locale ou serveur.
+  static int statusRank(AlertStatus status) {
+    switch (status) {
+      case AlertStatus.pending:
+        return 0;
+      case AlertStatus.active:
+        return 1;
+      case AlertStatus.validated:
+        return 2;
+      case AlertStatus.rejected:
+        return 3;
+    }
+  }
+
   /// Insère une alerte reçue du réseau P2P, en évitant les doublons.
   /// Si une alerte du même id existe déjà, on fusionne les
   /// confirmations (mécanisme de consensus).
@@ -138,6 +154,11 @@ class HiveAlertDatabase {
     for (final uid in incoming.confirmations) {
       existing.addConfirmation(uid);
     }
+    // Propagation d'un statut plus avancé (ex : `validated` diffusé par un
+    // pair/serveur), sans jamais rétrograder le statut local.
+    if (statusRank(incoming.status) > statusRank(existing.status)) {
+      existing.status = incoming.status;
+    }
     // Re-pose l'objet mis à jour dans la box (Alert n'hérite pas
     // de HiveObject pour garder des champs final immutables).
     await _box!.put(existing.id, existing);
@@ -150,7 +171,9 @@ class HiveAlertDatabase {
   /// Contrairement à [insertOrMerge] (gossip P2P), le STATUT est écrasé par
   /// celui reçu du serveur : le serveur est la source de vérité pour la
   /// validation / le rejet (diffusion temps réel `report_validated` /
-  /// `report_rejected`).
+  /// `report_rejected`). Un statut plus avancé n'est toutefois jamais
+  /// rétrogradé (un écho serveur obsolète `pending`/`active` ne doit pas
+  /// faire retomber un signalement déjà `validated`).
   Future<bool> upsertFromServer(Alert incoming) async {
     _ensureOpen();
     final existing = _box!.get(incoming.id);
@@ -160,11 +183,13 @@ class HiveAlertDatabase {
       return true;
     }
 
-    // Fusion des confirmations + écrasement du statut serveur.
+    // Fusion des confirmations + statut serveur (progression uniquement).
     for (final uid in incoming.confirmations) {
       existing.addConfirmation(uid);
     }
-    existing.status = incoming.status;
+    if (statusRank(incoming.status) >= statusRank(existing.status)) {
+      existing.status = incoming.status;
+    }
     existing.lastModifiedAt = incoming.lastModifiedAt;
     if (incoming.uploadedTo.isNotEmpty) {
       existing.uploadedTo = incoming.uploadedTo;
@@ -242,12 +267,15 @@ class HiveAlertDatabase {
     return tombstones;
   }
 
-  /// Renvoie les alertes marquées `validated` et pas encore
+  /// Renvoie les alertes confirmées (`active` ou `validated`) et pas encore
   /// uploadées (utilisées par le coordinateur réseau).
   List<Alert> getPendingUpload() {
     _ensureOpen();
     return _box!.values
-        .where((a) => a.status == AlertStatus.active && a.uploadedTo.isEmpty)
+        .where((a) =>
+            (a.status == AlertStatus.active ||
+                a.status == AlertStatus.validated) &&
+            a.uploadedTo.isEmpty)
         .toList();
   }
 
@@ -256,7 +284,11 @@ class HiveAlertDatabase {
     _ensureOpen();
     final alert = _box!.get(id);
     if (alert == null) return;
-    alert.status = AlertStatus.active;
+    // Ne jamais rétrograder un statut `validated` : seul `pending` devient
+    // `active` (elle vient d'être confirmée/uploadée).
+    if (alert.status == AlertStatus.pending) {
+      alert.status = AlertStatus.active;
+    }
     alert.uploadedTo = server;
     await _box!.put(alert.id, alert);
     _emit();

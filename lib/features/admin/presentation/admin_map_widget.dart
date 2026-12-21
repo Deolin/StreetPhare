@@ -141,7 +141,9 @@ class _AdminMapWidgetState extends State<AdminMapWidget> {
   List<Marker> _buildMarkers(List<Alert> alerts) {
     return alerts
         .where((a) =>
-            a.status == AlertStatus.active || a.status == AlertStatus.pending)
+            a.status == AlertStatus.active ||
+            a.status == AlertStatus.pending ||
+            a.status == AlertStatus.validated)
         .map((alert) {
       final color = _colorForAlertType(alert.type);
       return Marker(
