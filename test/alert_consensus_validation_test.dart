@@ -121,8 +121,7 @@ void main() {
       final now = DateTime.now().toUtc();
       final old = now.subtract(const Duration(minutes: 31));
       final pending = _alert(createdAt: old);
-      final validated =
-          _alert(status: AlertStatus.validated, createdAt: old);
+      final validated = _alert(status: AlertStatus.validated, createdAt: old);
       expect(AlertTtlPolicy.isPendingExpired(pending, now: now), isTrue);
       expect(AlertTtlPolicy.isPendingExpired(validated, now: now), isFalse);
     });

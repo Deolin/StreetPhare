@@ -361,8 +361,7 @@ class _BlinkingSectionHighlight extends StatefulWidget {
       _BlinkingSectionHighlightState();
 }
 
-class _BlinkingSectionHighlightState
-    extends State<_BlinkingSectionHighlight>
+class _BlinkingSectionHighlightState extends State<_BlinkingSectionHighlight>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,

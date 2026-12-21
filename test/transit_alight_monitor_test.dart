@@ -42,7 +42,9 @@ void main() {
     );
 
     test('proche de l\'avant-dernier arrêt → événement (une seule fois)', () {
-      final m = TransitAlightMonitor(transitLegs: [_busLeg(stops: const [penultimate])]);
+      final m = TransitAlightMonitor(transitLegs: [
+        _busLeg(stops: const [penultimate])
+      ]);
       final events = m.update(
         now: _t0,
         position: const LatLng(50.4136, 4.4446), // ~11 m
@@ -62,7 +64,9 @@ void main() {
     });
 
     test('loin de l\'avant-dernier arrêt → aucun événement', () {
-      final m = TransitAlightMonitor(transitLegs: [_busLeg(stops: const [penultimate])]);
+      final m = TransitAlightMonitor(transitLegs: [
+        _busLeg(stops: const [penultimate])
+      ]);
       final events = m.update(
         now: _t0,
         position: const LatLng(50.4716, 4.5460), // Fleurus, ~7 km
@@ -72,7 +76,9 @@ void main() {
     });
 
     test('fix GPS imprécis (> 40 m) → position ignorée', () {
-      final m = TransitAlightMonitor(transitLegs: [_busLeg(stops: const [penultimate])]);
+      final m = TransitAlightMonitor(transitLegs: [
+        _busLeg(stops: const [penultimate])
+      ]);
       final events = m.update(
         now: _t0,
         position: const LatLng(50.4136, 4.4446),
@@ -81,8 +87,49 @@ void main() {
       expect(events, isEmpty);
     });
 
-    test('tronçon sans arrêt intermédiaire → repli sur l\'arrêt de montée',
-        () {
+    test('précision non mesurée (hasAccuracy faux) → position ignorée', () {
+      final m = TransitAlightMonitor(transitLegs: [
+        _busLeg(stops: const [penultimate])
+      ]);
+      final events = m.update(
+        now: _t0,
+        position: const LatLng(50.4136, 4.4446), // ~11 m
+        gpsAccuracyMeters: 0.0,
+        hasAccuracy: false,
+      );
+      expect(events, isEmpty);
+    });
+
+    test('précision absente, 0 ou NaN (valeur factice) → position ignorée', () {
+      final m = TransitAlightMonitor(transitLegs: [
+        _busLeg(stops: const [penultimate])
+      ]);
+      expect(
+        m.update(
+          now: _t0,
+          position: const LatLng(50.4136, 4.4446),
+        ),
+        isEmpty,
+      );
+      expect(
+        m.update(
+          now: _t0,
+          position: const LatLng(50.4136, 4.4446),
+          gpsAccuracyMeters: 0.0,
+        ),
+        isEmpty,
+      );
+      expect(
+        m.update(
+          now: _t0,
+          position: const LatLng(50.4136, 4.4446),
+          gpsAccuracyMeters: double.nan,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('tronçon sans arrêt intermédiaire → repli sur l\'arrêt de montée', () {
       const noStops = RouteTransitLeg(
         mode: 'BUS',
         isWalk: false,

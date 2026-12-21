@@ -121,6 +121,21 @@ class SpgGraph {
   bool edgeHasFlag(int edgeIdx, int flag) =>
       EdgeFlags.has(edgeFlags[edgeIdx], flag);
 
+  /// Flags de l'arête reliant directement [fromNode] à [toNode]
+  /// (`0` si aucune arête directe n'existe).
+  ///
+  /// Sert à propager les métadonnées `highway` (flag [EdgeFlags.highway])
+  /// le long du chemin calculé.
+  int edgeFlagsBetween(int fromNode, int toNode) {
+    final start = edgeStarts[fromNode];
+    final count = edgeCounts[fromNode];
+    for (var i = 0; i < count; i++) {
+      final idx = start + i;
+      if (edgeTo[idx] == toNode) return edgeFlags[idx];
+    }
+    return 0;
+  }
+
   // ── Calcul mémoire ────────────────────────────────────────────────────
 
   /// Empreinte mémoire estimée en octets.

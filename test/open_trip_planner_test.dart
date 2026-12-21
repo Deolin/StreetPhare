@@ -352,7 +352,10 @@ void main() {
                         [4.444568, 50.414917],
                       ],
                     },
-                    'route': {'shortName': '710', 'longName': 'Fleurus - Charleroi'},
+                    'route': {
+                      'shortName': '710',
+                      'longName': 'Fleurus - Charleroi'
+                    },
                     'trip': {'tripHeadsign': 'Charleroi'},
                     'agency': {'name': 'TEC'},
                     'intermediateStops': [

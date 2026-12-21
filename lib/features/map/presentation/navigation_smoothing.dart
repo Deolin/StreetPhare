@@ -82,6 +82,23 @@ double offRouteThresholdMeters({
   return math.max(baseMeters, accuracy + marginMeters);
 }
 
+/// Vrai si la précision GPS est jugée fiable pour conclure à une arrivée,
+/// un écart de route ou une alerte de descente.
+///
+/// Une précision inconnue (`hasAccuracy == false` → le plugin geolocator met
+/// `0.0` par défaut), non finie ou ≤ 0 n'est jamais jugée fiable ; au-delà de
+/// [maxAccuracyMeters] (40 m par défaut), le fix est considéré comme imprécis.
+/// Dans ces cas, l'utilisateur doit être prévenu du risque d'erreur.
+bool isGpsAccuracyReliable({
+  required double gpsAccuracyMeters,
+  bool hasAccuracy = true,
+  double maxAccuracyMeters = kMaxTrustedAccuracyMeters,
+}) {
+  if (!hasAccuracy) return false;
+  if (!gpsAccuracyMeters.isFinite || gpsAccuracyMeters <= 0) return false;
+  return gpsAccuracyMeters <= maxAccuracyMeters;
+}
+
 /// Évalue un écart « hors itinéraire » pour UN fix GPS réel.
 ///
 /// La précision utilisée est celle du fix GPS **brut** de l'appareil en cours
@@ -113,11 +130,15 @@ bool? evaluateOffRouteFix({
 }) {
   if (!distanceToRouteMeters.isFinite || distanceToRouteMeters < 0) return null;
   // Précision non mesurée par l'appareil (`hasAccuracy == false` → le plugin
-  // met 0.0 par défaut) ou invalide : on ne l'interprète jamais comme une
-  // précision parfaite (0 m) — on attend un fix dont la précision est réelle.
-  if (!hasAccuracy) return null;
-  if (!gpsAccuracyMeters.isFinite || gpsAccuracyMeters <= 0) return null;
-  if (gpsAccuracyMeters > maxAccuracyMeters) return null;
+  // met 0.0 par défaut), invalide ou trop dégradée : jamais interprétée comme
+  // une précision parfaite — on attend un fix dont la précision est réelle.
+  if (!isGpsAccuracyReliable(
+    gpsAccuracyMeters: gpsAccuracyMeters,
+    hasAccuracy: hasAccuracy,
+    maxAccuracyMeters: maxAccuracyMeters,
+  )) {
+    return null;
+  }
   // En véhicule, un fix trop ancien (rejoué / mis en cache / GPS coupé) ne
   // reflète plus la position réelle à la vitesse de déplacement : on attend
   // le prochain fix GPS frais avant de conclure à une sortie de route.
@@ -150,17 +171,26 @@ const double kMaxTrustedAccuracyMeters = 40.0;
 
 /// Vrai si [position] est à portée d'arrivée de [destination].
 ///
-/// Un fix imprécis (précision > [kMaxTrustedAccuracyMeters]) ne conclut
-/// jamais à l'arrivée : on attend un signal fiable plutôt que de féliciter
-/// l'utilisateur à tort (ou de le faire à chaque fix bruité).
+/// Un fix imprécis (précision > [kMaxTrustedAccuracyMeters]) ou dont la
+/// précision n'est pas mesurée par l'appareil (`hasAccuracy == false` → le
+/// plugin met `0.0` par défaut, jamais une précision parfaite ; ou valeur
+/// non finie / ≤ 0) ne conclut jamais à l'arrivée : on attend un signal
+/// fiable plutôt que de féliciter l'utilisateur à tort (ou de le faire à
+/// chaque fix bruité).
 bool isWithinArrivalRadius({
   required LatLng position,
   required LatLng destination,
   required double gpsAccuracyMeters,
+  bool hasAccuracy = true,
   double radiusMeters = kArrivalRadiusMeters,
 }) {
-  if (gpsAccuracyMeters.isFinite &&
-      gpsAccuracyMeters > kMaxTrustedAccuracyMeters) {
+  // Précision non mesurée (`hasAccuracy == false` → le plugin met 0.0 par
+  // défaut), invalide ou trop dégradée : jamais interprétée comme une
+  // précision parfaite.
+  if (!isGpsAccuracyReliable(
+    gpsAccuracyMeters: gpsAccuracyMeters,
+    hasAccuracy: hasAccuracy,
+  )) {
     return false;
   }
   return const Distance().distance(position, destination) <= radiusMeters;

@@ -21,6 +21,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../core/models/routing_profile.dart';
 import '../domain/models/route_result.dart';
+import 'osmand_routing_service.dart';
 
 // ════════════════════════════════════════════════════════════════════════════
 // OsmAndNativeChannel
@@ -310,6 +311,8 @@ class NativeRouteResult {
         totalRiskScore: 0,
         pois: const [],
         points: points,
+        segments: OsmAndRoutingService.parseRouteSegments(r['segments']),
+        steps: OsmAndRoutingService.parseRouteSteps(r['steps']),
       ));
     }
 

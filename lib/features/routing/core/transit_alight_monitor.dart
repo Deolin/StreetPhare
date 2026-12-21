@@ -75,17 +75,28 @@ class TransitAlightMonitor {
 
   /// À appeler à chaque position GPS. Retourne les événements déclenchés
   /// (éventuellement aucun).
+  ///
+  /// [hasAccuracy] : `false` quand l'appareil n'a pas mesuré la précision du
+  /// fix (le plugin geolocator met alors `0.0` par défaut). Dans ce cas la
+  /// détection **par position** est ignorée — une précision inconnue n'est
+  /// jamais interprétée comme parfaite ; les alertes **temporelles** restent
+  /// actives.
   List<TransitAlightNotification> update({
     required DateTime now,
     required LatLng position,
     double? gpsAccuracyMeters,
+    bool hasAccuracy = true,
   }) {
     final out = <TransitAlightNotification>[];
 
     while (hasLegs) {
       final leg = _legs[_index];
-      final accurate = gpsAccuracyMeters == null ||
-          !gpsAccuracyMeters.isFinite ||
+      // Précision réelle exigée : non mesurée (`hasAccuracy == false`),
+      // absente, non finie ou ≤ 0 = inconnue → jamais jugée parfaite.
+      final accurate = hasAccuracy &&
+          gpsAccuracyMeters != null &&
+          gpsAccuracyMeters.isFinite &&
+          gpsAccuracyMeters > 0 &&
           gpsAccuracyMeters <= maxGpsAccuracyMeters;
 
       // ── 1) Position : avant-dernier arrêt ─────────────────────────────

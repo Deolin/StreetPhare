@@ -302,7 +302,8 @@ class BleMeshTransport implements MeshTransport {
     // Le serveur GATT natif reçoit les writes des clients distants
     // et les transmet à Dart via cet EventChannel.
     try {
-      _gattEventSub = _gattEventChannel.receiveBroadcastStream().listen((event) {
+      _gattEventSub =
+          _gattEventChannel.receiveBroadcastStream().listen((event) {
         if (event is Map) {
           final deviceId = event['deviceId'] as String? ?? '';
           final data = event['data'] as String?;
@@ -1265,9 +1266,8 @@ class BleMeshTransport implements MeshTransport {
   /// l'appel est silencieusement ignoré.
   void _startNativeAdvertising() {
     try {
-      _advertiserChannel
-          .invokeMethod<void>('startAdvertising', {'peerId': _peerId})
-          .catchError((Object e) {
+      _advertiserChannel.invokeMethod<void>(
+          'startAdvertising', {'peerId': _peerId}).catchError((Object e) {
         if (kDebugMode) {
           debugPrint('[BLE] advertising natif non disponible: $e');
         }

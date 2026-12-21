@@ -128,13 +128,14 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 150));
 
     expect(
-      relay.sent.any(
-          (p) => p.contains('"kind":"ack"') && p.contains('m-ack-test')),
+      relay.sent
+          .any((p) => p.contains('"kind":"ack"') && p.contains('m-ack-test')),
       isTrue,
       reason: 'sans ACK sur le relay, l\'émetteur réémet 10 fois (tempête)',
     );
     expect(
-      ble.sent.any((p) => p.contains('"kind":"ack"') && p.contains('m-ack-test')),
+      ble.sent
+          .any((p) => p.contains('"kind":"ack"') && p.contains('m-ack-test')),
       isTrue,
     );
     // Un seul ACK par enveloppe (anti-tempête), même si reçue 2 fois.
@@ -156,8 +157,7 @@ void main() {
     await ble.controller.close();
   });
 
-  test('la propagation distante du chat passe par l\'outbox fiable',
-      () async {
+  test('la propagation distante du chat passe par l\'outbox fiable', () async {
     final tmp = Directory.systemTemp.createTempSync('sp_mesh_outbox_');
     Hive.init(tmp.path);
     await MeshOutbox.instance.init();
@@ -178,8 +178,8 @@ void main() {
 
     // Enveloppe v1 (fiable, ACK + retransmission) émise sur le relay.
     expect(
-      relay.sent.any((p) =>
-          p.contains('"v":1') && p.contains('hive_p2p_message')),
+      relay.sent
+          .any((p) => p.contains('"v":1') && p.contains('hive_p2p_message')),
       isTrue,
       reason: 'le chat distant doit être encapsulé en enveloppe fiable',
     );

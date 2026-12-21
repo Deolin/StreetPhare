@@ -1447,6 +1447,8 @@ router.get('/route', async (req, res) => {
           distanceMeters: r.distanceMeters,
           durationSeconds: r.durationSeconds,
           points: r.points,
+          // Métadonnées `highway` par segment (alignées sur `points`).
+          ...(Array.isArray(r.segments) ? { segments: r.segments } : {}),
         },
       ],
     });

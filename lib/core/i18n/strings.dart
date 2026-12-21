@@ -209,6 +209,14 @@ class AppStrings {
         mapGpsDenied: 'Autorisation GPS refusée',
         mapGpsDeniedForever: 'Autorisation GPS refusée définitivement',
         mapGpsError: 'Erreur GPS :',
+        mapGpsUnreliableTitle: 'Position GPS imprécise',
+        mapGpsUnreliableAccuracy:
+            'Précision ± {accuracy} m — l\'itinéraire et les alertes peuvent être erronés.',
+        mapGpsUnreliableUnknown:
+            'Précision GPS inconnue — l\'itinéraire et les alertes peuvent être erronés.',
+        mapGpsUnreliableBadge:
+            'GPS imprécis (± {accuracy} m) — risque d\'erreur',
+        mapGpsUnreliableBadgeUnknown: 'GPS imprécis — risque d\'erreur',
         mapUserPointDefined: 'Point utilisateur défini — Route Safe lancée…',
         mapDestinationEvent: 'Point d\'événement',
         mapDestinationSafeZone: 'Zone Safe',
@@ -544,6 +552,14 @@ class AppStrings {
         mapGpsDenied: 'GPS permission denied',
         mapGpsDeniedForever: 'GPS permission permanently denied',
         mapGpsError: 'GPS Error:',
+        mapGpsUnreliableTitle: 'Inaccurate GPS position',
+        mapGpsUnreliableAccuracy:
+            'Accuracy ± {accuracy} m — route and alerts may be wrong.',
+        mapGpsUnreliableUnknown:
+            'Unknown GPS accuracy — route and alerts may be wrong.',
+        mapGpsUnreliableBadge:
+            'Inaccurate GPS (± {accuracy} m) — risk of error',
+        mapGpsUnreliableBadgeUnknown: 'Inaccurate GPS — risk of error',
         mapUserPointDefined: 'User point defined — Safe Route started…',
         mapDestinationEvent: 'Event point',
         mapDestinationSafeZone: 'Safe Zone',
@@ -881,6 +897,13 @@ class AppStrings {
         mapGpsDenied: 'GPS-toegang geweigerd',
         mapGpsDeniedForever: 'GPS-toegang permanent geweigerd',
         mapGpsError: 'GPS-fout:',
+        mapGpsUnreliableTitle: 'Onnauwkeurige GPS-positie',
+        mapGpsUnreliableAccuracy:
+            'Nauwkeurigheid ± {accuracy} m — route en meldingen kunnen fout zijn.',
+        mapGpsUnreliableUnknown:
+            'GPS-nauwkeurigheid onbekend — route en meldingen kunnen fout zijn.',
+        mapGpsUnreliableBadge: 'GPS onnauwkeurig (± {accuracy} m) — foutrisico',
+        mapGpsUnreliableBadgeUnknown: 'GPS onnauwkeurig — foutrisico',
         mapUserPointDefined:
             'Gebruikerspunt gedefinieerd — Veilige Route gestart…',
         mapDestinationEvent: 'Evenementpunt',
@@ -1227,6 +1250,13 @@ class AppStrings {
         mapGpsDenied: 'GPS-Berechtigung verweigert',
         mapGpsDeniedForever: 'GPS-Berechtigung dauerhaft verweigert',
         mapGpsError: 'GPS-Fehler:',
+        mapGpsUnreliableTitle: 'Ungenauer GPS-Standort',
+        mapGpsUnreliableAccuracy:
+            'Genauigkeit ± {accuracy} m — Route und Warnungen können fehlerhaft sein.',
+        mapGpsUnreliableUnknown:
+            'GPS-Genauigkeit unbekannt — Route und Warnungen können fehlerhaft sein.',
+        mapGpsUnreliableBadge: 'GPS ungenau (± {accuracy} m) — Fehlerrisiko',
+        mapGpsUnreliableBadgeUnknown: 'GPS ungenau — Fehlerrisiko',
         mapUserPointDefined:
             'Benutzerpunkt definiert — Sichere Route gestartet…',
         mapDestinationEvent: 'Ereignispunkt',
@@ -1529,6 +1559,11 @@ class AppStrings {
     required this.mapGpsDenied,
     required this.mapGpsDeniedForever,
     required this.mapGpsError,
+    required this.mapGpsUnreliableTitle,
+    required this.mapGpsUnreliableAccuracy,
+    required this.mapGpsUnreliableUnknown,
+    required this.mapGpsUnreliableBadge,
+    required this.mapGpsUnreliableBadgeUnknown,
     required this.mapUserPointDefined,
     required this.mapDestinationEvent,
     required this.mapDestinationSafeZone,
@@ -1842,6 +1877,11 @@ class AppStrings {
   final String mapGpsDenied;
   final String mapGpsDeniedForever;
   final String mapGpsError;
+  final String mapGpsUnreliableTitle;
+  final String mapGpsUnreliableAccuracy;
+  final String mapGpsUnreliableUnknown;
+  final String mapGpsUnreliableBadge;
+  final String mapGpsUnreliableBadgeUnknown;
   final String mapUserPointDefined;
   final String mapDestinationEvent;
   final String mapDestinationSafeZone;

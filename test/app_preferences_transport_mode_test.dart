@@ -42,8 +42,7 @@ void main() {
       expect(p.lastTransportMode, 'transit'); // pré-remplissage popup
     });
 
-    test('copyWith clearDefaultTransportMode → « demander à chaque fois »',
-        () {
+    test('copyWith clearDefaultTransportMode → « demander à chaque fois »', () {
       const p = AppPreferences(defaultTransportMode: 'pedestrian');
       final cleared = p.copyWith(clearDefaultTransportMode: true);
       expect(cleared.defaultTransportMode, isNull);

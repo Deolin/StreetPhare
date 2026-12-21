@@ -253,8 +253,7 @@ void main() {
 
     // ── 3 bis. upsertFromServer() ──────────────────────────────────────
     group('upsertFromServer()', () {
-      test('promeut `pending` → `validated` quand le serveur valide',
-          () async {
+      test('promeut `pending` → `validated` quand le serveur valide', () async {
         await db.upsert(
           _testAlert(id: 'srv-valid', confirmations: {'u1'}),
         );
@@ -567,8 +566,7 @@ void main() {
         await db.markUploaded('inexistant', 'server'); // ne doit pas lever
       });
 
-      test('ne rétrograde jamais un statut `validated` en `active`',
-          () async {
+      test('ne rétrograde jamais un statut `validated` en `active`', () async {
         await db.upsert(_testAlert(
           id: 'mark-validated',
           status: AlertStatus.validated,

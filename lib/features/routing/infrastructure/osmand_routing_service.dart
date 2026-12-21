@@ -334,9 +334,66 @@ class OsmAndRoutingService {
         label: i == 0
             ? '🏠 Itinéraire ${isVehicle ? 'voiture' : 'piéton'} (serveur StreetPhare)'
             : '🛤 Alternative StreetPhare $i',
+        segments: parseRouteSegments(r['segments']),
+        steps: parseRouteSteps(r['steps']),
       ));
     }
     return results;
+  }
+
+  /// Parse les métadonnées `highway` par segment d'une réponse de moteur
+  /// (`segments` : liste de chaînes OSM `highway=*` ou d'objets
+  /// `{highway, ref}`), alignées sur `points`.
+  static List<RouteSegmentInfo> parseRouteSegments(dynamic rawSegments) {
+    if (rawSegments is! List) return const [];
+    final out = <RouteSegmentInfo>[];
+    for (final s in rawSegments) {
+      if (s is String) {
+        out.add(RouteSegmentInfo(roadClass: RouteRoadClass.fromOsm(s)));
+      } else if (s is Map) {
+        final ref = s['ref']?.toString().trim();
+        out.add(RouteSegmentInfo(
+          roadClass: RouteRoadClass.fromOsm(s['highway']?.toString()),
+          roadRef: (ref == null || ref.isEmpty) ? null : ref,
+        ));
+      } else {
+        out.add(const RouteSegmentInfo());
+      }
+    }
+    return out;
+  }
+
+  /// Parse les étapes explicites (`steps`) d'une réponse de moteur :
+  /// liste d'objets `{distanceAlongRouteMeters, kind, roadClass/highway,
+  /// roadRef, name, exitNumber}`.
+  static List<RouteStep> parseRouteSteps(dynamic rawSteps) {
+    if (rawSteps is! List) return const [];
+    final out = <RouteStep>[];
+    for (final raw in rawSteps) {
+      if (raw is! Map) continue;
+      final kindName = raw['kind']?.toString();
+      final kind = kindName == null
+          ? RouteStepKind.none
+          : (RouteStepKind.values.firstWhere(
+              (k) => k.name == kindName,
+              orElse: () => RouteStepKind.fromOsrmType(kindName),
+            ));
+      final ref = raw['roadRef']?.toString().trim();
+      final name = raw['name']?.toString().trim();
+      out.add(RouteStep(
+        distanceAlongRouteMeters:
+            (raw['distanceAlongRouteMeters'] as num?)?.toDouble() ?? 0,
+        kind: kind,
+        roadClass: RouteRoadClass.fromOsm(
+          raw['highway']?.toString() ?? raw['roadClass']?.toString(),
+        ),
+        roadRef: (ref == null || ref.isEmpty) ? null : ref,
+        name: (name == null || name.isEmpty) ? null : name,
+        exitNumber: (raw['exitNumber'] as num?)?.toInt() ??
+            (raw['exit'] as num?)?.toInt(),
+      ));
+    }
+    return out;
   }
 
   // ── OSRM public ──────────────────────────────────────────────────────────
@@ -380,7 +437,7 @@ class OsmAndRoutingService {
       '$_kFossgisOsrmBaseUrl/$instance/route/v1/driving/'
       '${start.longitude.toStringAsFixed(6)},${start.latitude.toStringAsFixed(6)};'
       '${end.longitude.toStringAsFixed(6)},${end.latitude.toStringAsFixed(6)}'
-      '?overview=full&geometries=geojson&alternatives=true',
+      '?overview=full&geometries=geojson&alternatives=true&steps=true',
     );
   }
 
@@ -498,6 +555,7 @@ class OsmAndRoutingService {
             label: i == 0
                 ? '🌍 Itinéraire ${profile == RoutingProfile.vehicle || profile == RoutingProfile.emergency ? 'voiture' : 'piéton'} OSM (OSRM)'
                 : '🛤 Alternative OSRM $i',
+            steps: _parseOsrmSteps(route),
           ));
         } catch (e) {
           if (kDebugMode) {
@@ -513,6 +571,46 @@ class OsmAndRoutingService {
       }
       return [];
     }
+  }
+
+  /// Extrait les étapes (`legs[].steps[]`) d'une route OSRM.
+  ///
+  /// Chaque étape OSRM (`maneuver.type`, `exit`, `ref`, `name`, `distance`)
+  /// devient un [RouteStep] avec sa distance cumulée le long du tracé — ce
+  /// sont les métadonnées « highway / exit » (bretelles `off ramp`,
+  /// bifurcations `fork`, numéros de sortie, références A*/E*/N*…).
+  List<RouteStep> _parseOsrmSteps(Map<String, dynamic> route) {
+    final legs = route['legs'] as List<dynamic>? ?? const [];
+    final out = <RouteStep>[];
+    var along = 0.0;
+    for (final leg in legs) {
+      if (leg is! Map) continue;
+      final rawSteps = leg['steps'] as List<dynamic>? ?? const [];
+      for (final raw in rawSteps) {
+        if (raw is! Map) continue;
+        final st = Map<String, dynamic>.from(raw);
+        final dist = (st['distance'] as num?)?.toDouble() ?? 0;
+        final maneuverRaw = st['maneuver'];
+        final maneuver = maneuverRaw is Map
+            ? Map<String, dynamic>.from(maneuverRaw)
+            : const <String, dynamic>{};
+        final type = maneuver['type'] as String?;
+        final ref = (st['ref'] as String?)?.trim();
+        final name = (st['name'] as String?)?.trim();
+        final exit = (maneuver['exit'] as num?)?.toInt() ??
+            (st['exit'] as num?)?.toInt();
+        out.add(RouteStep(
+          distanceAlongRouteMeters: along,
+          kind: RouteStepKind.fromOsrmType(type),
+          roadClass: RouteRoadClass.fromOsrmRef(ref, maneuverType: type),
+          roadRef: (ref == null || ref.isEmpty) ? null : ref,
+          name: (name == null || name.isEmpty) ? null : name,
+          exitNumber: exit,
+        ));
+        along += dist;
+      }
+    }
+    return out;
   }
 
   // ── Utilitaires ───────────────────────────────────────────────────────────

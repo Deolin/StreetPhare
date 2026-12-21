@@ -43,6 +43,100 @@ class RestrictedSegment {
   final String reason;
 }
 
+/// Nature de la voie d'un segment d'itinéraire (tag OSM `highway=*`).
+enum RouteRoadClass {
+  motorway,
+  motorwayLink,
+  trunk,
+  trunkLink,
+  primary,
+  secondary,
+  tertiary,
+  residential,
+  service,
+  path,
+  other;
+
+  /// Convertit un tag OSM `highway` (ex : `motorway_link`) en classe de voie.
+  static RouteRoadClass fromOsm(String? highway) {
+    switch ((highway ?? '').trim().toLowerCase()) {
+      case 'motorway':
+        return RouteRoadClass.motorway;
+      case 'motorway_link':
+        return RouteRoadClass.motorwayLink;
+      case 'trunk':
+        return RouteRoadClass.trunk;
+      case 'trunk_link':
+        return RouteRoadClass.trunkLink;
+      case 'primary':
+      case 'primary_link':
+        return RouteRoadClass.primary;
+      case 'secondary':
+      case 'secondary_link':
+        return RouteRoadClass.secondary;
+      case 'tertiary':
+      case 'tertiary_link':
+        return RouteRoadClass.tertiary;
+      case 'residential':
+      case 'living_street':
+      case 'unclassified':
+        return RouteRoadClass.residential;
+      case 'service':
+      case 'track':
+        return RouteRoadClass.service;
+      case 'footway':
+      case 'pedestrian':
+      case 'path':
+      case 'cycleway':
+      case 'steps':
+        return RouteRoadClass.path;
+      default:
+        return RouteRoadClass.other;
+    }
+  }
+
+  /// Classe de voie déduite d'une référence de route OSRM (`ref`, ex :
+  /// « A15 », « E42 », « N29 ») et du type de manœuvre.
+  ///
+  /// Heuristique (OSRM n'expose pas `highway=*` dans ses `steps`) :
+  ///   * bretelle / rampe (`on ramp`, `off ramp`, `merge`) → [motorwayLink] ;
+  ///   * référence A*/E*/M* (autoroute / route européenne) → [motorway] ;
+  ///   * référence N*/R* (nationale / ring) → [trunk] ;
+  ///   * sinon → [other].
+  static RouteRoadClass fromOsrmRef(String? ref, {String? maneuverType}) {
+    final type = (maneuverType ?? '').trim().toLowerCase();
+    if (type == 'on ramp' || type == 'off ramp' || type == 'merge') {
+      return RouteRoadClass.motorwayLink;
+    }
+    final tokens = (ref ?? '')
+        .toUpperCase()
+        .split(RegExp(r'[;,\s]+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty);
+    for (final t in tokens) {
+      if (RegExp(r'^(A|E|M)\d+').hasMatch(t)) return RouteRoadClass.motorway;
+    }
+    for (final t in tokens) {
+      if (RegExp(r'^(N|R)\d+').hasMatch(t)) return RouteRoadClass.trunk;
+    }
+    return RouteRoadClass.other;
+  }
+}
+
+/// Prédicats pratiques sur [RouteRoadClass].
+extension RouteRoadClassX on RouteRoadClass {
+  /// Autoroute ou voie rapide (ou leur bretelle).
+  bool get isHighwayLike =>
+      this == RouteRoadClass.motorway ||
+      this == RouteRoadClass.motorwayLink ||
+      this == RouteRoadClass.trunk ||
+      this == RouteRoadClass.trunkLink;
+
+  /// Bretelle / rampe d'accès ou de sortie (link OSM).
+  bool get isLink =>
+      this == RouteRoadClass.motorwayLink || this == RouteRoadClass.trunkLink;
+}
+
 /// Arrêt d'un tronçon en transports en commun (nom + position GPS).
 ///
 /// Utilisé pour détecter par la position l'avant-dernier arrêt d'un trajet
@@ -190,6 +284,115 @@ class RouteTransitLeg {
   }
 }
 
+/// Nature d'une manœuvre / bifurcation (issue des `steps` du moteur de
+/// routage, ex : OSRM).
+enum RouteStepKind {
+  none,
+  turn,
+  fork,
+  merge,
+  onRamp,
+  offRamp,
+  roundabout,
+  roundaboutExit,
+  endOfRoad,
+  continueStraight;
+
+  /// Convertit un `maneuver.type` OSRM en nature d'étape.
+  static RouteStepKind fromOsrmType(String? type) {
+    switch ((type ?? '').trim().toLowerCase()) {
+      case 'on ramp':
+        return RouteStepKind.onRamp;
+      case 'off ramp':
+        return RouteStepKind.offRamp;
+      case 'fork':
+        return RouteStepKind.fork;
+      case 'merge':
+        return RouteStepKind.merge;
+      case 'roundabout':
+      case 'rotary':
+        return RouteStepKind.roundabout;
+      case 'exit roundabout':
+      case 'exit rotary':
+        return RouteStepKind.roundaboutExit;
+      case 'end of road':
+        return RouteStepKind.endOfRoad;
+      case 'turn':
+        return RouteStepKind.turn;
+      case 'continue':
+        return RouteStepKind.continueStraight;
+      case 'depart':
+      case 'arrive':
+      case 'new name':
+      case 'notification':
+      default:
+        return RouteStepKind.none;
+    }
+  }
+}
+
+/// Étape explicite d'un itinéraire (bifurcation, sortie, bretelle…),
+/// fournie par le moteur de routage (ex : `steps` OSRM).
+class RouteStep {
+  const RouteStep({
+    required this.distanceAlongRouteMeters,
+    this.kind = RouteStepKind.none,
+    this.roadClass = RouteRoadClass.other,
+    this.roadRef,
+    this.name,
+    this.exitNumber,
+  });
+
+  /// Distance cumulée (m) le long du tracé où commence l'étape.
+  final double distanceAlongRouteMeters;
+
+  /// Nature de la manœuvre à l'entrée de l'étape.
+  final RouteStepKind kind;
+
+  /// Classe de voie de l'étape (autoroute, bretelle, route…).
+  final RouteRoadClass roadClass;
+
+  /// Référence de route (ex : « E42 », « A15 », « N29 »), si connue.
+  final String? roadRef;
+
+  /// Nom de la rue / route, si connu.
+  final String? name;
+
+  /// Numéro de sortie (ex : 15 pour une sortie d'autoroute / giratoire).
+  final int? exitNumber;
+
+  /// Vrai pour une sortie d'autoroute / voie rapide (bretelle de sortie) ou
+  /// une bifurcation entre voies rapides (embranchement).
+  bool get isHighwayExit =>
+      kind == RouteStepKind.offRamp ||
+      (kind == RouteStepKind.fork && roadClass.isHighwayLike);
+
+  /// Vrai pour une bretelle (entrée ou sortie de voie rapide).
+  bool get isRamp =>
+      kind == RouteStepKind.onRamp ||
+      kind == RouteStepKind.offRamp ||
+      roadClass.isLink;
+}
+
+/// Métadonnées d'un segment de l'itinéraire, alignées sur
+/// `RouteResult.points` : l'élément `i` décrit le segment
+/// `points[i] → points[i+1]`.
+class RouteSegmentInfo {
+  const RouteSegmentInfo({
+    this.roadClass = RouteRoadClass.other,
+    this.roadRef,
+  });
+
+  /// Classe de voie (tag OSM `highway=*` du segment).
+  final RouteRoadClass roadClass;
+
+  /// Référence de route (ex : « E42 »), si connue.
+  final String? roadRef;
+
+  bool get isHighwayLike => roadClass.isHighwayLike;
+  bool get isRamp => roadClass.isLink;
+}
+
 /// Un résultat de calcul d'itinéraire.
 class RouteResult {
   const RouteResult({
@@ -202,6 +405,8 @@ class RouteResult {
     this.label = '',
     this.restrictedSegments = const [],
     this.transitLegs = const [],
+    this.segments = const [],
+    this.steps = const [],
   });
 
   /// Identifiant unique de l'itinéraire (utilisé pour les
@@ -237,6 +442,16 @@ class RouteResult {
   /// (marche + bus/tram/train + correspondances). Vide pour les itinéraires
   /// piéton / voiture classiques.
   final List<RouteTransitLeg> transitLegs;
+
+  /// Métadonnées `highway` / `exit` par segment (alignées sur [points] :
+  /// l'élément `i` décrit `points[i] → points[i+1]`). Vide quand le moteur
+  /// de routage ne fournit pas ces métadonnées.
+  final List<RouteSegmentInfo> segments;
+
+  /// Étapes explicites du moteur de routage (bifurcations, sorties
+  /// d'autoroute, bretelles…) avec distance cumulée le long du tracé.
+  /// Vide quand le moteur ne fournit pas ses `steps` (ex : SPG local).
+  final List<RouteStep> steps;
 
   /// Vrai si l'itinéraire comporte au moins un tronçon en transport en commun.
   bool get hasTransit => transitLegs.any((l) => !l.isWalk);
@@ -282,6 +497,8 @@ class RouteResult {
     List<RestrictedSegment>? restrictedSegments,
     Duration? duration,
     List<RouteTransitLeg>? transitLegs,
+    List<RouteSegmentInfo>? segments,
+    List<RouteStep>? steps,
   }) {
     return RouteResult(
       id: id,
@@ -293,6 +510,8 @@ class RouteResult {
       label: label,
       restrictedSegments: restrictedSegments ?? this.restrictedSegments,
       transitLegs: transitLegs ?? this.transitLegs,
+      segments: segments ?? this.segments,
+      steps: steps ?? this.steps,
     );
   }
 }

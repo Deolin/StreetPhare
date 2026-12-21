@@ -69,8 +69,19 @@ function parseOsmGraphsFromXml(xml) {
   const nodes = []; // [lat, lon]
   const ids = []; // identifiants OSM des nœuds
   const idToIndex = new Map();
-  const footAdjMap = new Map(); // index -> Map(voisin -> distance) [piéton]
-  const carAdjMap = new Map(); // index -> Map(voisin -> distance) [voiture]
+  const footAdjMap = new Map(); // index -> Map(voisin -> [distance, highwayIdx]) [piéton]
+  const carAdjMap = new Map(); // index -> Map(voisin -> [distance, highwayIdx]) [voiture]
+
+  // Table des valeurs `highway=*` rencontrées (métadonnées par arête).
+  const highways = [];
+  const highwayIdx = new Map();
+  const highwayIndex = (h) => {
+    if (!highwayIdx.has(h)) {
+      highwayIdx.set(h, highways.length);
+      highways.push(h);
+    }
+    return highwayIdx.get(h);
+  };
 
   let curWay = null;
   let footWayCount = 0;
@@ -78,26 +89,26 @@ function parseOsmGraphsFromXml(xml) {
   let footEdgeCount = 0;
   let carEdgeCount = 0;
 
-  const addFootEdge = (a, b, dist) => {
+  const addFootEdge = (a, b, dist, hIdx) => {
     if (a === b) return;
     if (!footAdjMap.has(a)) footAdjMap.set(a, new Map());
     if (!footAdjMap.has(b)) footAdjMap.set(b, new Map());
     const am = footAdjMap.get(a);
     const bm = footAdjMap.get(b);
-    if (dist < (am.get(b) ?? Infinity)) {
-      am.set(b, dist);
-      bm.set(a, dist);
+    if (dist < ((am.get(b) || [Infinity])[0])) {
+      am.set(b, [dist, hIdx]);
+      bm.set(a, [dist, hIdx]);
       footEdgeCount++;
     }
   };
 
   // Arête ORIENTÉE (sens unique) pour le graphe voiture.
-  const addCarEdge = (a, b, dist) => {
+  const addCarEdge = (a, b, dist, hIdx) => {
     if (a === b) return;
     if (!carAdjMap.has(a)) carAdjMap.set(a, new Map());
     const am = carAdjMap.get(a);
-    if (dist < (am.get(b) ?? Infinity)) {
-      am.set(b, dist);
+    if (dist < ((am.get(b) || [Infinity])[0])) {
+      am.set(b, [dist, hIdx]);
       carEdgeCount++;
     }
   };
@@ -128,6 +139,7 @@ function parseOsmGraphsFromXml(xml) {
     } else if (t.startsWith('</way>')) {
       if (curWay && curWay.highway) {
         const refs = curWay.refs;
+        const hIdx = highwayIndex(curWay.highway);
 
         // ── Graphe piéton ────────────────────────────────────────────
         if (!NON_WALKABLE.has(curWay.highway)) {
@@ -138,7 +150,7 @@ function parseOsmGraphsFromXml(xml) {
             const b = idToIndex.get(refs[i + 1]);
             if (a === undefined || b === undefined) continue;
             const dist = haversine(nodes[a][0], nodes[a][1], nodes[b][0], nodes[b][1]);
-            addFootEdge(a, b, Math.round(dist * mult));
+            addFootEdge(a, b, Math.round(dist * mult), hIdx);
           }
         }
 
@@ -157,8 +169,8 @@ function parseOsmGraphsFromXml(xml) {
             const dist = Math.round(
               haversine(nodes[a][0], nodes[a][1], nodes[b][0], nodes[b][1]),
             );
-            if (!isOnewayBackward) addCarEdge(a, b, dist);
-            if (!isOnewayForward) addCarEdge(b, a, dist);
+            if (!isOnewayBackward) addCarEdge(a, b, dist, hIdx);
+            if (!isOnewayForward) addCarEdge(b, a, dist, hIdx);
           }
         }
       }
@@ -170,7 +182,7 @@ function parseOsmGraphsFromXml(xml) {
     nodes.map((_, i) => {
       const m = adjMap.get(i);
       if (!m) return [];
-      return Array.from(m.entries()).map(([to, dist]) => [to, dist]);
+      return Array.from(m.entries()).map(([to, d]) => [to, d[0], d[1]]);
     });
 
   const nowIso = new Date().toISOString();
@@ -184,6 +196,7 @@ function parseOsmGraphsFromXml(xml) {
     },
     nodes,
     ids,
+    highways,
     adj: serialize(footAdjMap),
   };
   const car = {
@@ -196,6 +209,7 @@ function parseOsmGraphsFromXml(xml) {
     },
     nodes,
     ids,
+    highways,
     adj: serialize(carAdjMap),
   };
   return { foot, car };
@@ -217,6 +231,21 @@ function mergeGraphs(graphs) {
   const adj = [];
   const keyToIdx = new Map();
   const maps = [];
+
+  // Fusion des tables `highways` (métadonnées par arête).
+  const highways = [];
+  const highwayKeyToIdx = new Map();
+  const mergeHighways = (g) => {
+    if (!g || !Array.isArray(g.highways) || g.highways.length === 0) return null;
+    return g.highways.map((h) => {
+      if (h === undefined || h === null) return -1;
+      if (!highwayKeyToIdx.has(h)) {
+        highwayKeyToIdx.set(h, highways.length);
+        highways.push(h);
+      }
+      return highwayKeyToIdx.get(h);
+    });
+  };
 
   for (const g of graphs) {
     if (!g || !Array.isArray(g.nodes) || !Array.isArray(g.adj)) {
@@ -245,6 +274,7 @@ function mergeGraphs(graphs) {
     const g = graphs[gi];
     const map = maps[gi];
     if (!map) continue;
+    const hMap = mergeHighways(g);
     for (let u = 0; u < g.adj.length; u++) {
       const mu = map[u];
       if (mu < 0) continue;
@@ -252,12 +282,19 @@ function mergeGraphs(graphs) {
       for (let k = 0; k < list.length; k++) {
         const mv = map[list[k][0]];
         if (mv === undefined || mv < 0) continue;
-        adj[mu].push([mv, list[k][1]]);
+        const oldHIdx = list[k].length > 2 ? list[k][2] : undefined;
+        const newHIdx =
+          hMap && oldHIdx !== undefined && oldHIdx >= 0
+            ? hMap[oldHIdx]
+            : undefined;
+        adj[mu].push(
+          newHIdx === undefined ? [mv, list[k][1]] : [mv, list[k][1], newHIdx],
+        );
       }
     }
   }
 
-  return { nodes, adj };
+  return { nodes, adj, highways };
 }
 
 module.exports = {

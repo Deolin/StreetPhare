@@ -82,6 +82,7 @@ import '../../trust_group/presentation/trust_group_service.dart';
 import '../local_first_tile_provider.dart';
 import 'heading_fusion.dart';
 import 'navigation_smoothing.dart';
+import 'navigation_zoom.dart';
 import 'widgets/long_press_detector.dart';
 import 'widgets/restricted_segment_layer.dart';
 import 'widgets/safe_route_layer.dart';
@@ -148,7 +149,16 @@ class _MapScreenState extends State<MapScreen>
   /// détection « hors itinéraire » (signal dégradé / reprise après coupure).
   static const double _kMaxAccuracyForOffRouteMeters = 40.0;
 
-  /// Délai de grâce après le lancement d'un itinéraire avant de pouvoir
+  /// Nombre de fixes consécutifs jugés peu fiables avant de prévenir
+  /// l'utilisateur du risque d'erreur (évite un clignotement sur un fix
+  /// isolé / bruité).
+  static const int _kGpsUnreliableConfirmFixes = 2;
+
+  /// Intervalle minimal entre deux avertissements « position GPS imprécise »
+  /// tant que la situation persiste (anti-spam).
+  static const Duration _kGpsUnreliableWarnCooldown = Duration(seconds: 60);
+
+  /// Durée de grâce après le lancement d'un itinéraire avant de pouvoir
   /// déclencher l'arrivée (évite une félicitation immédiate si la
   /// destination est déjà à portée au moment du calcul).
   static const Duration _kArrivalGracePeriod = Duration(seconds: 8);
@@ -157,6 +167,21 @@ class _MapScreenState extends State<MapScreen>
   String? _positionError;
   bool _locating = true;
   StreamSubscription<Position>? _positionSub;
+
+  /// Vrai quand la position GPS courante est jugée peu fiable (précision
+  /// inconnue ou > `kMaxTrustedAccuracyMeters`) : la navigation (écart de
+  /// route, arrivée, alerte de descente TC) est suspendue et l'utilisateur
+  /// est prévenu du risque d'erreur.
+  bool _gpsUnreliable = false;
+
+  /// Précision (m) du dernier fix peu fiable (null si non mesurée).
+  double? _gpsUnreliableAccuracy;
+
+  /// Fixes consécutifs peu fiables (hystérésis d'affichage de l'alerte).
+  int _gpsUnreliableStreak = 0;
+
+  /// Dernier avertissement « position GPS imprécise » affiché (anti-spam).
+  DateTime? _lastGpsUnreliableWarnAt;
 
   /// [3] Tracking actif — `false` dès que l'utilisateur clique X.
   bool _isTracking = false;
@@ -227,6 +252,14 @@ class _MapScreenState extends State<MapScreen>
   /// Destination mémorisée du dernier itinéraire (pour le recalcul).
   LatLng? _routeDestination;
   String _routeDestinationLabel = '';
+
+  /// Manœuvres (virages significatifs / sorties / embranchements) détectées
+  /// sur l'itinéraire actif — sert au zoom d'approche en voiture.
+  List<RouteManeuver> _routeManeuvers = const [];
+
+  /// Cible de zoom automatique de navigation (calculée à chaque fix GPS,
+  /// animée en douceur par le ticker de suivi). `null` = pas d'ajustement.
+  double? _navigationTargetZoom;
 
   /// Détection d'écart : `true` quand on attend un retour sur le tracé avant
   /// de pouvoir re-déclencher un avertissement « hors itinéraire ».
@@ -590,8 +623,8 @@ class _MapScreenState extends State<MapScreen>
 
       // Saut GPS impossible (trou de signal, fix aberrant) : on ignore ce
       // fix pour le calcul de cap plutôt que de faire sauter l'orientation.
-      final plausibleJump = !(dtPrev > 3.0 ||
-          (dtPrev > 0 && distFromPrev / dtPrev > 70.0));
+      final plausibleJump =
+          !(dtPrev > 3.0 || (dtPrev > 0 && distFromPrev / dtPrev > 70.0));
 
       if (_vehicleMode) {
         // Cap = direction du déplacement (course GPS), référence prioritaire.
@@ -627,10 +660,16 @@ class _MapScreenState extends State<MapScreen>
     // sur le thread principal Flutter (UI Thread).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Fiabilité de la position : prévient l'utilisateur du risque d'erreur
+      // si le GPS est imprécis (précision inconnue ou > 40 m).
+      _updateGpsReliability(p);
       // Tracking Route Safe : progression grisée + détection d'écart.
       _updateRouteTracking(p);
       // Navigation TC : alerte avant-dernier arrêt + approche de l'arrivée.
       _updateTransitAlightAlerts(p);
+      // Zoom automatique : 5 prochaines minutes visibles (vitesse) et
+      // approche de la prochaine manœuvre en voiture.
+      _updateNavigationZoom(p, speed);
 
       // Position affichée : recalage direct sur le fix s'il est très loin de
       // la position lissée (reprise après perte de GPS), sinon le ticker
@@ -886,11 +925,20 @@ class _MapScreenState extends State<MapScreen>
 
       if (_followUser) {
         try {
-          final c = _mapController.camera.center;
+          final camera = _mapController.camera;
+          final c = camera.center;
           final t = 1.0 - math.exp(-dt * 8.0);
           final lat = c.latitude + (nextDisplay.latitude - c.latitude) * t;
           final lng = c.longitude + (nextDisplay.longitude - c.longitude) * t;
-          _mapController.move(LatLng(lat, lng), _mapController.camera.zoom);
+          var zoom = camera.zoom;
+          final targetZoom = _navigationTargetZoom;
+          if (targetZoom != null) {
+            // Zoom de navigation (5 prochaines minutes visibles / approche
+            // d'une manœuvre en voiture) : animé en douceur, jamais sauté.
+            final tz = 1.0 - math.exp(-dt * 3.0);
+            zoom = zoom + (targetZoom - zoom) * tz;
+          }
+          _mapController.move(LatLng(lat, lng), zoom);
         } catch (_) {}
       }
     }
@@ -912,8 +960,7 @@ class _MapScreenState extends State<MapScreen>
 
   Marker _buildUserMarker([LatLng? displayPosition]) {
     final pos = _userPosition!;
-    final point = displayPosition ??
-        LatLng(pos.latitude, pos.longitude);
+    final point = displayPosition ?? LatLng(pos.latitude, pos.longitude);
     return Marker(
       point: point,
       width: 56,
@@ -1402,6 +1449,168 @@ class _MapScreenState extends State<MapScreen>
       );
   }
 
+  /// Met à jour la fiabilité de la position GPS courante et prévient
+  /// l'utilisateur du risque d'erreur si elle est jugée peu fiable :
+  ///   - précision inconnue (`hasAccuracy == false` → le plugin geolocator
+  ///     met `0.0` par défaut), non finie ou ≤ 0 ;
+  ///   - ou précision > `kMaxTrustedAccuracyMeters` (40 m).
+  ///
+  /// L'avertissement (SnackBar) n'est affiché qu'après
+  /// [_kGpsUnreliableConfirmFixes] fixes peu fiables consécutifs (évite un
+  /// clignotement sur un fix isolé) puis au plus une fois par
+  /// [_kGpsUnreliableWarnCooldown] tant que la situation persiste. Un bandeau
+  /// discret reste affiché sur la carte tant que la position est peu fiable.
+  ///
+  /// Les décisions de navigation (écart de route, arrivée, alerte TC) sont
+  /// déjà suspendues pour ces fixes par les gardes `isGpsAccuracyReliable`.
+  void _updateGpsReliability(Position p) {
+    final reliable = isGpsAccuracyReliable(
+      gpsAccuracyMeters: p.accuracy,
+      hasAccuracy: p.hasAccuracy,
+    );
+    if (reliable) {
+      _gpsUnreliableStreak = 0;
+      if (_gpsUnreliable) {
+        _gpsUnreliable = false;
+        _gpsUnreliableAccuracy = null;
+        if (kDebugMode) {
+          debugPrint('[MapScreen] position GPS fiable rétablie '
+              '(± ${p.accuracy.toStringAsFixed(1)} m)');
+        }
+      }
+      return;
+    }
+
+    _gpsUnreliableStreak++;
+    final accuracyKnown =
+        p.hasAccuracy && p.accuracy.isFinite && p.accuracy > 0;
+    _gpsUnreliableAccuracy = accuracyKnown ? p.accuracy : null;
+
+    final wasUnreliable = _gpsUnreliable;
+    if (!wasUnreliable && _gpsUnreliableStreak < _kGpsUnreliableConfirmFixes) {
+      return; // attend un 2e fix peu fiable avant de prévenir l'utilisateur
+    }
+    _gpsUnreliable = true;
+
+    final now = DateTime.now();
+    final cooldownOk = _lastGpsUnreliableWarnAt == null ||
+        now.difference(_lastGpsUnreliableWarnAt!) >=
+            _kGpsUnreliableWarnCooldown;
+    if (wasUnreliable && !cooldownOk) return;
+
+    _lastGpsUnreliableWarnAt = now;
+    if (kDebugMode) {
+      debugPrint('[MapScreen] position GPS peu fiable — '
+          '${accuracyKnown ? '± ${p.accuracy.toStringAsFixed(1)} m' : 'précision inconnue'}');
+    }
+    unawaited(_warnGpsUnreliable(accuracyMeters: _gpsUnreliableAccuracy));
+  }
+
+  /// Libellé du bandeau « position GPS peu fiable » (précision réelle si
+  /// connue, sinon « précision inconnue »).
+  String _gpsUnreliableBadge(AppStrings s) {
+    final accuracy = _gpsUnreliableAccuracy;
+    if (accuracy == null) return s.mapGpsUnreliableBadgeUnknown;
+    return s.mapGpsUnreliableBadge.replaceFirst(
+      '{accuracy}',
+      accuracy.round().toString(),
+    );
+  }
+
+  /// Recalcule la cible de zoom automatique de navigation (à chaque fix GPS) :
+  ///   * 5 prochaines minutes de trajet visibles (le zoom suit la vitesse :
+  ///     plus l'utilisateur est rapide, plus la carte dézoome) ;
+  ///   * en voiture, approche de la prochaine manœuvre (≤ 2000 m) : l'étape
+  ///     reste visible et le zoom se resserre à mesure que l'utilisateur
+  ///     avance, jusqu'au zoom maximal.
+  ///
+  /// Actif uniquement quand un itinéraire est lancé ET que le suivi de
+  /// l'utilisateur est actif (`_followUser`). Le zoom est ensuite animé en
+  /// douceur par le ticker de suivi (`_onSmoothTick`), jamais sauté d'un coup.
+  void _updateNavigationZoom(Position p, double speedMps) {
+    final route = _safeRoutePoints;
+    if (!_mapReady ||
+        !_isTracking ||
+        !_followUser ||
+        route == null ||
+        route.length < 2) {
+      _navigationTargetZoom = null;
+      return;
+    }
+
+    double width;
+    double height;
+    try {
+      final viewport = _mapController.camera.nonRotatedSize;
+      width = viewport.width;
+      height = viewport.height;
+    } catch (_) {
+      return;
+    }
+    if (width <= 0 || height <= 0) return;
+
+    final target = navigationZoomTarget(
+      userPosition: LatLng(p.latitude, p.longitude),
+      route: route,
+      speedMps: speedMps,
+      vehicleMode: _vehicleMode,
+      viewportSize: Size(width, height),
+      maneuvers: _routeManeuvers,
+    );
+    if (target == null) return;
+    _navigationTargetZoom = target.zoom;
+  }
+
+  /// Avertit l'utilisateur que la position GPS est peu fiable : l'itinéraire
+  /// et les alertes (sortie de route, arrivée, descente TC) peuvent être
+  /// erronés tant que la précision n'est pas rétablie.
+  Future<void> _warnGpsUnreliable({double? accuracyMeters}) async {
+    if (!mounted) return;
+    final s = AppLocale.instance.strings;
+    final message = accuracyMeters != null
+        ? s.mapGpsUnreliableAccuracy
+            .replaceFirst('{accuracy}', accuracyMeters.round().toString())
+        : s.mapGpsUnreliableUnknown;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFFF6F00),
+          duration: const Duration(seconds: 6),
+          behavior: SnackBarBehavior.floating,
+          content: Row(
+            children: [
+              const Icon(Icons.gps_not_fixed, color: Colors.white, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      s.mapGpsUnreliableTitle,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      message,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+  }
+
   /// Met à jour le suivi de la Route Safe à partir d'un fix GPS :
   ///   - grise la portion déjà parcourue (pour éviter de rebrousser chemin),
   ///   - détecte un écart > seuil et le signale, avec garde-fous GPS
@@ -1498,6 +1707,7 @@ class _MapScreenState extends State<MapScreen>
       position: pos,
       destination: dest,
       gpsAccuracyMeters: p.accuracy,
+      hasAccuracy: p.hasAccuracy,
     )) {
       return false;
     }
@@ -1579,6 +1789,8 @@ class _MapScreenState extends State<MapScreen>
     _routeStartedAt = null;
     _arrivalPromptShown = false;
     _transitMonitor = null;
+    _routeManeuvers = const [];
+    _navigationTargetZoom = null;
     _offRouteArmed = true;
     _offRouteSince = null;
     _offRouteConsecutiveFixes = 0;
@@ -1634,6 +1846,7 @@ class _MapScreenState extends State<MapScreen>
       now: DateTime.now(),
       position: LatLng(p.latitude, p.longitude),
       gpsAccuracyMeters: p.accuracy,
+      hasAccuracy: p.hasAccuracy,
     );
     for (final n in notifications) {
       _dispatchTransitAlight(n);
@@ -1647,8 +1860,7 @@ class _MapScreenState extends State<MapScreen>
     final alightName = (leg.toName ?? '').trim().isEmpty
         ? 'arrêt suivant'
         : leg.toName!.trim();
-    final audio =
-        AppPreferencesStore.instance.value.transitAlightSoundEnabled;
+    final audio = AppPreferencesStore.instance.value.transitAlightSoundEnabled;
 
     switch (n.event) {
       case TransitAlightEvent.penultimateStopReached:
@@ -2021,6 +2233,12 @@ class _MapScreenState extends State<MapScreen>
       _offRouteSince = null;
       _offRouteConsecutiveFixes = 0;
       _lastOffRoutePromptAt = null;
+      _routeManeuvers = navigationManeuvers(
+        route: selected.points,
+        steps: selected.steps,
+        segments: selected.segments,
+      );
+      _navigationTargetZoom = null;
       _initTransitAlightMonitor(selected);
       _applyWakelock();
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -2276,9 +2494,8 @@ class _MapScreenState extends State<MapScreen>
   Future<void> _triggerSafeRouteToPoint(
       LatLng destination, String label) async {
     final prefs = AppPreferencesStore.instance.value;
-    final mode = prefs.defaultTransportMode ??
-        prefs.lastTransportMode ??
-        'pedestrian';
+    final mode =
+        prefs.defaultTransportMode ?? prefs.lastTransportMode ?? 'pedestrian';
     await _computeAndShowRoute(destination, label, transportMode: mode);
   }
 
@@ -3512,6 +3729,41 @@ class _MapScreenState extends State<MapScreen>
                                       ),
                                     ),
                                   ),
+                                // ── Position GPS peu fiable : risque d'erreur ──
+                                if (_gpsUnreliable && _positionError == null)
+                                  Align(
+                                    alignment: Alignment.bottomLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                          left: 12, bottom: 24),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFF6F00)
+                                              .withValues(alpha: 0.92),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.gps_not_fixed,
+                                                size: 12, color: Colors.white),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              _gpsUnreliableBadge(s),
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ExpandableAttributionLayer(
                                   alignment: Alignment.bottomLeft,
                                   initialExpansionDuration: Duration.zero,
@@ -3812,6 +4064,8 @@ class _MapScreenState extends State<MapScreen>
                                           _routeStartedAt = null;
                                           _arrivalPromptShown = false;
                                           _transitMonitor = null;
+                                          _routeManeuvers = const [];
+                                          _navigationTargetZoom = null;
                                           _offRouteArmed = true;
                                           _offRouteSince = null;
                                           _offRouteConsecutiveFixes = 0;

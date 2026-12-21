@@ -27,7 +27,8 @@ void main() {
 
     test('migration : ancien JSON avec alias → alias local + pseudo de repli',
         () {
-      final m = TrustGroupMember.fromJson({'alias': 'Alice', 'fixedId': 'SP-A'});
+      final m =
+          TrustGroupMember.fromJson({'alias': 'Alice', 'fixedId': 'SP-A'});
       expect(m.pseudo, 'Alice');
       expect(m.alias, 'Alice');
       expect(m.displayName, 'Alice');

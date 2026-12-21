@@ -1042,9 +1042,8 @@ class NetworkCoordinator with WidgetsBindingObserver {
   /// Appelé quand la base locale émet un changement. On déclenche
   /// l'upload pour les alertes validées.
   void _onDatabaseChanged(List<Alert> alerts) {
-    final validated = alerts
-        .where((a) => a.isConfirmed && a.uploadedTo.isEmpty)
-        .toList();
+    final validated =
+        alerts.where((a) => a.isConfirmed && a.uploadedTo.isEmpty).toList();
     if (validated.isNotEmpty) {
       unawaited(_uploadValidatedAlerts());
     }

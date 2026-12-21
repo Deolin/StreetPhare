@@ -248,20 +248,36 @@ function routeInGraph(g, connected, fromLat, fromLon, toLat, toLon, avoidPoints,
 
   // Distance réelle (somme des distances de base des arêtes traversées),
   // SANS les pénalités d'évitement (×1e6) qui fausseraient le kilométrage.
+  // Au passage : métadonnées `highway=*` par segment (alignées sur points).
   let realDistance = 0;
+  const segmentRoads = [];
   for (let i = 1; i < pathIdx.length; i++) {
     const a = pathIdx[i - 1];
     const b = pathIdx[i];
     const edge = (g.adj[a] || []).find((e) => e[0] === b);
-    if (edge) realDistance += edge[1];
+    if (edge) {
+      realDistance += edge[1];
+      const hIdx = edge.length > 2 ? edge[2] : undefined;
+      const highway =
+        Array.isArray(g.highways) && hIdx !== undefined
+          ? g.highways[hIdx]
+          : null;
+      segmentRoads.push(highway || null);
+    } else {
+      segmentRoads.push(null);
+    }
   }
   const distanceMeters = Math.round(realDistance);
   const speed = useCar ? CAR_SPEED_MS : PEDESTRIAN_SPEED_MS;
-  return {
+  const route = {
     points,
     distanceMeters,
     durationSeconds: Math.round(distanceMeters / speed),
   };
+  if (segmentRoads.some((h) => h)) {
+    route.segments = segmentRoads.map((h) => ({ highway: h }));
+  }
+  return route;
 }
 
 class RoutingEngine {

@@ -555,6 +555,18 @@ class RoutingEngine {
 
   /// Convertit un ComputeResult (Isolate) en RouteComputeResult.
   RouteComputeResult _toRouteComputeResult(ComputeResult result) {
+    // Métadonnées `highway` par segment depuis les flags d'arête du graphe
+    // local : `EdgeFlags.highway` = voie réservée aux motorisés (autoroute /
+    // voie rapide) → classe « motorway ».
+    final segments = <legacy.RouteSegmentInfo>[
+      for (final flags in result.segmentFlags)
+        legacy.RouteSegmentInfo(
+          roadClass: EdgeFlags.has(flags, EdgeFlags.highway)
+              ? legacy.RouteRoadClass.motorway
+              : legacy.RouteRoadClass.other,
+        ),
+    ];
+
     final routeResult = legacy.RouteResult(
       id: _loadedRegionId ?? 'spg_route',
       points: result.points,
@@ -562,6 +574,7 @@ class RoutingEngine {
       totalRiskScore: 0,
       pois: const [],
       label: 'Itinéraire $profileLabel',
+      segments: segments,
     );
 
     return RouteComputeResult(

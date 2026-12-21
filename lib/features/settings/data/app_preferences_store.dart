@@ -191,8 +191,7 @@ class AppPreferences {
       mapCacheMaxAgeDays: (json['mapCacheMaxAgeDays'] as int?) ?? 7,
       defaultTransportMode: v2Settings ? rawDefault : null,
       lastTransportMode: rawLast ?? rawDefault,
-      transitAlightSoundEnabled:
-          (json['transitAlightSound'] as bool?) ?? true,
+      transitAlightSoundEnabled: (json['transitAlightSound'] as bool?) ?? true,
     );
   }
   const AppPreferences({

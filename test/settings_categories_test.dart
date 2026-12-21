@@ -50,8 +50,8 @@ void main() {
     test('libellés localisés présents dans les 4 langues', () {
       for (final category in kSettingsCategories) {
         for (final language in AppLanguage.values) {
-          expect(settingsCategoryTitle(category.id, language).trim(),
-              isNotEmpty,
+          expect(
+              settingsCategoryTitle(category.id, language).trim(), isNotEmpty,
               reason: 'Titre manquant pour ${category.id} / $language');
           expect(settingsCategorySubtitle(category.id, language).trim(),
               isNotEmpty,

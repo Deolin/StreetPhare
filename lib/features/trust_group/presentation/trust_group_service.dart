@@ -740,9 +740,8 @@ class TrustGroupService {
 
     // Le pseudo partagé voyage avec la position : on met à jour le membre
     // (l'alias local éventuel reste prioritaire pour l'affichage).
-    final pseudo = (payload['pseudo'] as String?) ??
-        (payload['alias'] as String?) ??
-        '';
+    final pseudo =
+        (payload['pseudo'] as String?) ?? (payload['alias'] as String?) ?? '';
     if (pseudo.isNotEmpty) _updateMemberPseudo(fid, pseudo);
 
     final map = Map<String, FriendPosition>.from(positions.value)
@@ -763,16 +762,14 @@ class TrustGroupService {
     final fid = (payload['fid'] as String?) ?? '';
     if (fid.isEmpty) return;
     if (!members.value.any((m) => m.fixedId == fid)) return;
-    final pseudo = (payload['pseudo'] as String?) ??
-        (payload['alias'] as String?) ??
-        '';
+    final pseudo =
+        (payload['pseudo'] as String?) ?? (payload['alias'] as String?) ?? '';
     _updateMemberPseudo(fid, pseudo);
     final photo = payload['photo'] as String?;
     if (photo == null || photo.isEmpty) {
       // L'ami n'a plus de photo → on retire la miniature partagée.
-      unawaited(TrustGroupPhotoStore.instance
-          .deleteSharedFriendPhoto(fid)
-          .then((_) {
+      unawaited(
+          TrustGroupPhotoStore.instance.deleteSharedFriendPhoto(fid).then((_) {
         photosRevision.value++;
       }).catchError((Object e) {
         debugPrint('[TrustGroup] suppression photo partagée impossible : $e');

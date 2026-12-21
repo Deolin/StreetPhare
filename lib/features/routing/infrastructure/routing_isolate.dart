@@ -58,6 +58,7 @@ class ComputeResult {
     required this.totalWeight,
     required this.nodesExplored,
     required this.success,
+    this.segmentFlags = const [],
     this.errorMessage,
   });
 
@@ -78,6 +79,10 @@ class ComputeResult {
 
   /// true si le calcul a réussi.
   final bool success;
+
+  /// Flags ([EdgeFlags]) des arêtes traversées, alignés sur [points] :
+  /// l'élément `i` décrit `points[i] → points[i+1]` (métadonnée `highway`).
+  final List<int> segmentFlags;
 
   /// Message d'erreur (si échec).
   final String? errorMessage;
@@ -236,6 +241,15 @@ class RoutingIsolate {
               ))
           .toList();
 
+      // Flags des arêtes traversées (métadonnées `highway` par segment).
+      final segmentFlags = <int>[];
+      for (var i = 1; i < algoResult.nodeIds.length; i++) {
+        segmentFlags.add(graph.edgeFlagsBetween(
+          algoResult.nodeIds[i - 1],
+          algoResult.nodeIds[i],
+        ));
+      }
+
       msg.sendPort.send(ComputeResult(
         nodeIds: algoResult.nodeIds,
         points: points,
@@ -243,6 +257,7 @@ class RoutingIsolate {
         totalWeight: algoResult.weight,
         nodesExplored: algoResult.explored,
         success: algoResult.found,
+        segmentFlags: segmentFlags,
       ));
     } catch (e) {
       msg.sendPort.send(ComputeResult(

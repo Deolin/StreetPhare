@@ -102,8 +102,8 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                               label: const Text('Changer'),
                               style: TextButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 6),
                               ),
                             ),
                           ],
@@ -333,8 +333,7 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                                   Text(
                                     'Pseudo partagé : ${m.pseudo}',
                                     style: TextStyle(
-                                      color:
-                                          onSurface.withValues(alpha: 0.55),
+                                      color: onSurface.withValues(alpha: 0.55),
                                       fontSize: 11,
                                     ),
                                   ),
@@ -368,8 +367,8 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                               children: [
                                 IconButton(
                                   tooltip: 'Alias local (surnom)',
-                                  icon: const Icon(Icons.edit_outlined,
-                                      size: 20),
+                                  icon:
+                                      const Icon(Icons.edit_outlined, size: 20),
                                   onPressed: () => _showEditAliasDialog(m),
                                 ),
                                 IconButton(

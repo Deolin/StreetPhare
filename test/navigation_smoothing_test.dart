@@ -248,6 +248,40 @@ void main() {
     });
   });
 
+  group('isGpsAccuracyReliable (fiabilité de la position)', () {
+    test('précision fine (≤ 40 m) → fiable', () {
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: 5), isTrue);
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: 13.7), isTrue);
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: 40), isTrue);
+    });
+
+    test('précision dégradée (> 40 m) → peu fiable', () {
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: 40.1), isFalse);
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: 85), isFalse);
+    });
+
+    test('précision inconnue (hasAccuracy faux, 0 ou NaN) → peu fiable', () {
+      expect(
+        isGpsAccuracyReliable(gpsAccuracyMeters: 0.0, hasAccuracy: false),
+        isFalse,
+      );
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: 0.0), isFalse);
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: double.nan), isFalse);
+      expect(isGpsAccuracyReliable(gpsAccuracyMeters: -3), isFalse);
+    });
+
+    test('seuil de fiabilité personnalisable', () {
+      expect(
+        isGpsAccuracyReliable(gpsAccuracyMeters: 25, maxAccuracyMeters: 20),
+        isFalse,
+      );
+      expect(
+        isGpsAccuracyReliable(gpsAccuracyMeters: 25, maxAccuracyMeters: 30),
+        isTrue,
+      );
+    });
+  });
+
   group('isWithinArrivalRadius (arrivée à destination)', () {
     const dest = LatLng(50.4716, 4.5460);
     // ~10 m au nord de la destination (1° latitude ≈ 111 132 m).
@@ -282,6 +316,32 @@ void main() {
         isFalse,
       );
       expect(kMaxTrustedAccuracyMeters, 40.0);
+    });
+
+    test('précision non mesurée (hasAccuracy faux) → pas d\'arrivée conclue',
+        () {
+      expect(
+        isWithinArrivalRadius(
+          position: near,
+          destination: dest,
+          gpsAccuracyMeters: 0.0,
+          hasAccuracy: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('précision 0 ou NaN (valeur factice) → pas d\'arrivée conclue', () {
+      expect(
+        isWithinArrivalRadius(
+            position: near, destination: dest, gpsAccuracyMeters: 0.0),
+        isFalse,
+      );
+      expect(
+        isWithinArrivalRadius(
+            position: near, destination: dest, gpsAccuracyMeters: double.nan),
+        isFalse,
+      );
     });
 
     test('rayon personnalisable', () {
