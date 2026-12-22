@@ -224,7 +224,9 @@ jobs:
           mv app-armeabi-v7a-release.apk "streetphare-${TAG}-android-armeabi-v7a.apk"
           mv app-arm64-v8a-release.apk "streetphare-${TAG}-android-arm64.apk"
           mv app-x86_64-release.apk "streetphare-${TAG}-android-x86_64.apk"
-          mv ../bundle/release/app-release.aab "streetphare-${TAG}-android.aab"
+          # Le bundle doit rester dans son dossier d'origine
+          # (`build/app/outputs/bundle/release/`) pour être uploadé.
+          mv ../bundle/release/app-release.aab "../bundle/release/streetphare-${TAG}-android.aab"
           ls -la
           ls -la ../bundle/release
 
