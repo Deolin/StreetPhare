@@ -7,12 +7,59 @@
 // + nouvelle DSL). KGP 2.4.20 est donc appliqué explicitement (déclaré dans
 // settings.gradle.kts) et la legacy DSL est conservée (android.newDsl=false).
 
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Signature de release — clé STABLE obligatoire pour les mises à jour Android
+// ════════════════════════════════════════════════════════════════════════════
+// Android n'accepte de mettre à jour une application (sans désinstallation) que
+// si le nouvel APK est signé avec le MÊME certificat que la version déjà
+// installée. Un keystore de debug diffère d'une machine / d'un runner CI à
+// l'autre → INSTALL_FAILED_UPDATE_INCOMPATIBLE (« conflit avec une application
+// existante ») → obligation de désinstaller (perte des configurations).
+//
+// Le keystore de release est résolu, par ordre de priorité :
+//   1. variables d'environnement (CI GitHub Actions — secrets du dépôt) :
+//        STREETPHARE_KEYSTORE_FILE, STREETPHARE_KEYSTORE_PASSWORD,
+//        STREETPHARE_KEY_ALIAS, STREETPHARE_KEY_PASSWORD
+//   2. fichier local `android/key.properties` (non versionné) :
+//        storeFile=app/streetphare-release.jks
+//        storePassword=… / keyAlias=… / keyPassword=…
+// Génération : scripts/generate_release_keystore.ps1 (voir docs/SIGNING.md).
+// À défaut (fork, build local sans clé), repli sur la signature debug avec
+// avertissement : ces APK ne pourront pas mettre à jour une installation
+// signée avec la clé de release.
+val releaseKeystoreProperties: Properties? = rootProject.file("key.properties")
+    .takeIf { it.exists() }
+    ?.let { file -> Properties().apply { FileInputStream(file).use { load(it) } } }
+
+fun releaseConfig(envName: String, propName: String): String? =
+    (System.getenv(envName) ?: releaseKeystoreProperties?.getProperty(propName))
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+val releaseKeystoreFile = releaseConfig("STREETPHARE_KEYSTORE_FILE", "storeFile")
+val releaseStorePassword = releaseConfig("STREETPHARE_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = releaseConfig("STREETPHARE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = releaseConfig("STREETPHARE_KEY_PASSWORD", "keyPassword")
+
+if (releaseKeystoreFile != null && !rootProject.file(releaseKeystoreFile).exists()) {
+    logger.warn("⚠️ Keystore de release introuvable : $releaseKeystoreFile (repli sur la signature debug).")
+}
+
+val hasReleaseKeystore = releaseKeystoreFile != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null &&
+    rootProject.file(releaseKeystoreFile).exists()
 
 // DSL legacy (android.newDsl=false) — requise par reactive_ble_mobile 5.5.0,
 // dont le plugin com.google.protobuf caste l'extension vers BaseExtension.
@@ -44,9 +91,31 @@ android {
         versionName = flutter.versionName
     }
 
+    // Keystore de release stable (voir en-tête du fichier).
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            // Clé de release stable si disponible ; sinon repli debug (les
+            // mises à jour « en place » ne fonctionneront alors pas).
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "⚠️ Aucun keystore de release : APK signé avec la clé de DEBUG " +
+                        "(mises à jour en place impossibles). Voir docs/SIGNING.md."
+                )
+                signingConfigs.getByName("debug")
+            }
             // Enable R8 minification with keep rules for OsmAnd/protobuf classes
             isMinifyEnabled = true
             isShrinkResources = true

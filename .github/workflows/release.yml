@@ -210,10 +210,32 @@ jobs:
       - name: Patch reactive_ble_mobile compileSdk (33 -> 36)
         run: bash scripts/patch_reactive_blemobile.sh
 
+      - name: Configurer la signature release (keystore stable)
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.STREETPHARE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret STREETPHARE_KEYSTORE_BASE64 manquant : sans keystore de release stable, les APK ne peuvent pas mettre à jour l'application en place (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Voir docs/SIGNING.md."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/streetphare-release.jks
+          echo "Keystore de release décodé ($(stat -c%s android/app/streetphare-release.jks) octets)."
+
       - name: Build APK (release)
+        env:
+          STREETPHARE_KEYSTORE_FILE: ${{ github.workspace }}/android/app/streetphare-release.jks
+          STREETPHARE_KEYSTORE_PASSWORD: ${{ secrets.STREETPHARE_KEYSTORE_PASSWORD }}
+          STREETPHARE_KEY_ALIAS: ${{ secrets.STREETPHARE_KEY_ALIAS }}
+          STREETPHARE_KEY_PASSWORD: ${{ secrets.STREETPHARE_KEY_PASSWORD }}
         run: flutter build apk --release --split-per-abi
 
       - name: Build AppBundle (release)
+        env:
+          STREETPHARE_KEYSTORE_FILE: ${{ github.workspace }}/android/app/streetphare-release.jks
+          STREETPHARE_KEYSTORE_PASSWORD: ${{ secrets.STREETPHARE_KEYSTORE_PASSWORD }}
+          STREETPHARE_KEY_ALIAS: ${{ secrets.STREETPHARE_KEY_ALIAS }}
+          STREETPHARE_KEY_PASSWORD: ${{ secrets.STREETPHARE_KEY_PASSWORD }}
         run: flutter build appbundle --release
 
       - name: Renommer les artefacts (streetphare-<version>-android-<arch>)
@@ -229,6 +251,23 @@ jobs:
           mv ../bundle/release/app-release.aab "../bundle/release/streetphare-${TAG}-android.aab"
           ls -la
           ls -la ../bundle/release
+
+      - name: Vérifier la signature release (clé stable, pas debug)
+        shell: bash
+        run: |
+          APK="build/app/outputs/flutter-apk/streetphare-${{ steps.version.outputs.tag }}-android-arm64.apk"
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER="$(ls -d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::warning::apksigner introuvable — vérification de signature ignorée."
+            exit 0
+          fi
+          CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
+          echo "$CERTS" | grep -E "certificate DN|certificate SHA-256" || true
+          if echo "$CERTS" | grep -q "CN=Android Debug"; then
+            echo "::error::APK signé avec la clé de DEBUG → les mises à jour en place échoueront (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Configurez les secrets de signature (docs/SIGNING.md)."
+            exit 1
+          fi
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
@@ -246,6 +285,11 @@ jobs:
           name: android-aab
           path: build/app/outputs/bundle/release/streetphare-${{ steps.version.outputs.tag }}-android.aab
           retention-days: 14
+
+      - name: Supprimer le keystore temporaire
+        if: always()
+        shell: bash
+        run: rm -f android/app/streetphare-release.jks
 
   # ═════════════════════════════════════════════════════════════════════════════
   # Release GitHub

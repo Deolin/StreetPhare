@@ -152,6 +152,19 @@ sur GitHub Actions :
 > ⚠️ Utilisez toujours des tags au format `vX.Y.Z` (ex : `v2.3.0`) : c'est le
 > format attendu par le gestionnaire de mises à jour de l'application.
 
+Les artefacts publiés suivent la nomenclature
+`streetphare-<tag>-<os>-<arch>.<ext>` (ex. `streetphare-v0.6.0-alpha-android-arm64.apk`,
+`streetphare-v0.6.0-alpha-windows-x64.zip`, `streetphare-v0.6.0-alpha-linux-x64.tar.gz`,
+`streetphare-v0.6.0-alpha-android.aab`).
+
+> 🔐 **Signature Android** : pour que les mises à jour Android s'installent
+> **en place** (sans désinstallation), toutes les releases doivent être signées
+> avec la **même clé release**. La clé est générée une fois via
+> `scripts/generate_release_keystore.ps1` et fournie au workflow par les secrets
+> `STREETPHARE_KEYSTORE_BASE64`, `STREETPHARE_KEYSTORE_PASSWORD`,
+> `STREETPHARE_KEY_ALIAS`, `STREETPHARE_KEY_PASSWORD`.
+> Voir **[docs/SIGNING.md](docs/SIGNING.md)**.
+
 ### Versionner localement (sans publier de release)
 
 Pour travailler en local tout en gardant une version cohérente (et éviter que
