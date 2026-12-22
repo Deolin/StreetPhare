@@ -273,6 +273,8 @@ class AppStrings {
         routeRecommended: 'Recommandé',
         routeShowAlternatives: 'Voir les routes alternatives',
         routeCalculatingAlternatives: 'Calcul des alternatives en cours…',
+        routeNoAlternatives: 'Aucun itinéraire alternatif disponible.',
+        routeRecalculated: 'Itinéraire recalculé : {distance} • {duration}',
         routeOpenInOsmAnd: 'Ouvrir dans OsmAnd',
         routeAccept: 'Accepter',
         routeItinerary: 'Itinéraire',
@@ -615,6 +617,8 @@ class AppStrings {
         routeRecommended: 'Recommended',
         routeShowAlternatives: 'See alternative routes',
         routeCalculatingAlternatives: 'Calculating alternatives…',
+        routeNoAlternatives: 'No alternative route available.',
+        routeRecalculated: 'Route recalculated: {distance} • {duration}',
         routeOpenInOsmAnd: 'Open in OsmAnd',
         routeAccept: 'Accept',
         routeItinerary: 'Itinerary',
@@ -963,6 +967,8 @@ class AppStrings {
         routeRecommended: 'Aanbevolen',
         routeShowAlternatives: 'Bekijk alternatieve routes',
         routeCalculatingAlternatives: 'Alternatieven berekenen…',
+        routeNoAlternatives: 'Geen alternatief traject beschikbaar.',
+        routeRecalculated: 'Route herberekend: {distance} • {duration}',
         routeOpenInOsmAnd: 'Openen in OsmAnd',
         routeAccept: 'Accepteren',
         routeItinerary: 'Routebeschrijving',
@@ -1317,6 +1323,8 @@ class AppStrings {
         routeRecommended: 'Empfohlen',
         routeShowAlternatives: 'Alternative Routen anzeigen',
         routeCalculatingAlternatives: 'Alternativen werden berechnet…',
+        routeNoAlternatives: 'Keine alternative Route verfügbar.',
+        routeRecalculated: 'Route neu berechnet: {distance} • {duration}',
         routeOpenInOsmAnd: 'In OsmAnd öffnen',
         routeAccept: 'Akzeptieren',
         routeItinerary: 'Route',
@@ -1613,6 +1621,8 @@ class AppStrings {
     required this.routeRecommended,
     required this.routeShowAlternatives,
     required this.routeCalculatingAlternatives,
+    required this.routeNoAlternatives,
+    required this.routeRecalculated,
     required this.routeOpenInOsmAnd,
     required this.routeAccept,
     required this.routeItinerary,
@@ -1934,6 +1944,8 @@ class AppStrings {
   final String routeRecommended;
   final String routeShowAlternatives;
   final String routeCalculatingAlternatives;
+  final String routeNoAlternatives;
+  final String routeRecalculated;
   final String routeOpenInOsmAnd;
   final String routeAccept;
   final String routeItinerary;

@@ -81,11 +81,17 @@ class StreetPhareTaskHandler extends TaskHandler {
   void onReceiveData(Object data) {
     // Pont depuis l'isolate principal : `FlutterForegroundTask.sendDataToTask`.
     if (data is Map && data['type'] == 'alert') {
+      final rawLat = data['lat'] ?? data['latitude'];
+      final rawLng = data['lng'] ?? data['lon'] ?? data['longitude'];
+      final latitude = rawLat is num ? rawLat.toDouble() : null;
+      final longitude = rawLng is num ? rawLng.toDouble() : null;
       unawaited(
         NotificationService.instance.showAlertNotification(
           title: '${data['title'] ?? 'Alerte StreetPhare'}',
           body: '${data['body'] ?? ''}',
           id: (data['id'] as num?)?.toInt() ?? 0,
+          latitude: latitude,
+          longitude: longitude,
         ),
       );
     }

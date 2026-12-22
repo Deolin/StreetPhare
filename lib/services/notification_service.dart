@@ -14,9 +14,12 @@ import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/map/presentation/map_focus_service.dart';
 import '../features/messaging/domain/models/hive_message.dart';
+import '../main.dart' show navigatorKey;
 import 'streetphare_foreground_task.dart';
 
 // ============================================================================
@@ -28,6 +31,13 @@ const int _kIsolationNotifId = 1002;
 const int _kBackgroundStopNotifId = 1003;
 const int _kAlertNotifBaseId = 2000;
 const int _kMessageNotifBaseId = 3000;
+
+/// Payload de base d'une notification d'alerte (signalement).
+///
+/// Format : `alert_tap` (sans position) ou `alert_tap:lat,lon` — la position
+/// permet de centrer la carte sur le signalement quand l'utilisateur touche
+/// la notification.
+const String _kAlertTapPayload = 'alert_tap';
 
 // ============================================================================
 // ID de canaux Android
@@ -317,6 +327,10 @@ class NotificationService {
 
     _initialized = true;
     if (kDebugMode) debugPrint('[NotificationService] initialisé');
+
+    // App lancée par le tap sur une notification (application terminée) :
+    // applique le payload de lancement (ex : centrage carte sur signalement).
+    unawaited(_handleLaunchNotification());
   }
 
   // --------------------------------------------------------------------------
@@ -512,10 +526,16 @@ class NotificationService {
   // Notification d'alerte critique
   // --------------------------------------------------------------------------
 
+  /// Notification d'alerte critique (signalement).
+  ///
+  /// [latitude] / [longitude] : position du signalement (optionnelle). Si
+  /// fournie, un tap sur la notification centre la carte sur ce point.
   Future<void> showAlertNotification({
     required String title,
     required String body,
     int id = 0,
+    double? latitude,
+    double? longitude,
   }) async {
     if (!_initialized) await init();
     if (kIsWeb || !(io.Platform.isAndroid || io.Platform.isIOS)) return;
@@ -548,7 +568,7 @@ class NotificationService {
       title: title,
       body: body,
       notificationDetails: details,
-      payload: 'alert_tap',
+      payload: buildAlertPayload(latitude: latitude, longitude: longitude),
     );
     if (kDebugMode) debugPrint('[NotificationService] alerte: $title');
   }
@@ -721,6 +741,59 @@ class NotificationService {
   // Taps
   // --------------------------------------------------------------------------
 
+  /// Construit le payload d'une notification d'alerte (signalement).
+  ///
+  /// Sans position : `alert_tap`. Avec position : `alert_tap:lat,lon`
+  /// (6 décimales, précision ≈ 10 cm).
+  @visibleForTesting
+  static String buildAlertPayload({double? latitude, double? longitude}) {
+    if (latitude == null || longitude == null) return _kAlertTapPayload;
+    return '$_kAlertTapPayload:'
+        '${latitude.toStringAsFixed(6)},${longitude.toStringAsFixed(6)}';
+  }
+
+  /// Extrait la position du signalement d'un payload de notification d'alerte.
+  ///
+  /// Retourne `null` si le payload n'est pas un `alert_tap`, s'il ne contient
+  /// pas de position, ou si les coordonnées sont invalides.
+  @visibleForTesting
+  static LatLng? parseAlertTapPosition(String? payload) {
+    if (payload == null) return null;
+    if (payload != _kAlertTapPayload &&
+        !payload.startsWith('$_kAlertTapPayload:')) {
+      return null;
+    }
+    final separator = payload.indexOf(':');
+    if (separator < 0) return null;
+    final parts = payload.substring(separator + 1).split(',');
+    if (parts.length != 2) return null;
+    final latitude = double.tryParse(parts[0].trim());
+    final longitude = double.tryParse(parts[1].trim());
+    if (latitude == null || longitude == null) return null;
+    if (latitude < -90 || latitude > 90) return null;
+    if (longitude < -180 || longitude > 180) return null;
+    return LatLng(latitude, longitude);
+  }
+
+  /// Traite le payload d'une notification touchée par l'utilisateur.
+  ///
+  /// Pour une notification d'alerte signalement portant une position, demande
+  /// le centrage de la carte sur le signalement et ramène l'utilisateur sur
+  /// la carte (dépile les écrans/dialogues ouverts au-dessus).
+  void _handleTapPayload(String? payload) {
+    final position = parseAlertTapPosition(payload);
+    if (position == null) return;
+    MapFocusService.instance.focusOn(position);
+    final nav = navigatorKey.currentState;
+    if (nav != null) {
+      nav.popUntil((route) => route.isFirst);
+    }
+    if (kDebugMode) {
+      debugPrint('[NotificationService] centrage carte sur le signalement → '
+          '${position.latitude}, ${position.longitude}');
+    }
+  }
+
   void _onNotificationTap(NotificationResponse response) {
     if (kDebugMode) {
       debugPrint('[NotificationService] tap: payload=${response.payload}, '
@@ -728,6 +801,27 @@ class NotificationService {
     }
     if (response.actionId == 'action_quit') {
       dismissPersistentNotification();
+      return;
+    }
+    _handleTapPayload(response.payload);
+  }
+
+  /// Application lancée par le tap sur une notification (app terminée) :
+  /// récupère le payload de lancement pour centrer la carte, le cas échéant.
+  Future<void> _handleLaunchNotification() async {
+    try {
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch == null || !launch.didNotificationLaunchApp) return;
+      final payload = launch.notificationResponse?.payload;
+      if (kDebugMode) {
+        debugPrint('[NotificationService] lancement via notification : '
+            'payload=$payload');
+      }
+      _handleTapPayload(payload);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationService] launch details indisponible : $e');
+      }
     }
   }
 

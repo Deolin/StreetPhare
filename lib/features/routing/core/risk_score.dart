@@ -23,7 +23,7 @@ double computeRiskScore(
   if (dangers.isEmpty || points.length < 2) return 0;
   double score = 0;
   for (final danger in dangers) {
-    final dist = _minDistanceToPolyline(danger, points);
+    final dist = minDistanceToPolyline(danger, points);
     if (dist <= radiusMeters) {
       score += 1.0 - (dist / radiusMeters);
     }
@@ -43,13 +43,16 @@ bool routeCrossesDanger(
 }) {
   if (dangers.isEmpty || points.length < 2) return false;
   for (final danger in dangers) {
-    if (_minDistanceToPolyline(danger, points) <= radiusMeters) return true;
+    if (minDistanceToPolyline(danger, points) <= radiusMeters) return true;
   }
   return false;
 }
 
 /// Distance minimale (mètres) entre un point et une polyligne.
-double _minDistanceToPolyline(LatLng p, List<LatLng> polyline) {
+///
+/// Utilisée aussi pour mesurer l'écart entre deux itinéraires (détection des
+/// « fausses » alternatives qui reprennent le même tracé).
+double minDistanceToPolyline(LatLng p, List<LatLng> polyline) {
   double best = double.infinity;
   for (int i = 0; i + 1 < polyline.length; i++) {
     final d = _distanceToSegment(p, polyline[i], polyline[i + 1]);

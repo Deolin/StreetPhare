@@ -23,6 +23,7 @@ import 'dart:ui' show Size;
 import 'package:latlong2/latlong.dart';
 
 import '../../routing/domain/models/route_result.dart';
+import 'navigation_smoothing.dart';
 
 /// Durée de trajet visible devant l'utilisateur (5 minutes).
 const double kNavigationLookAheadSeconds = 300.0;
@@ -51,6 +52,12 @@ const double kNavigationMaxZoom = 19.0;
 /// Angle (degrés) minimal de changement de direction pour considérer un
 /// sommet du tracé comme une manœuvre (sortie / embranchement / virage).
 const double kNavigationManeuverMinTurnDeg = 30.0;
+
+/// Hystérésis (niveaux de zoom) avant de remplacer la cible de zoom de
+/// navigation : évite un « pompage » du zoom (et des rechargements de tuiles)
+/// lorsque la cible oscille légèrement d'un fix GPS à l'autre (bruit de
+/// vitesse, de projection…).
+const double kNavigationZoomTargetHysteresis = 0.15;
 
 /// Longueur minimale (m) des « jambes » prises en compte lors de la détection
 /// des manœuvres (ignore les micro-segments du tracé du moteur de routage).
@@ -195,6 +202,47 @@ List<double> routeCumulativeDistances(List<LatLng> route) {
   final segmentLength = cum[bestI + 1] - cum[bestI];
   final along = cum[bestI] + segmentLength * bestT;
   return (alongMeters: along, distanceMeters: bestDist, segmentIndex: bestI);
+}
+
+/// Point du tracé situé à [alongMeters] de distance cumulée (interpolé).
+LatLng pointAlongRoute(
+  List<LatLng> route,
+  List<double> cum,
+  double alongMeters,
+) =>
+    _pointAtAlong(route, cum, alongMeters);
+
+/// Extrapole la progression de l'utilisateur LE LONG de l'itinéraire entre
+/// deux fixes GPS.
+///
+/// Avance de `vitesse × temps écoulé depuis la MESURE du dernier fix` (borné
+/// à [maxSeconds] puis à la fin du tracé) depuis [alongAtFixMeters], et
+/// retourne la position correspondante sur la polyline.
+///
+/// Contrairement à une extrapolation en ligne droite ([extrapolatePosition]),
+/// le point extrapolé suit les virages du tracé : en voiture, le marqueur
+/// reste collé à la route et épouse la courbe au lieu de la couper puis de
+/// « revenir » au fix suivant.
+///
+/// Retourne `null` si [route] ou [cumulative] sont inexploitables.
+LatLng? extrapolateAlongRoute({
+  required List<LatLng> route,
+  required List<double> cumulative,
+  required double alongAtFixMeters,
+  required double speedMps,
+  required double elapsedSeconds,
+  double maxSeconds = kNavigationMaxExtrapolationSeconds,
+}) {
+  if (route.length < 2 || cumulative.length < route.length) return null;
+  final elapsed = elapsedSeconds.isFinite
+      ? elapsedSeconds.clamp(0.0, maxSeconds).toDouble()
+      : 0.0;
+  final speed = speedMps.isFinite && speedMps > 0 ? speedMps : 0.0;
+  var along =
+      (alongAtFixMeters.isFinite ? alongAtFixMeters : 0.0) + speed * elapsed;
+  if (along < 0) along = 0;
+  if (along > cumulative.last) along = cumulative.last;
+  return _pointAtAlong(route, cumulative, along);
 }
 
 /// Point du tracé situé à [alongMeters] de distance cumulée (interpolé).

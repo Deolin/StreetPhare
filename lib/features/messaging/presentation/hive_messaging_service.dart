@@ -23,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../network/network_coordinator.dart';
 import '../../../services/connectivity_service.dart';
+import '../../../services/notification_dedup_store.dart';
 import '../../../services/notification_service.dart';
 import '../../settings/data/app_preferences_store.dart';
 import '../data/hive_block_service.dart';
@@ -47,6 +48,11 @@ const int _kMaxOutboxSize = 50;
 
 /// Clé SharedPreferences pour la file d'attente outbox.
 const String _kOutboxKey = 'hive_msg_outbox_v1';
+
+/// Fraîcheur maximale d'un message pour déclencher une notification : les
+/// messages rejoués depuis le backlog serveur (`welcome`) au redémarrage sont
+/// anciens et ne doivent pas être notifiés « comme s'ils venaient d'arriver ».
+const Duration _kNotifyFreshness = Duration(minutes: 2);
 
 // ============================================================================
 // Signaux de synchronisation des fils temporaires
@@ -142,6 +148,9 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
     if (_started) return;
     _started = true;
     _prefs ??= await SharedPreferences.getInstance();
+    // Historique persistant des messages déjà notifiés (anti-re-notification
+    // du backlog serveur rejoué au redémarrage).
+    await NotificationDedupStore.instance.load();
     _purgeTimer = Timer.periodic(
       const Duration(minutes: 5),
       (_) => _purgeExpired(),
@@ -534,7 +543,20 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
       // notification Inbox avec défilement/historique des derniers
       // messages reçus. Remplace l'ancien showMessageNotification()
       // qui créait une notification distincte par message.
-      NotificationService.instance.enqueueHiveMessage(msg);
+      //
+      // Deux garde-fous contre les notifications parasites au redémarrage :
+      //   * un message déjà notifié (session précédente incluse, mémoire
+      //     persistante [NotificationDedupStore]) ne re-notifie jamais —
+      //     le backlog serveur rejoue les mêmes messages à chaque reconnexion ;
+      //   * un message ancien (rejoué depuis le backlog) n'est pas notifié
+      //     comme s'il venait d'arriver.
+      final isNewNotification =
+          NotificationDedupStore.instance.markMessageSeen(msg.id);
+      final isFresh =
+          DateTime.now().toUtc().difference(msg.sentAt) <= _kNotifyFreshness;
+      if (isNewNotification && isFresh) {
+        NotificationService.instance.enqueueHiveMessage(msg);
+      }
     } catch (e) {
       debugPrint('[HiveMessaging] erreur réception: $e');
     }

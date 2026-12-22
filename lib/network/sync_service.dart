@@ -21,6 +21,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/models/alert_model.dart';
 import '../core/network/peer_counter_service.dart';
+import '../database/alert_ttl_policy.dart';
 import '../database/hive_alert_database.dart';
 import 'failover_manager.dart';
 import 'network_manager.dart';
@@ -426,6 +427,13 @@ class SyncService {
     for (final item in items) {
       try {
         final remoteAlert = Alert.fromJson(item as Map<String, dynamic>);
+        // Signalement obsolète côté client (TTL métier dépassé : 1 min
+        // statique / 10 min mobile) : ne pas le réinsérer — sinon il
+        // réapparaîtrait jusqu'à la purge suivante à chaque synchronisation.
+        if (!AlertTtlPolicy.isAlertAlive(remoteAlert) ||
+            AlertTtlPolicy.isPendingExpired(remoteAlert)) {
+          continue;
+        }
         remoteAlert.uploadedTo = server;
         final localAlert = _db.getById(remoteAlert.id);
 

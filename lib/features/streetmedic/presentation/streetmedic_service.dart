@@ -473,6 +473,8 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
                   'Un blessé à ${newPending.injuredLatitude.toStringAsFixed(4)}, '
                   '${newPending.injuredLongitude.toStringAsFixed(4)} vous attend. '
                   'Répondez dans les 30 secondes.',
+              latitude: newPending.injuredLatitude,
+              longitude: newPending.injuredLongitude,
             ),
           );
         }

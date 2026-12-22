@@ -21,6 +21,7 @@ import '../domain/models/route_result.dart';
 import 'danger_point.dart';
 import 'graph/spg_types.dart';
 import 'models/routing_profile.dart';
+import 'risk_score.dart';
 import 'routing_engine.dart';
 
 /// Planificateur d'itinéraires sécurisés (multi-itinéraires + 0 risque).
@@ -102,6 +103,235 @@ class SafeRoutePlanner {
       errorMessage: result.errorMessage,
       warnings: warnings,
     );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ALTERNATIVES (calcul à la demande — JIT)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /// Fractions (0..1) de la longueur du tracé de référence où un « verrou »
+  /// de contournement est posé pour forcer le moteur à trouver un autre
+  /// passage (du milieu vers les extrémités).
+  static const List<double> _detourFractions = <double>[0.5, 0.35, 0.65];
+
+  /// Écart minimal (m) pour qu'un segment du candidat soit considéré comme
+  /// divergent du tracé de référence.
+  static const double _minDivergenceMeters = 40.0;
+
+  /// Part minimale de la longueur du candidat qui doit diverger du tracé de
+  /// référence pour en faire une vraie alternative (et non une micro-variante
+  /// du même axe).
+  static const double _minDivergenceShare = 0.15;
+
+  /// Nombre maximal de segments échantillonnés lors de la comparaison de deux
+  /// tracés (borne le coût de calcul sur les longues polylignes OSRM).
+  static const int _maxSampledSegments = 240;
+
+  /// Calcule, à la demande, des itinéraires alternatifs RÉELLEMENT distincts
+  /// des itinéraires déjà proposés ([existingRoutes]).
+  ///
+  /// Principe : le tracé recommandé (premier élément de [existingRoutes]) est
+  /// « verrouillé » en son milieu par une zone d'évitement que le moteur doit
+  /// contourner, puis l'itinéraire est recalculé par la cascade habituelle
+  /// (serveur StreetPhare → SPG → GraphHopper natif → OSRM). Les candidats
+  /// identiques au tracé recommandé (même passage) sont écartés, puis les
+  /// tracés restants sont triés par distance croissante : le premier retourné
+  /// est donc la DEUXIÈME route la moins longue entre [start] et [end], le
+  /// second la troisième.
+  ///
+  /// Ne renvoie JAMAIS l'itinéraire recommandé lui-même : une liste vide
+  /// signifie qu'aucune alternative crédible n'existe (passage unique).
+  Future<RouteComputeResult> computeAlternatives({
+    required LatLng start,
+    required LatLng end,
+    required List<RouteResult> existingRoutes,
+    RoutingProfile profile = RoutingProfile.pedestrian,
+    AvoidanceFilters filters = const AvoidanceFilters(),
+    int maxAlternatives = 2,
+  }) async {
+    final references =
+        existingRoutes.where((r) => r.points.length >= 2).toList();
+    if (references.isEmpty || maxAlternatives <= 0) {
+      return const RouteComputeResult(routes: [], source: 'alternatives');
+    }
+
+    final visibleAlerts = _collectVisibleAlerts();
+    final riskDangers = visibleAlerts.map(DangerPoint.fromAlert).toList();
+    final dangers = visibleAlerts
+        .where((a) => filters.shouldAvoid(a.type))
+        .map(DangerPoint.fromAlert)
+        .toList();
+
+    final reference = references.first;
+    final radius = detourRadiusFor(reference.totalDistanceMeters);
+    final candidates = <RouteResult>[];
+    var source = 'alternatives';
+
+    for (final fraction in _detourFractions) {
+      if (selectAlternatives(
+            candidates: candidates,
+            references: references,
+            maxAlternatives: maxAlternatives,
+          ).length >=
+          maxAlternatives) {
+        break;
+      }
+
+      final pivot = pickPointAlongRoute(reference.points, fraction);
+      if (pivot == null) continue;
+
+      // « Verrou » : zone infranchissable posée sur le tracé recommandé pour
+      // forcer le moteur à chercher un autre passage. Ce n'est pas un danger
+      // signalé : seulement une contrainte de calcul (le score de risque est
+      // calculé sur les vrais dangers via `riskPoints`).
+      final obstacle = DangerPoint(
+        lat: pivot.latitude,
+        lon: pivot.longitude,
+        radiusMeters: radius,
+        weight: kBlockingDangerWeight,
+      );
+
+      final result = await RoutingEngine.instance.computeRoute(
+        start: start,
+        end: end,
+        profile: profile,
+        flags: const RoutingFlags(
+          includeAlternatives: true,
+          maxAlternatives: maxRoutes,
+        ),
+        avoidFilters: filters,
+        avoidPoints: [...dangers, obstacle],
+        riskPoints: riskDangers,
+      );
+      if (result.routes.isNotEmpty) source = result.source;
+
+      for (final route in result.routes) {
+        candidates.add(_withEstimatedDuration(route, profile));
+      }
+    }
+
+    return RouteComputeResult(
+      routes: selectAlternatives(
+        candidates: candidates,
+        references: references,
+        maxAlternatives: maxAlternatives,
+      ),
+      source: source,
+    );
+  }
+
+  /// Rayon (m) du « verrou » de contournement posé sur le tracé de référence.
+  ///
+  /// Proportionnel à la longueur du trajet (5 %), borné entre 60 m et 300 m :
+  /// assez large pour forcer un vrai détour, assez contenu pour ne pas
+  /// bloquer tout le quartier sur un trajet court.
+  @visibleForTesting
+  static double detourRadiusFor(double routeDistanceMeters) {
+    final radius = (routeDistanceMeters * 0.05).clamp(60.0, 300.0);
+    return radius.toDouble();
+  }
+
+  /// Point situé à [fraction] (0..1) de la longueur cumulée du tracé
+  /// [points] (interpolé le long du segment correspondant).
+  ///
+  /// Retourne `null` si le tracé compte moins de 2 points.
+  @visibleForTesting
+  static LatLng? pickPointAlongRoute(List<LatLng> points, double fraction) {
+    if (points.length < 2) return null;
+    const distance = Distance();
+    final cumulated = <double>[0];
+    for (var i = 1; i < points.length; i++) {
+      cumulated.add(cumulated[i - 1] + distance(points[i - 1], points[i]));
+    }
+    final total = cumulated.last;
+    if (total <= 0) return points.first;
+    final target = total * fraction.clamp(0.0, 1.0).toDouble();
+    for (var i = 1; i < points.length; i++) {
+      if (cumulated[i] >= target) {
+        final segLen = cumulated[i] - cumulated[i - 1];
+        if (segLen <= 0) return points[i];
+        final t = (target - cumulated[i - 1]) / segLen;
+        return LatLng(
+          points[i - 1].latitude +
+              (points[i].latitude - points[i - 1].latitude) * t,
+          points[i - 1].longitude +
+              (points[i].longitude - points[i - 1].longitude) * t,
+        );
+      }
+    }
+    return points.last;
+  }
+
+  /// Vrai si [candidate] est un tracé réellement différent de TOUS les
+  /// [references] : au moins [minShare] de sa longueur passe à plus de
+  /// [minMeters] de chacun des tracés de référence.
+  ///
+  /// Un candidat qui reprend le même axe (mêmes rues, simples imprécisions de
+  /// géométrie près) n'est PAS une alternative : il est rejeté.
+  @visibleForTesting
+  static bool isDistinctRoute(
+    RouteResult candidate,
+    List<RouteResult> references, {
+    double minMeters = _minDivergenceMeters,
+    double minShare = _minDivergenceShare,
+  }) {
+    final usableRefs = references.where((r) => r.points.length >= 2).toList();
+    if (candidate.points.length < 2 || usableRefs.isEmpty) return false;
+
+    const distance = Distance();
+    final segmentCount = candidate.points.length - 1;
+    final stride = (segmentCount / _maxSampledSegments)
+        .ceil()
+        .clamp(1, segmentCount)
+        .toInt();
+    var total = 0.0;
+    var divergent = 0.0;
+    for (var i = 0; i < segmentCount; i += stride) {
+      final a = candidate.points[i];
+      final b = candidate.points[i + 1];
+      final segLen = distance(a, b);
+      if (segLen <= 0) continue;
+      total += segLen;
+      final mid = LatLng(
+        (a.latitude + b.latitude) / 2,
+        (a.longitude + b.longitude) / 2,
+      );
+      final farFromAll = usableRefs.every(
+        (ref) => minDistanceToPolyline(mid, ref.points) > minMeters,
+      );
+      if (farFromAll) divergent += segLen;
+    }
+    if (total <= 0) return false;
+    return divergent / total >= minShare;
+  }
+
+  /// Sélectionne, parmi [candidates], les itinéraires réellement distincts
+  /// des [references] (et distincts entre eux), triés par distance croissante.
+  ///
+  /// C'est la « deuxième route la moins longue » (puis la troisième) : les
+  /// candidats sont ordonnés par distance et les tracés qui repassent par le
+  /// même itinéraire que [references] sont écartés. Les tracés retenus sont
+  /// re-étiquetés (`alt_1`, `alt_2`, …) pour être identifiables dans la
+  /// feuille de sélection.
+  @visibleForTesting
+  static List<RouteResult> selectAlternatives({
+    required List<RouteResult> candidates,
+    required List<RouteResult> references,
+    int maxAlternatives = 2,
+  }) {
+    final sorted = List<RouteResult>.from(candidates)
+      ..sort((a, b) => a.totalDistanceMeters.compareTo(b.totalDistanceMeters));
+    final accepted = <RouteResult>[];
+    for (final candidate in sorted) {
+      if (accepted.length >= maxAlternatives) break;
+      if (!isDistinctRoute(candidate, [...references, ...accepted])) continue;
+      final index = accepted.length + 1;
+      accepted.add(candidate.copyWith(
+        id: 'alt_$index',
+        label: '🛤 Alternative $index',
+      ));
+    }
+    return accepted;
   }
 
   /// Retourne une copie de [r] avec une durée estimée selon [profile],

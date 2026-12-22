@@ -89,6 +89,118 @@ void main() {
     });
   });
 
+  group('extrapolateAlongRoute (extrapolation le long du tracé)', () {
+    test('avance de vitesse × temps écoulé depuis le fix', () {
+      final route = _straightEast(lengthMeters: 2000);
+      final cum = routeCumulativeDistances(route);
+      final p = extrapolateAlongRoute(
+        route: route,
+        cumulative: cum,
+        alongAtFixMeters: 500,
+        speedMps: 20,
+        elapsedSeconds: 1.0,
+      )!;
+      expect((p.longitude - _lng0) * _mPerDegLng, closeTo(520, 1.5));
+      expect((p.latitude - _lat0) * _mPerDegLat, closeTo(0, 0.5));
+    });
+
+    test('suit le virage du tracé (ne coupe pas dans le décor)', () {
+      final route = _elbow(eastMeters: 1000, northMeters: 1000);
+      final cum = routeCumulativeDistances(route);
+      // 990 m sur la branche est, 25 m/s pendant 1 s → 1015 m : après le
+      // virage (sommet à 1000 m), donc 15 m au NORD.
+      final p = extrapolateAlongRoute(
+        route: route,
+        cumulative: cum,
+        alongAtFixMeters: 990,
+        speedMps: 25,
+        elapsedSeconds: 1.0,
+      )!;
+      expect((p.longitude - _lng0) * _mPerDegLng, closeTo(1000, 1.5));
+      expect((p.latitude - _lat0) * _mPerDegLat, closeTo(15, 1.5));
+    });
+
+    test('plafonnée à maxSeconds (GPS perdu → ne décolle pas)', () {
+      final route = _straightEast(lengthMeters: 2000);
+      final cum = routeCumulativeDistances(route);
+      final p = extrapolateAlongRoute(
+        route: route,
+        cumulative: cum,
+        alongAtFixMeters: 500,
+        speedMps: 20,
+        elapsedSeconds: 10.0, // 10 s sans fix → plafonné à 1,5 s
+      )!;
+      expect((p.longitude - _lng0) * _mPerDegLng, closeTo(530, 1.5));
+    });
+
+    test('bornée à la fin du tracé', () {
+      final route = _straightEast(lengthMeters: 2000);
+      final cum = routeCumulativeDistances(route);
+      final p = extrapolateAlongRoute(
+        route: route,
+        cumulative: cum,
+        alongAtFixMeters: 1990,
+        speedMps: 30,
+        elapsedSeconds: 1.5,
+      )!;
+      expect((p.longitude - _lng0) * _mPerDegLng, closeTo(2000, 1.0));
+      expect(p, route.last);
+    });
+
+    test('temps nul, négatif ou vitesse nulle → position du fix', () {
+      final route = _straightEast(lengthMeters: 2000);
+      final cum = routeCumulativeDistances(route);
+      for (final elapsed in <double>[0.0, -1.0, double.nan]) {
+        final p = extrapolateAlongRoute(
+          route: route,
+          cumulative: cum,
+          alongAtFixMeters: 500,
+          speedMps: 20,
+          elapsedSeconds: elapsed,
+        )!;
+        expect((p.longitude - _lng0) * _mPerDegLng, closeTo(500, 1.5));
+      }
+      final stopped = extrapolateAlongRoute(
+        route: route,
+        cumulative: cum,
+        alongAtFixMeters: 500,
+        speedMps: 0,
+        elapsedSeconds: 1.0,
+      )!;
+      expect((stopped.longitude - _lng0) * _mPerDegLng, closeTo(500, 1.5));
+    });
+
+    test('tracé ou distances cumulées inexploitables → null', () {
+      expect(
+        extrapolateAlongRoute(
+          route: const [],
+          cumulative: const [],
+          alongAtFixMeters: 0,
+          speedMps: 10,
+          elapsedSeconds: 1,
+        ),
+        isNull,
+      );
+      expect(
+        extrapolateAlongRoute(
+          route: _straightEast(lengthMeters: 500),
+          cumulative: const [0.0],
+          alongAtFixMeters: 0,
+          speedMps: 10,
+          elapsedSeconds: 1,
+        ),
+        isNull,
+      );
+    });
+
+    test('pointAlongRoute interpole au bon endroit', () {
+      final route = _straightEast(lengthMeters: 1000);
+      final cum = routeCumulativeDistances(route);
+      final p = pointAlongRoute(route, cum, 450);
+      expect((p.longitude - _lng0) * _mPerDegLng, closeTo(450, 1.5));
+    });
+  });
+
   group('detectRouteManeuvers', () {
     test('tracé droit → aucune manœuvre', () {
       expect(detectRouteManeuvers(_straightEast()), isEmpty);

@@ -103,6 +103,8 @@ class ProximityValidationService {
           title: title,
           body:
               'Un signalement (${event.alert.type.name}) est à ${event.distanceMeters.toStringAsFixed(0)} m. Ouvrez StreetPhare pour confirmer ou infirmer.',
+          latitude: event.alert.latitude,
+          longitude: event.alert.longitude,
         ),
       );
     } catch (_) {}

@@ -49,6 +49,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/models/alert_model.dart';
 import '../core/network/peer_counter_service.dart';
+import '../database/alert_ttl_policy.dart';
 import '../database/hive_alert_database.dart';
 import 'mesh_outbox.dart';
 
@@ -656,6 +657,12 @@ class P2PMeshService {
   /// l'alerte a déjà été traitée récemment (cache anti-dédoublement).
   void _onAlertReceived(Alert alert) {
     if (alert.isExpired()) return;
+    // Politique TTL métier (Phase 2) : un signalement obsolète (au-delà du
+    // TTL de son type ou de la fenêtre d'affichage « pending ») ne doit ni
+    // être réinséré, ni réaffiché, ni re-notifié — en particulier quand il
+    // est rejoué depuis le backlog serveur (`welcome`) au redémarrage.
+    if (!AlertTtlPolicy.isAlertAlive(alert)) return;
+    if (AlertTtlPolicy.isPendingExpired(alert)) return;
 
     // Anti-boucle : si l'alerte est DÉJÀ en base ET dans le cache récent,
     // inutile de la ré-insérer ou de la re-propager.
@@ -702,6 +709,10 @@ class P2PMeshService {
   /// On la stocke localement et on notifie l'UI (carte + liste) immédiatement.
   void _onServerAlertReceived(Alert alert) {
     if (alert.isExpired()) return;
+    // Idem gossip : un signalement obsolète (TTL métier dépassé) rejoué par
+    // le backlog serveur ne doit pas réapparaître ni notifier.
+    if (!AlertTtlPolicy.isAlertAlive(alert)) return;
+    if (AlertTtlPolicy.isPendingExpired(alert)) return;
     if (_recentlyReceivedAlertIds.contains(alert.id)) return;
     _recentlyReceivedAlertIds.add(alert.id);
     if (_recentlyReceivedAlertIds.length > _maxRecentAlertCache) {

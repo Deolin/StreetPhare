@@ -6,10 +6,12 @@
 // Comportement UI v2.1 (Juste-à-Temps / Lazy Loading) :
 //   * Affiche UNIQUEMENT le chemin RECOMMANDÉ dès le premier calcul.
 //   * Un bouton "Routes alternatives" est présent MAIS les alternatives
-//     ne sont calculées QUE lorsque l'utilisateur appuie sur ce bouton.
+//     ne sont calculées QUE lorsque l'utilisateur appuie sur ce bouton
+//     (via [RouteResultSheet.onRequestAlternatives] : tracé réellement
+//     différent — la 2e route la moins longue).
 //   * Pendant le calcul des alternatives : overlay de chargement.
 //   * Les alternatives calculées remplacent le bouton et affichent
-//     la liste des 2 autres itinéraires.
+//     la liste des autres itinéraires ; l'aperçu suit la sélection.
 
 import 'dart:math' as math;
 
@@ -150,6 +152,7 @@ class RouteResultSheet extends StatefulWidget {
 
 class _RouteResultSheetState extends State<RouteResultSheet> {
   bool _showAlternatives = false;
+  bool _noAlternatives = false;
   bool _loadingAlternatives = false;
   RouteResult? _selected;
   List<RouteResult> _alternatives = const [];
@@ -173,21 +176,27 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
     final loader = widget.onRequestAlternatives;
     if (loader == null) {
       // Alternatives déjà disponibles dans routes.
+      final alts = widget.routes.skip(1).toList();
       setState(() {
-        _alternatives = widget.routes.skip(1).toList();
-        _showAlternatives = true;
+        _alternatives = alts;
+        _showAlternatives = alts.isNotEmpty;
+        _noAlternatives = alts.isEmpty;
       });
       return;
     }
 
-    setState(() => _loadingAlternatives = true);
+    setState(() {
+      _loadingAlternatives = true;
+      _noAlternatives = false;
+    });
 
     try {
       final alts = await loader();
       if (!mounted) return;
       setState(() {
         _alternatives = alts;
-        _showAlternatives = true;
+        _showAlternatives = alts.isNotEmpty;
+        _noAlternatives = alts.isEmpty;
         _loadingAlternatives = false;
       });
     } catch (e) {
@@ -220,6 +229,7 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
     }
 
     final recommended = widget.routes.first;
+    final selectedRoute = _selected ?? recommended;
 
     return _wrap(
       Padding(
@@ -257,8 +267,14 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
               const SizedBox(height: 8),
             ],
 
-            // ── Mini-carte ───────────────────────────────────────────────
-            _MiniRouteMap(route: _selected ?? recommended),
+            // ── Mini-carte (aperçu) ──────────────────────────────────────
+            // La clé (identité de l'objet RouteResult sélectionné) recrée la
+            // mini-carte quand l'utilisateur change d'itinéraire : le cadrage
+            // et la rotation sont recalculés sur le tracé sélectionné.
+            _MiniRouteMap(
+              key: ValueKey<RouteResult>(selectedRoute),
+              route: selectedRoute,
+            ),
             const SizedBox(height: 12),
 
             // ── Itinéraire recommandé ────────────────────────────────────
@@ -311,6 +327,20 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
                       ),
                     ),
                   ],
+                ),
+              ),
+
+            // ── Aucune alternative distincte trouvée ─────────────────────
+            if (_noAlternatives)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  s.routeNoAlternatives,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: StreetPhareTheme.textSecondary,
+                    fontSize: 13,
+                  ),
                 ),
               ),
 
@@ -694,7 +724,7 @@ class _TransitLegsList extends StatelessWidget {
 // ══════════════════════════════════════════════════════════════════════════════
 
 class _MiniRouteMap extends StatefulWidget {
-  const _MiniRouteMap({required this.route});
+  const _MiniRouteMap({super.key, required this.route});
   final RouteResult route;
 
   @override

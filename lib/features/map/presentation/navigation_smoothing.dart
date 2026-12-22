@@ -37,6 +37,11 @@ bool nextVehicleMode({
   return current;
 }
 
+/// Durée maximale (s) d'extrapolation entre deux fixes GPS : au-delà (GPS
+/// perdu, fix en retard), la position affichée ne progresse plus — elle ne
+/// doit jamais « décoller » ni partir en ligne droite indéfiniment.
+const double kNavigationMaxExtrapolationSeconds = 1.5;
+
 /// Extrapole [fix] selon la vitesse (m/s) et le cap (degrés, 0 = Nord,
 /// sens horaire) pendant [elapsedSeconds].
 ///
@@ -47,7 +52,7 @@ LatLng extrapolatePosition({
   required double speedMps,
   required double headingDeg,
   required double elapsedSeconds,
-  double maxSeconds = 1.5,
+  double maxSeconds = kNavigationMaxExtrapolationSeconds,
 }) {
   if (speedMps <= 0 || elapsedSeconds <= 0 || maxSeconds <= 0) return fix;
   final clamped = elapsedSeconds > maxSeconds ? maxSeconds : elapsedSeconds;

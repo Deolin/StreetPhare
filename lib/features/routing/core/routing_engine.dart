@@ -434,19 +434,39 @@ class RoutingEngine {
     }
 
     // ── NIVEAU 3 : OSMAND / OSRM public (dernier recours réseau) ─────────
+    // OSRM ne sait pas éviter les zones de danger : on lui demande TOUS ses
+    // tracés (filtrage fait ici). Ainsi, si aucun tracé n'évite les dangers,
+    // on en conserve un en secours « traversée » (proposé avec avertissement)
+    // au lieu de renvoyer un échec total — indispensable quand un obstacle
+    // bloque la route et que les autres moteurs n'ont pas pu répondre
+    // (serveur tuiles/Overpass indisponible, moteur embarqué absent…).
     try {
       final osrmRoutes = await OsmAndRoutingService.instance.computeViaOsrm(
         start: start,
         end: end,
         profile: profile,
-        avoidPoints: dangerPoints,
+        filterDanger: false,
       );
       if (osrmRoutes.isNotEmpty) {
-        onCascadeStep?.call(CascadeStep.osmand);
-        return withWarnings(applyRiskScore(
+        final safeRoutes =
+            filterRoutesAvoidingDangers(osrmRoutes, dangerPoints);
+        if (safeRoutes.isNotEmpty) {
+          onCascadeStep?.call(CascadeStep.osmand);
+          return withWarnings(applyRiskScore(
+            RouteComputeResult(routes: safeRoutes, source: 'osmand'),
+            scorePoints,
+          ));
+        }
+        // Aucun tracé OSRM n'évite les dangers (OSRM ne peut pas les
+        // contourner) : on garde la liste complète en secours.
+        dangerCandidate ??= applyRiskScore(
           RouteComputeResult(routes: osrmRoutes, source: 'osmand'),
           scorePoints,
-        ));
+        );
+        if (kDebugMode) {
+          debugPrint('[RoutingEngine] ⚠ OSRM : aucun tracé sans danger — '
+              'tracé de secours conservé (traversée)');
+        }
       }
     } catch (e) {
       if (kDebugMode) debugPrint('[RoutingEngine] OSRM failed: $e');
@@ -503,6 +523,23 @@ class RoutingEngine {
       }
       return const [];
     }
+  }
+
+  /// Filtre les itinéraires qui évitent TOUS les [dangerPoints] (rayon propre
+  /// à chaque danger). Retourne la liste d'origine si [dangerPoints] est vide.
+  ///
+  /// Utilisée pour les tracés OSRM (qui ne savent pas contourner les zones) :
+  /// les tracés sûrs sont préférés, et s'il n'y en a aucun, l'appelant
+  /// conserve la liste complète en secours « traversée ».
+  @visibleForTesting
+  static List<legacy.RouteResult> filterRoutesAvoidingDangers(
+    List<legacy.RouteResult> routes,
+    List<DangerPoint> dangerPoints,
+  ) {
+    if (dangerPoints.isEmpty) return routes;
+    return routes
+        .where((r) => !routeCrossesAnyDanger(r.points, dangerPoints))
+        .toList();
   }
 
   /// Vrai si la polyligne [points] passe à moins de `radiusMeters` d'au moins

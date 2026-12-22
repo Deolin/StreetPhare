@@ -449,12 +449,19 @@ class OsmAndRoutingService {
   /// ignore le profil demandé et renvoie une route voiture pour un piéton.
   ///
   /// Dernier recours de la cascade (OsmAnd) : OSRM ne peut PAS éviter les
-  /// zones de danger, on filtre donc ici les itinéraires qui en traversent une.
+  /// zones de danger, on filtre donc ici les itinéraires qui en traversent une
+  /// lorsque [filterDanger] est vrai (défaut).
+  ///
+  /// [filterDanger] à `false` : aucun filtrage — tous les tracés OSRM sont
+  /// renvoyés. Utilisé par le moteur central pour pouvoir conserver un tracé
+  /// de secours (traversant un danger, signalé par avertissement) au lieu de
+  /// renvoyer un échec total.
   Future<List<RouteResult>> computeViaOsrm({
     required LatLng start,
     required LatLng end,
     RoutingProfile profile = RoutingProfile.pedestrian,
     List<DangerPoint> avoidPoints = const [],
+    bool filterDanger = true,
   }) async {
     final uri = buildOsrmUri(start: start, end: end, profile: profile);
 
@@ -493,7 +500,7 @@ class OsmAndRoutingService {
       // OSRM ne sait pas éviter les zones de danger : on rejette ici les
       // itinéraires qui en traversent une (sinon on proposerait un tracé
       // dangereux). Si tout est rejeté, l'appelant retombe sur l'échec.
-      if (avoidPoints.isNotEmpty) {
+      if (avoidPoints.isNotEmpty && filterDanger) {
         final dangerLatLngs = avoidPoints.map((p) => p.latLng).toList();
         final safeRoutes = routes
             .where((r) => !routeCrossesDanger(r.points, dangerLatLngs))

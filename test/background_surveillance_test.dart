@@ -13,7 +13,14 @@ import 'package:flutter_streetphare/services/background_surveillance.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeNotifier implements SurveillanceNotifier {
-  final List<({String title, String body, int id})> alerts = [];
+  final List<
+      ({
+        String title,
+        String body,
+        int id,
+        double? latitude,
+        double? longitude,
+      })> alerts = [];
   final List<HiveMessage> messages = [];
 
   @override
@@ -21,8 +28,16 @@ class _FakeNotifier implements SurveillanceNotifier {
     required String title,
     required String body,
     required int id,
+    double? latitude,
+    double? longitude,
   }) async {
-    alerts.add((title: title, body: body, id: id));
+    alerts.add((
+      title: title,
+      body: body,
+      id: id,
+      latitude: latitude,
+      longitude: longitude,
+    ));
   }
 
   @override
@@ -66,7 +81,9 @@ void main() {
     double lat = 50.4700,
     double lng = 4.5400,
     String reporter = 'peer-x',
-    String createdAt = '2026-12-22T11:55:00Z',
+    // 30 s avant `now` (12:00:00Z) : vivant selon le TTL métier (1 min pour
+    // les dangers statiques, 10 min pour les mobiles).
+    String createdAt = '2026-12-22T11:59:30Z',
     int ttlHours = 24,
   }) =>
       {
@@ -126,6 +143,9 @@ void main() {
       expect(notifier.alerts, hasLength(1));
       expect(notifier.alerts.first.title, 'Alerte StreetPhare');
       expect(notifier.alerts.first.body, 'Police signalé à proximité.');
+      // Position du signalement transmise (centrage carte au tap).
+      expect(notifier.alerts.first.latitude, 50.4700);
+      expect(notifier.alerts.first.longitude, 4.5400);
     });
 
     test('report_validated (serveur) → notification', () async {
@@ -167,6 +187,41 @@ void main() {
         ),
       ));
       expect(notifier.alerts, isEmpty);
+    });
+
+    test('signalement obsolète (TTL métier dépassé) → pas de notification',
+        () async {
+      await surveillance.loadStateForTest();
+      // `policiers` : TTL métier statique = 1 min → 5 min = obsolète, même
+      // s'il est rejoué depuis le backlog ou renvoyé par /alerts/active.
+      await surveillance.handleRelayPayload(newAlert(
+        'stale-police',
+        alert: alertJson(
+          id: 'stale-police',
+          type: 'policiers',
+          createdAt: '2026-12-22T11:55:00Z',
+        ),
+      ));
+      await surveillance.handleActiveAlerts([
+        alertJson(
+          id: 'stale-police-2',
+          type: 'policiers',
+          createdAt: '2026-12-22T11:55:00Z',
+        ),
+      ]);
+      expect(notifier.alerts, isEmpty);
+
+      // `barrage` (danger mobile, TTL métier 10 min) au même âge → vivant.
+      await surveillance.handleRelayPayload(newAlert(
+        'fresh-barrage',
+        alert: alertJson(
+          id: 'fresh-barrage',
+          type: 'barrage',
+          createdAt: '2026-12-22T11:55:00Z',
+        ),
+      ));
+      expect(notifier.alerts, hasLength(1));
+      expect(notifier.alerts.single.body, 'Barrage signalé à proximité.');
     });
 
     test('alerte émise par cet appareil → pas d\'auto-notification', () async {

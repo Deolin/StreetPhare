@@ -4,6 +4,39 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+
+/// Exclut la fenêtre de toute capture d'écran par une application externe
+/// (assistants IA « screen-aware », enregistreurs, outils de streaming…) —
+/// `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` (Windows 10 2004+),
+/// avec repli `WDA_MONITOR` (la fenêtre apparaît noire dans les captures).
+///
+/// Activé uniquement en build Release (`NDEBUG`) pour conserver les captures
+/// d'écran en développement. Chargé dynamiquement (user32) pour rester
+/// compatible avec les SDK Windows anciens.
+void ExcludeWindowFromCaptureIfRelease(HWND hwnd) {
+#if defined(NDEBUG)
+  if (hwnd == nullptr) return;
+  using SetWindowDisplayAffinityFn = BOOL(WINAPI*)(HWND, DWORD);
+  HMODULE user32_module = LoadLibraryA("User32.dll");
+  if (user32_module == nullptr) return;
+  auto set_affinity = reinterpret_cast<SetWindowDisplayAffinityFn>(
+      GetProcAddress(user32_module, "SetWindowDisplayAffinity"));
+  if (set_affinity != nullptr) {
+    constexpr DWORD kWdaExcludeFromCapture = 0x00000011;
+    constexpr DWORD kWdaMonitor = 0x00000001;
+    if (!set_affinity(hwnd, kWdaExcludeFromCapture)) {
+      set_affinity(hwnd, kWdaMonitor);
+    }
+  }
+  FreeLibrary(user32_module);
+#else
+  UNREFERENCED_PARAMETER(hwnd);
+#endif
+}
+
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -31,6 +64,10 @@ bool FlutterWindow::OnCreate() {
   // first Dart frame fires the callback (e.g. in release mode where a plugin
   // initialisation error can silently prevent the first frame from rendering).
   this->Show();
+
+  // Protection « anti-lecture d'écran » (production uniquement) : la fenêtre
+  // est exclue des captures / diffusions d'écran par des applications tierces.
+  ExcludeWindowFromCaptureIfRelease(GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     // Idempotent second call — ensures the window stays visible after the

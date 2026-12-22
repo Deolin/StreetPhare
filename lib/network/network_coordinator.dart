@@ -43,6 +43,7 @@ import '../features/messaging/presentation/hive_messaging_service.dart';
 import '../features/streetmedic/presentation/streetmedic_service.dart';
 import '../features/trust_group/presentation/trust_group_service.dart';
 import '../services/connectivity_service.dart';
+import '../services/notification_dedup_store.dart';
 import '../services/notification_service.dart';
 import '../services/streetphare_foreground_task.dart';
 import 'collective_panic_service.dart';
@@ -156,6 +157,7 @@ class NetworkCoordinator with WidgetsBindingObserver {
     await Future.wait([
       _db.init(),
       _failover.init(failoverConfig),
+      NotificationDedupStore.instance.load(),
     ]);
 
     // Démarre le failover (heartbeat).
@@ -746,6 +748,12 @@ class NetworkCoordinator with WidgetsBindingObserver {
     if (alertJson == null) return;
     try {
       final alert = Alert.fromJson(alertJson);
+      // Signalement obsolète (TTL métier dépassé) : on ignore l'écho serveur,
+      // notamment lorsqu'il est rejoué depuis le backlog au redémarrage.
+      if (!AlertTtlPolicy.isAlertAlive(alert) ||
+          AlertTtlPolicy.isPendingExpired(alert)) {
+        return;
+      }
       unawaited(_db.upsertFromServer(alert));
       if (kDebugMode) {
         debugPrint(
@@ -1100,11 +1108,24 @@ class NetworkCoordinator with WidgetsBindingObserver {
     // NOTE : on n'ajoute PAS de vote/confirmation automatique ici — la simple
     // réception d'une alerte (ex. quand un pair se connecte et la réémet) ne
     // doit pas incrémenter le compteur de votes.
-    NotificationService.instance.showAlertNotification(
-      title: 'Alerte StreetPhare',
-      body: '${_describeAlertType(alert.type)} signalé à proximité.',
-      id: alert.id.hashCode,
-    );
+    //
+    // Deux garde-fous contre les notifications parasites au redémarrage
+    // (backlog serveur `welcome` rejoué à chaque reconnexion) :
+    //   1. le signalement doit être encore vivant selon la politique TTL
+    //      métier (10 min mobile / 1 min statique) ;
+    //   2. une seule notification par signalement, toutes sessions
+    //      confondues (mémoire persistante [NotificationDedupStore]).
+    final alive = AlertTtlPolicy.isAlertAlive(local) &&
+        !AlertTtlPolicy.isPendingExpired(local);
+    if (alive && NotificationDedupStore.instance.markAlertSeen(alert.id)) {
+      NotificationService.instance.showAlertNotification(
+        title: 'Alerte StreetPhare',
+        body: '${_describeAlertType(alert.type)} signalé à proximité.',
+        id: alert.id.hashCode,
+        latitude: alert.latitude,
+        longitude: alert.longitude,
+      );
+    }
 
     // ── Remontée serveur (relai hybride BLE → Internet) ───────────────────
     // Un pair qui reçoit un signalement via BLE/Wi-Fi et qui dispose d'une

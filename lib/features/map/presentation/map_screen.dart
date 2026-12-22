@@ -45,6 +45,7 @@ import '../../../core/theme/skin_controller.dart';
 import '../../../core/theme/streetphare_theme.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_version.dart';
+import '../../../database/alert_ttl_policy.dart';
 import '../../../database/alert_visibility_policy.dart';
 import '../../../database/hive_alert_database.dart';
 import '../../../debug/client_debug_logger.dart';
@@ -68,6 +69,7 @@ import '../../routing/core/models/routing_profile.dart';
 import '../../routing/core/safe_route_planner.dart';
 import '../../routing/core/transit_alight_monitor.dart';
 import '../../routing/data/avoidance_filter_store.dart';
+import '../../routing/domain/models/avoidance_filters.dart';
 import '../../routing/domain/models/route_result.dart';
 import '../../routing/presentation/route_result_sheet.dart';
 import '../../scout/scout_certified_badge.dart';
@@ -81,6 +83,7 @@ import '../../trust_group/presentation/trust_friend_avatar.dart';
 import '../../trust_group/presentation/trust_group_service.dart';
 import '../local_first_tile_provider.dart';
 import 'heading_fusion.dart';
+import 'map_focus_service.dart';
 import 'navigation_smoothing.dart';
 import 'navigation_zoom.dart';
 import 'widgets/long_press_detector.dart';
@@ -262,12 +265,9 @@ class _MapScreenState extends State<MapScreen>
   double? _navigationTargetZoom;
 
   /// Mode de transport de l'itinéraire actif (`pedestrian` | `car` |
-  /// `transit`) — conservé pour relancer un calcul « itinéraire alternatif »
-  /// dans le même mode, sans re-proposer la popup de choix du mode.
+  /// `transit`) — conservé pour relancer un calcul (repli / recalcul hors
+  /// itinéraire) dans le même mode, sans re-proposer la popup de choix.
   String? _activeRouteMode;
-
-  /// Vrai pendant un calcul « itinéraire alternatif » (anti double-appui).
-  bool _alternativeRouteLoading = false;
 
   /// Détection d'écart : `true` quand on attend un retour sur le tracé avant
   /// de pouvoir re-déclencher un avertissement « hors itinéraire ».
@@ -309,8 +309,11 @@ class _MapScreenState extends State<MapScreen>
   /// déplacement GPS, pas l'orientation physique du téléphone.
   bool _vehicleMode = false;
 
-  /// Horodatage du dernier fix GPS reçu (extrapolation fluide + détection
-  /// des trous de signal).
+  /// Horodatage de MESURE du dernier fix GPS (et non sa réception) :
+  /// l'extrapolation entre deux fixes est ancrée sur l'heure du fix lui-même
+  /// (`Position.timestamp`) pour absorber la latence GNSS (sinon la cible
+  /// « reculait » de `vitesse × latence` à chaque nouveau fix — saccades en
+  /// voiture). Sert aussi à la détection des trous de signal.
   DateTime? _lastFixAt;
 
   /// Position affichée (lissée + extrapolée entre deux fixes) pour le
@@ -321,6 +324,31 @@ class _MapScreenState extends State<MapScreen>
   /// complet de l'écran à chaque frame du ticker de suivi).
   final ValueNotifier<LatLng?> _displayPositionNotifier =
       ValueNotifier<LatLng?>(null);
+
+  /// Cap affiché lissé (flèche utilisateur), mis à jour par le ticker à
+  /// chaque frame : la flèche pivote en continu au lieu de tourner par
+  /// paliers d'un fix GPS à l'autre (≈ 1 Hz).
+  final ValueNotifier<double> _displayHeadingNotifier =
+      ValueNotifier<double>(0.0);
+  bool _displayHeadingInitialized = false;
+
+  /// Progression (m) de l'utilisateur sur l'itinéraire actif, issue de la
+  /// projection du dernier fix GPS : sert d'ancre à l'extrapolation LE LONG
+  /// du tracé (le marqueur suit les virages de la route entre deux fixes).
+  double? _routeAlongAtFixMeters;
+
+  /// Écart (m) entre l'utilisateur et l'itinéraire actif au dernier fix GPS.
+  double? _routeDistanceAtFixMeters;
+
+  /// Cache des distances cumulées de l'itinéraire actif (pour l'extrapolation
+  /// le long du tracé, sans recalcul à chaque frame).
+  List<double>? _routeCumulative;
+  List<LatLng>? _routeCumulativeSource;
+
+  /// Vrai pendant un recalcul d'itinéraire (anti double-déclenchement, ex :
+  /// recalcul automatique en voiture après confirmation d'une sortie de
+  /// trajet).
+  bool _routeRecalculating = false;
 
   /// Portions restreintes (sens interdit / barrage…) du dernier itinéraire
   /// voiture/urgence, à surligner en rouge sur la carte.
@@ -362,6 +390,10 @@ class _MapScreenState extends State<MapScreen>
   /// Abonnement aux demandes dynamiques de validation de proximité.
   StreamSubscription<GeofenceEvent>? _proximityValidationSub;
   bool _validationSheetOpen = false;
+
+  /// Demande de centrage de la carte en attente de disponibilité de la carte
+  /// (ex : application lancée par le tap sur une notification d'alerte).
+  MapFocusRequest? _pendingMapFocus;
 
   // --------------------------------------------------------------------------
   // Cycle de vie
@@ -423,6 +455,62 @@ class _MapScreenState extends State<MapScreen>
     // lorsque le medic accepte une mission d'intervention.
     StreetMedicService.instance.medicNavigationTarget
         .addListener(_onMedicNavigationTarget);
+
+    // Centrage de la carte à la demande (ex : tap sur une notification de
+    // signalement → la carte se centre sur la position du signalement).
+    MapFocusService.instance.request.addListener(_onMapFocusRequested);
+    // Demande émise avant l'ouverture de la carte (application lancée depuis
+    // une notification) : mémorisée puis appliquée dès que la carte est prête.
+    final pendingFocus = MapFocusService.instance.consume();
+    if (pendingFocus != null) {
+      _applyMapFocus(pendingFocus);
+    }
+  }
+
+  /// Réagit à une demande de centrage de la carte émise depuis l'extérieur
+  /// (ex : tap sur une notification d'alerte signalement).
+  void _onMapFocusRequested() {
+    if (!mounted) return;
+    final request = MapFocusService.instance.consume();
+    if (request == null) return;
+    _applyMapFocus(request);
+  }
+
+  /// Centre la carte sur la position demandée et coupe le suivi automatique
+  /// de la position utilisateur (pour ne pas ramener aussitôt la carte sur
+  /// l'utilisateur).
+  void _applyMapFocus(MapFocusRequest request) {
+    if (!mounted) return;
+    if (kDebugMode) {
+      debugPrint('[MapScreen] centrage carte sur '
+          '${request.position.latitude}, ${request.position.longitude} '
+          '(zoom=${request.zoom})');
+    }
+    if (_followUser || _followHeading) {
+      setState(() {
+        _followUser = false;
+        _followHeading = false;
+      });
+      _stopSmoothTickerIfIdle();
+    }
+    if (!_mapReady) {
+      // Carte pas encore prête (premier frame) : la demande sera appliquée
+      // dans `onMapReady`.
+      _pendingMapFocus = request;
+      return;
+    }
+    _moveMapTo(request);
+  }
+
+  /// Déplace la caméra de la carte sur la position d'une demande de centrage.
+  void _moveMapTo(MapFocusRequest request) {
+    try {
+      _mapController.move(request.position, request.zoom);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[MapScreen] Échec centrage carte: $e');
+      }
+    }
   }
 
   /// Réagit à la demande de navigation émise à l'acceptation d'une mission
@@ -460,6 +548,7 @@ class _MapScreenState extends State<MapScreen>
     _userAccelSub?.cancel();
     _smoothTicker?.dispose();
     _displayPositionNotifier.dispose();
+    _displayHeadingNotifier.dispose();
     _localReportTimer?.cancel();
     unawaited(WakelockPlus.disable());
     _collectivePanicSub?.cancel();
@@ -475,6 +564,7 @@ class _MapScreenState extends State<MapScreen>
     }
     StreetMedicService.instance.medicNavigationTarget
         .removeListener(_onMedicNavigationTarget);
+    MapFocusService.instance.request.removeListener(_onMapFocusRequested);
     _tileProvider.dispose();
     _mapController.dispose();
     super.dispose();
@@ -578,6 +668,12 @@ class _MapScreenState extends State<MapScreen>
     if (!mounted) return;
 
     final now = DateTime.now();
+    // Horodatage de MESURE du fix (et non sa réception) : les positions GNSS
+    // sont délivrées avec une latence (≈ 0,2 à 1 s). Ancrer l'extrapolation
+    // sur la réception faisait « reculer » la cible de `vitesse × latence` à
+    // chaque nouveau fix (saccades en voiture) : on utilise l'heure du fix,
+    // bornée pour ignorer une horloge aberrante.
+    final fixMeasuredAt = _fixMeasuredAt(p, now);
     final prev = _previousPosition;
     final prevFixAt = _lastFixAt;
     double speed = p.speed > 0 ? p.speed : 0.0; // m/s (négatif/0 = inconnu)
@@ -592,7 +688,7 @@ class _MapScreenState extends State<MapScreen>
         p.longitude,
       );
       if (prevFixAt != null) {
-        dtPrev = now.difference(prevFixAt).inMicroseconds / 1e6;
+        dtPrev = fixMeasuredAt.difference(prevFixAt).inMicroseconds / 1e6;
       }
       // Fallback vitesse : certains appareils renvoient speed = 0/absent.
       if (speed <= 0 && dtPrev > 0.2 && dtPrev < 5.0 && distFromPrev > 1.0) {
@@ -662,7 +758,7 @@ class _MapScreenState extends State<MapScreen>
     }
 
     _previousPosition = p;
-    _lastFixAt = now;
+    _lastFixAt = fixMeasuredAt;
     StreetMedicService.instance.updatePosition(p.latitude, p.longitude);
     // On diffère le setState au prochain frame pour garantir l'exécution
     // sur le thread principal Flutter (UI Thread).
@@ -707,6 +803,18 @@ class _MapScreenState extends State<MapScreen>
       // ticker (chemin angulaire le plus court + extrapolation GPS).
       if (_followUser || _followHeading || _isTracking) _ensureSmoothTicker();
     });
+  }
+
+  /// Horodatage de MESURE d'un fix GPS (`Position.timestamp`), avec repli sur
+  /// l'heure de réception [receivedAt] si l'horodatage est manifestement
+  /// inexploitable (date sentinelle, horloge dans le futur).
+  DateTime _fixMeasuredAt(Position p, DateTime receivedAt) {
+    final raw = p.timestamp;
+    if (raw.year < 2000) return receivedAt;
+    if (raw.isAfter(receivedAt.add(const Duration(seconds: 1)))) {
+      return receivedAt;
+    }
+    return raw;
   }
 
   /// `true` sur un OS Desktop (Windows / macOS / Linux).
@@ -880,7 +988,9 @@ class _MapScreenState extends State<MapScreen>
     if (!mounted || !_mapReady) return;
     final dt = _lastSmoothTick == null
         ? 0.016
-        : (elapsed - _lastSmoothTick!).inMicroseconds / 1e6;
+        : ((elapsed - _lastSmoothTick!).inMicroseconds / 1e6)
+            .clamp(0.0, 0.1)
+            .toDouble();
     _lastSmoothTick = elapsed;
 
     if (_followHeading) {
@@ -901,29 +1011,39 @@ class _MapScreenState extends State<MapScreen>
     if (pos != null && (_followUser || _followHeading || _isTracking)) {
       final fix = LatLng(pos.latitude, pos.longitude);
       final fixAt = _lastFixAt;
-      final elapsedSinceFix = fixAt == null
+      // Temps écoulé depuis la MESURE du dernier fix (latence GNSS incluse) :
+      // l'extrapolation reste continue d'un fix à l'autre.
+      var elapsedSinceFix = fixAt == null
           ? 0.0
           : DateTime.now().difference(fixAt).inMicroseconds / 1e6;
+      if (!elapsedSinceFix.isFinite || elapsedSinceFix < 0) {
+        elapsedSinceFix = 0.0;
+      }
 
-      // Extrapolation courte entre deux fixes (plafonnée : ne « décolle »
-      // pas si le signal GPS est perdu).
-      final target = _userSpeed > 1.5
-          ? extrapolatePosition(
-              fix: fix,
-              speedMps: _userSpeed,
-              headingDeg: _userHeading,
-              elapsedSeconds: elapsedSinceFix,
-            )
-          : fix;
+      // Cap LIVE issu de la fusion de capteurs (gyroscope + cap GPS) : mis à
+      // jour en continu entre deux fixes, contrairement à `_userHeading`
+      // (copie figée à chaque fix). La flèche et l'extrapolation pivotent donc
+      // dans les virages au lieu de « sauter » au fix suivant.
+      final headingNow = _headingFusion.heading;
+      _updateDisplayHeading(headingNow, dt);
+
+      // Cible de position : extrapolation LE LONG DU TRACÉ quand un itinéraire
+      // est suivi (le marqueur épouse les virages et reste collé à la route) ;
+      // sinon extrapolation en ligne droite (cap + vitesse).
+      final target = _extrapolatedTarget(
+        fix: fix,
+        elapsedSinceFix: elapsedSinceFix,
+        headingDeg: headingNow,
+      );
 
       var display = _displayPosition ?? fix;
       // Saut GPS important (reprise après perte de signal) → recalage direct.
       if (const Distance().distance(display, fix) > 100) {
         display = fix;
       }
-      // Lissage exponentiel de la position affichée : absorbe les micro-
-      // sauts des fixes GPS et fait glisser le marqueur en continu.
-      final tPos = 1.0 - math.exp(-dt * 4.0);
+      // Lissage exponentiel de la position affichée : absorbe les micro-sauts
+      // des fixes GPS et fait glisser le marqueur en continu.
+      final tPos = 1.0 - math.exp(-dt * 5.5);
       final nextDisplay = LatLng(
         display.latitude + (target.latitude - display.latitude) * tPos,
         display.longitude + (target.longitude - display.longitude) * tPos,
@@ -935,7 +1055,7 @@ class _MapScreenState extends State<MapScreen>
         try {
           final camera = _mapController.camera;
           final c = camera.center;
-          final t = 1.0 - math.exp(-dt * 8.0);
+          final t = 1.0 - math.exp(-dt * 10.0);
           final lat = c.latitude + (nextDisplay.latitude - c.latitude) * t;
           final lng = c.longitude + (nextDisplay.longitude - c.longitude) * t;
           var zoom = camera.zoom;
@@ -950,6 +1070,87 @@ class _MapScreenState extends State<MapScreen>
         } catch (_) {}
       }
     }
+  }
+
+  /// Lisse le cap affiché de la flèche utilisateur (chemin angulaire le plus
+  /// court) et notifie le marqueur sans rebuild de l'écran.
+  void _updateDisplayHeading(double headingDeg, double dt) {
+    if (!_displayHeadingInitialized) {
+      _displayHeadingInitialized = true;
+      _displayHeadingNotifier.value = normalizeDeg360(headingDeg);
+      return;
+    }
+    final current = _displayHeadingNotifier.value;
+    final delta = shortestAngleDelta(current, headingDeg);
+    // En véhicule : rotation un peu plus douce pour absorber le bruit du cap
+    // GPS (correction à chaque fix) sans à-coups.
+    final rate = _vehicleMode ? 10.0 : 14.0;
+    final t = 1.0 - math.exp(-dt * rate);
+    final next = normalizeDeg360(current + delta * t);
+    if ((next - current).abs() > 0.01) {
+      _displayHeadingNotifier.value = next;
+    }
+  }
+
+  /// Distance (m) maximale entre l'utilisateur et l'itinéraire pour extrapoler
+  /// la position LE LONG du tracé. Au-delà, l'utilisateur est hors route :
+  /// extrapolation en ligne droite classique (cap + vitesse).
+  static const double _kRouteFollowMaxDistanceMeters = 45.0;
+
+  /// Cible de position entre deux fixes GPS (voir [_onSmoothTick]).
+  LatLng _extrapolatedTarget({
+    required LatLng fix,
+    required double elapsedSinceFix,
+    required double headingDeg,
+  }) {
+    if (_userSpeed <= 1.5) return fix;
+    final route = _safeRoutePoints;
+    final alongAtFix = _routeAlongAtFixMeters;
+    final distanceAtFix = _routeDistanceAtFixMeters;
+    if (_isTracking &&
+        route != null &&
+        route.length >= 2 &&
+        alongAtFix != null &&
+        distanceAtFix != null &&
+        distanceAtFix <= _kRouteFollowMaxDistanceMeters) {
+      final along = extrapolateAlongRoute(
+        route: route,
+        cumulative: _routeCumulativeFor(route),
+        alongAtFixMeters: alongAtFix,
+        speedMps: _userSpeed,
+        elapsedSeconds: elapsedSinceFix,
+      );
+      if (along != null) return along;
+    }
+    return extrapolatePosition(
+      fix: fix,
+      speedMps: _userSpeed,
+      headingDeg: headingDeg,
+      elapsedSeconds: elapsedSinceFix,
+    );
+  }
+
+  /// Distances cumulées de [route] (cache invalidé dès que le tracé change).
+  List<double> _routeCumulativeFor(List<LatLng> route) {
+    final cached = _routeCumulative;
+    if (cached != null &&
+        identical(_routeCumulativeSource, route) &&
+        cached.length == route.length) {
+      return cached;
+    }
+    final cum = routeCumulativeDistances(route);
+    _routeCumulative = cum;
+    _routeCumulativeSource = route;
+    return cum;
+  }
+
+  /// Réinitialise l'état d'extrapolation le long du tracé (nouveau tracé ou
+  /// itinéraire supprimé).
+  void _resetRouteFollowState() {
+    _routeAlongAtFixMeters = null;
+    _routeDistanceAtFixMeters = null;
+    _routeCumulative = null;
+    _routeCumulativeSource = null;
   }
 
   // --------------------------------------------------------------------------
@@ -969,14 +1170,21 @@ class _MapScreenState extends State<MapScreen>
   Marker _buildUserMarker([LatLng? displayPosition]) {
     final pos = _userPosition!;
     final point = displayPosition ?? LatLng(pos.latitude, pos.longitude);
+    final showArrow = _shouldShowArrow;
+    final accuracy = pos.accuracy;
     return Marker(
       point: point,
       width: 56,
       height: 56,
-      child: UserHeadingMarker(
-        heading: _userHeading,
-        accuracy: pos.accuracy,
-        showArrow: _shouldShowArrow,
+      // Cap lissé mis à jour à chaque frame par le ticker : la flèche pivote
+      // en continu (plus de rotation par paliers d'un fix GPS à l'autre).
+      child: ValueListenableBuilder<double>(
+        valueListenable: _displayHeadingNotifier,
+        builder: (context, heading, _) => UserHeadingMarker(
+          heading: heading,
+          accuracy: accuracy,
+          showArrow: showArrow,
+        ),
       ),
     );
   }
@@ -1431,7 +1639,7 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  void _showNoDestinationError() {
+  void _showNoDestinationError({String? message}) {
     final s = AppLocale.instance.strings;
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -1447,7 +1655,7 @@ class _MapScreenState extends State<MapScreen>
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  s.mapNoDestinationError,
+                  message ?? s.mapNoDestinationError,
                   style: const TextStyle(color: Colors.white),
                 ),
               ),
@@ -1566,6 +1774,14 @@ class _MapScreenState extends State<MapScreen>
       maneuvers: _routeManeuvers,
     );
     if (target == null) return;
+    // Hystérésis : on ne remplace la cible que si elle s'écarte nettement de
+    // la précédente — évite un « pompage » du zoom (et des rechargements de
+    // tuiles) quand la cible oscille légèrement d'un fix à l'autre.
+    final previous = _navigationTargetZoom;
+    if (previous != null &&
+        (target.zoom - previous).abs() < kNavigationZoomTargetHysteresis) {
+      return;
+    }
     _navigationTargetZoom = target.zoom;
   }
 
@@ -1636,6 +1852,8 @@ class _MapScreenState extends State<MapScreen>
       _offRouteArmed = true;
       _offRouteSince = null;
       _offRouteConsecutiveFixes = 0;
+      _routeAlongAtFixMeters = null;
+      _routeDistanceAtFixMeters = null;
       return;
     }
 
@@ -1648,6 +1866,10 @@ class _MapScreenState extends State<MapScreen>
     final user = LatLng(p.latitude, p.longitude);
     final split = _splitRouteAtUser(user, route);
     _passedRoutePoints = split.passed;
+    // Ancre de l'extrapolation le long du tracé (ticker de suivi) : la
+    // progression et l'écart à la route sont issus du fix GPS brut.
+    _routeAlongAtFixMeters = split.alongMeters;
+    _routeDistanceAtFixMeters = split.distanceMeters;
 
     // ── Robustesse GPS ───────────────────────────────────────────────────
     // Un fix imprécis (perte de signal, tunnel, ville dense, reprise après
@@ -1684,10 +1906,27 @@ class _MapScreenState extends State<MapScreen>
               _offRouteConsecutiveFixes >= kOffRouteMinConsecutiveFixes;
       final cooldownOk = _lastOffRoutePromptAt == null ||
           now.difference(_lastOffRoutePromptAt!) >= _kOffRoutePromptCooldown;
-      if (_offRouteArmed && confirmed && cooldownOk && !_offRoutePromptActive) {
+      if (_offRouteArmed &&
+          confirmed &&
+          cooldownOk &&
+          !_offRoutePromptActive &&
+          !_routeRecalculating) {
         _offRouteArmed = false;
         _lastOffRoutePromptAt = now;
-        unawaited(_promptOffRoute());
+        if (_vehicleMode) {
+          // En voiture : le recalcul est AUTOMATIQUE dès que la sortie de
+          // trajet est confirmée (aucune action demandée au conducteur) ;
+          // le nouvel itinéraire recommandé est appliqué directement.
+          if (kDebugMode) {
+            debugPrint('[Navigation] hors itinéraire (voiture) → '
+                'recalcul automatique');
+          }
+          unawaited(_recalculateRouteFromCurrentPosition(
+            autoSelectRecommended: true,
+          ));
+        } else {
+          unawaited(_promptOffRoute());
+        }
       }
     } else {
       // Retour sur l'itinéraire : on réarme la détection et on réinitialise
@@ -1800,6 +2039,7 @@ class _MapScreenState extends State<MapScreen>
     _routeManeuvers = const [];
     _navigationTargetZoom = null;
     _activeRouteMode = null;
+    _resetRouteFollowState();
     _offRouteArmed = true;
     _offRouteSince = null;
     _offRouteConsecutiveFixes = 0;
@@ -2002,8 +2242,11 @@ class _MapScreenState extends State<MapScreen>
 
   /// Projette [user] sur la polyline [route] et renvoie :
   ///   - [passed] : sous-polyline déjà parcourue (départ → point projeté) ;
-  ///   - [distanceMeters] : distance de l'utilisateur au tracé.
-  ({List<LatLng> passed, double distanceMeters}) _splitRouteAtUser(
+  ///   - [distanceMeters] : distance de l'utilisateur au tracé ;
+  ///   - [alongMeters] : distance cumulée (m) du point projeté depuis le début
+  ///     du tracé (ancre de l'extrapolation le long de l'itinéraire).
+  ({List<LatLng> passed, double distanceMeters, double alongMeters})
+      _splitRouteAtUser(
     LatLng user,
     List<LatLng> route,
   ) {
@@ -2060,7 +2303,12 @@ class _MapScreenState extends State<MapScreen>
     }
     passed.add(proj);
 
-    return (passed: passed, distanceMeters: bestDist);
+    return (
+      passed: passed,
+      distanceMeters: bestDist,
+      alongMeters: _routeCumulativeFor(route)[bestSeg] +
+          const Distance().distance(a, proj),
+    );
   }
 
   /// Active/désactive le maintien d'écran allumé selon qu'une Route Safe est
@@ -2109,7 +2357,14 @@ class _MapScreenState extends State<MapScreen>
 
   /// Relance un calcul d'itinéraire vers la dernière destination mémorisée,
   /// depuis la position GPS actuelle.
-  Future<void> _recalculateRouteFromCurrentPosition() async {
+  ///
+  /// [autoSelectRecommended] : `true` pour le recalcul AUTOMATIQUE en voiture
+  /// (sortie de trajet confirmée) — l'itinéraire recommandé est alors appliqué
+  /// directement, sans feuille de sélection à valider.
+  Future<void> _recalculateRouteFromCurrentPosition({
+    bool autoSelectRecommended = false,
+  }) async {
+    if (_routeRecalculating) return;
     final dest = _routeDestination;
     if (dest == null) {
       await _triggerRouteSafe();
@@ -2120,45 +2375,41 @@ class _MapScreenState extends State<MapScreen>
         AppPreferencesStore.instance.value.lastTransportMode ??
         'pedestrian';
     _offRouteArmed = true;
-    await _computeAndShowRoute(
-      dest,
-      _routeDestinationLabel,
-      transportMode: mode,
-    );
-  }
-
-  /// Bouton « Itinéraire alternatif » : relance un calcul depuis la position
-  /// courante vers la destination active et rouvre la feuille de sélection
-  /// (itinéraire recommandé + « Voir les routes alternatives »).
-  ///
-  /// Toujours disponible pour que l'utilisateur puisse demander un nouvel
-  /// itinéraire s'il n'est pas satisfait de celui affiché. Sans destination
-  /// active, se comporte comme le bouton Route Safe (choix de destination).
-  Future<void> _requestAlternativeRoute() async {
-    if (_alternativeRouteLoading) return;
-    _alternativeRouteLoading = true;
+    _routeRecalculating = true;
     try {
-      final dest = _routeDestination;
-      if (dest == null) {
-        await _triggerRouteSafe();
-        return;
-      }
-      final mode = _activeRouteMode ??
-          AppPreferencesStore.instance.value.defaultTransportMode ??
-          AppPreferencesStore.instance.value.lastTransportMode ??
-          'pedestrian';
-      if (kDebugMode) {
-        debugPrint('[Navigation] itinéraire alternatif demandé '
-            '(mode=$mode, depuis la position courante)');
-      }
       await _computeAndShowRoute(
         dest,
         _routeDestinationLabel,
         transportMode: mode,
+        autoSelectRecommended: autoSelectRecommended,
       );
     } finally {
-      _alternativeRouteLoading = false;
+      _routeRecalculating = false;
     }
+  }
+
+  /// Calcule, à la demande (bouton « Voir les routes alternatives » de la
+  /// feuille de sélection), des itinéraires alternatifs réellement distincts
+  /// du tracé recommandé : la 2e route la moins longue, puis la 3e.
+  Future<List<RouteResult>> _loadAlternativeRoutes({
+    required LatLng start,
+    required LatLng end,
+    required List<RouteResult> existingRoutes,
+    required RoutingProfile profile,
+    required AvoidanceFilters filters,
+  }) async {
+    final result = await SafeRoutePlanner.instance.computeAlternatives(
+      start: start,
+      end: end,
+      existingRoutes: existingRoutes,
+      profile: profile,
+      filters: filters,
+    );
+    if (kDebugMode) {
+      debugPrint('[Navigation] alternatives → ${result.routes.length} '
+          'itinéraire(s) distinct(s) (source=${result.source})');
+    }
+    return result.routes;
   }
 
   // --------------------------------------------------------------------------
@@ -2170,6 +2421,7 @@ class _MapScreenState extends State<MapScreen>
     String destinationLabel, {
     bool isFailover = false,
     String? transportMode,
+    bool autoSelectRecommended = false,
   }) async {
     final s = AppLocale.instance.strings;
     final start = _userPosition != null
@@ -2249,11 +2501,32 @@ class _MapScreenState extends State<MapScreen>
     if (result.isNotEmpty) {
       final routes = result.routes;
       if (!mounted) return;
-      final selected = await RouteResultSheet.show(
-        context,
-        routes: routes,
-        warnings: result.warnings,
-      );
+      final RouteResult? selected;
+      if (autoSelectRecommended) {
+        // Recalcul automatique (voiture hors itinéraire) : l'itinéraire
+        // recommandé est appliqué directement, sans feuille de sélection.
+        selected = routes.first;
+      } else {
+        selected = await RouteResultSheet.show(
+          context,
+          routes: routes,
+          warnings: result.warnings,
+          // Alternatives calculées à la demande (JIT) depuis le dialogue
+          // d'aperçu. Quand le moteur a déjà fourni plusieurs tracés, la
+          // feuille les affiche directement ; sinon on force le calcul d'un
+          // tracé réellement différent (2e route la moins longue) en
+          // contournant l'itinéraire recommandé.
+          onRequestAlternatives: routes.length > 1
+              ? null
+              : () => _loadAlternativeRoutes(
+                    start: start,
+                    end: destination,
+                    existingRoutes: routes,
+                    profile: routingProfile,
+                    filters: filters,
+                  ),
+        );
+      }
 
       if (!mounted || selected == null) {
         if (mounted) {
@@ -2261,13 +2534,18 @@ class _MapScreenState extends State<MapScreen>
         }
         return;
       }
+      // Copie non-nulle (promotion de type utilisable dans les closures).
+      final RouteResult route = selected;
 
       // Le tracé est maintenant visible sur la carte.
       setState(() {
-        _safeRoutePoints = selected.points;
+        _safeRoutePoints = route.points;
         _passedRoutePoints = null;
         _restrictedSegments = const [];
       });
+      // Nouveau tracé : l'extrapolation le long de la route repart de zéro
+      // (progression reconstruite au prochain fix GPS).
+      _resetRouteFollowState();
       // Nouvelle navigation : réinitialise les garde-fous d'arrivée et
       // d'écart « hors itinéraire » (délai de grâce avant l'arrivée).
       _routeStartedAt = DateTime.now();
@@ -2279,27 +2557,57 @@ class _MapScreenState extends State<MapScreen>
       _lastOffRoutePromptAt = null;
       _activeRouteMode = chosenMode;
       _routeManeuvers = navigationManeuvers(
-        route: selected.points,
-        steps: selected.steps,
-        segments: selected.segments,
+        route: route.points,
+        steps: route.steps,
+        segments: route.segments,
       );
       _navigationTargetZoom = null;
-      _initTransitAlightMonitor(selected);
+      _initTransitAlightMonitor(route);
       _applyWakelock();
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      _fitRouteBounds(selected.points);
-      _applyRoadRestrictions(selected, routingProfile);
+      if (autoSelectRecommended) {
+        // Confirmation discrète du recalcul automatique (voiture).
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: StreetPhareTheme.surface,
+            duration: const Duration(seconds: 4),
+            behavior: SnackBarBehavior.floating,
+            content: Row(
+              children: [
+                Icon(Icons.alt_route,
+                    color: StreetPhareTheme.primary, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    s.routeRecalculated
+                        .replaceFirst('{distance}', route.distanceLabel)
+                        .replaceFirst('{duration}', route.durationLabel),
+                    style: TextStyle(color: StreetPhareTheme.textPrimary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+      _fitRouteBounds(route.points);
+      _applyRoadRestrictions(route, routingProfile);
       return;
     }
 
     // Aucun itinéraire routable (SPG / GraphHopper / OSRM) n'a pu être
     // calculé. On n'affiche JAMAIS de tracé « à vol d'oiseau » : une
     // alternative doit suivre la voirie réelle. On prévient donc
-    // l'utilisateur qu'aucun itinéraire n'est disponible.
+    // l'utilisateur qu'aucun itinéraire n'est disponible (message dédié :
+    // une destination existe bien, c'est le calcul qui a échoué).
+    if (kDebugMode) {
+      debugPrint('[Navigation] ❌ aucun itinéraire — '
+          'source=${result.source} warnings=${result.warnings}');
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
     }
-    _showNoDestinationError();
+    _showNoDestinationError(message: s.routeNotFound);
   }
 
   /// Convertit le mode de transport (String) en profil de routage.
@@ -3237,6 +3545,12 @@ class _MapScreenState extends State<MapScreen>
     final isMars = SkinController.instance.value == AppSkin.marsAttacks;
     for (final alert in _remoteAlerts) {
       if (!AlertVisibilityPolicy.isVisible(alert, now: now)) continue;
+      // Politique TTL métier (Phase 2) : un signalement obsolète (TTL de son
+      // type dépassé, ou fenêtre d'affichage « pending » écoulée) ne doit
+      // pas réapparaître sur la carte — même s'il est encore en base jusqu'à
+      // la prochaine purge, ou réinjecté par le backlog serveur.
+      if (!AlertTtlPolicy.isAlertAlive(alert, now: now)) continue;
+      if (AlertTtlPolicy.isPendingExpired(alert, now: now)) continue;
       final color = _alertColor(alert.type);
       final icon = _alertIcon(alert.type);
       final label = _alertLabel(alert.type);
@@ -3653,8 +3967,19 @@ class _MapScreenState extends State<MapScreen>
                                   }
                                 },
                                 onMapReady: () {
-                                  if (mounted) {
-                                    setState(() => _mapReady = true);
+                                  if (!mounted) return;
+                                  setState(() => _mapReady = true);
+                                  // Demande de centrage en attente (ex : app
+                                  // lancée par le tap d'une notification de
+                                  // signalement) : appliquée dès que la carte
+                                  // est prête.
+                                  final pending = _pendingMapFocus;
+                                  if (pending != null) {
+                                    _pendingMapFocus = null;
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                      if (mounted) _moveMapTo(pending);
+                                    });
                                   }
                                 },
                               ),
@@ -3775,12 +4100,16 @@ class _MapScreenState extends State<MapScreen>
                                     ),
                                   ),
                                 // ── Position GPS peu fiable : risque d'erreur ──
+                                // Placé SOUS les boutons street-medic / PANIC
+                                // (overlay en bas à gauche, bottom: 32) et À
+                                // DROITE du bouton d'information OpenStreetMap
+                                // (disque de 28 px + marge 8 px → x ∈ [8, 36]).
                                 if (_gpsUnreliable && _positionError == null)
                                   Align(
                                     alignment: Alignment.bottomLeft,
                                     child: Padding(
                                       padding: const EdgeInsets.only(
-                                          left: 12, bottom: 24),
+                                          left: 44, bottom: 6),
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 8, vertical: 4),
@@ -4112,6 +4441,7 @@ class _MapScreenState extends State<MapScreen>
                                           _routeManeuvers = const [];
                                           _navigationTargetZoom = null;
                                           _activeRouteMode = null;
+                                          _resetRouteFollowState();
                                           _offRouteArmed = true;
                                           _offRouteSince = null;
                                           _offRouteConsecutiveFixes = 0;
@@ -4131,20 +4461,6 @@ class _MapScreenState extends State<MapScreen>
                                 ],
                               ),
                             ),
-
-                            // ── Bouton « Itinéraire alternatif » ────────────────────
-                            // Toujours visible pendant un itinéraire : relance un
-                            // calcul depuis la position courante et rouvre la feuille
-                            // de sélection (recommandé + routes alternatives).
-                            if (_safeRoutePoints != null)
-                              Positioned(
-                                right: 80,
-                                bottom: 164,
-                                child: _AlternativeRouteButton(
-                                  label: s.mapAlternativeRoute,
-                                  onTap: _requestAlternativeRoute,
-                                ),
-                              ),
 
                             // ── Indicateur de destination actuelle ─────────────────
                             ValueListenableBuilder<AppPreferences>(
@@ -4219,14 +4535,6 @@ class _MapScreenState extends State<MapScreen>
                                     foregroundColor: StreetPhareTheme.primary,
                                     borderColor: StreetPhareTheme.primary,
                                     onPressed: () => _triggerRouteSafe(),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  _ActionFab(
-                                    icon: Icons.alt_route,
-                                    backgroundColor: StreetPhareTheme.surface,
-                                    foregroundColor: StreetPhareTheme.primary,
-                                    borderColor: StreetPhareTheme.primary,
-                                    onPressed: _requestAlternativeRoute,
                                   ),
                                   const SizedBox(height: 12),
                                   _ActionFab(
@@ -4820,58 +5128,6 @@ class _PlacementBanner extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Pastille « Itinéraire alternatif » affichée sur la carte pendant un
-/// itinéraire : relance un calcul depuis la position courante (feuille de
-/// sélection recommandé + alternatives).
-class _AlternativeRouteButton extends StatelessWidget {
-  const _AlternativeRouteButton({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      elevation: 4,
-      color: StreetPhareTheme.surface.withValues(alpha: 0.92),
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: StreetPhareTheme.primary.withValues(alpha: 0.5),
-              width: 1,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.alt_route,
-                size: 14,
-                color: StreetPhareTheme.primary,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  color: StreetPhareTheme.textPrimary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

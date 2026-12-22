@@ -25,13 +25,16 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.DeadObjectException
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
 import android.util.Log
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -82,6 +85,11 @@ class MainActivity : FlutterActivity() {
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         private const val TAG = "StreetPhareBLE"
+
+        /// Force la protection contre la capture d'écran (FLAG_SECURE) même
+        /// dans un build debug — pour tester le comportement sans compiler en
+        /// release. Laisser `false` : la protection n'est active qu'en prod.
+        private const val FORCE_SECURE_IN_DEBUG = false
 
         // Gère globalement les erreurs RxJava (flutter_reactive_ble / RxAndroidBle)
         // afin qu'une déconnexion BLE « non livrable » (UndeliverableException
@@ -530,6 +538,34 @@ class MainActivity : FlutterActivity() {
     // ═══════════════════════════════════════════════════════════════════════
     // Lifecycle
     // ═══════════════════════════════════════════════════════════════════════
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        applyScreenCaptureProtection()
+    }
+
+    /// Protection contre la lecture / capture de l'écran par une application
+    /// externe (assistants IA « screen-aware », MediaProjection, enregistreurs
+    /// d'écran, captures automatiques…) : `FLAG_SECURE` fait rendre un écran
+    /// noir à toute capture système et bloque les outils de capture/diffusion
+    /// de l'écran (y compris l'aperçu dans les « applications récentes »).
+    ///
+    /// Activé uniquement en PRODUCTION (build release : `FLAG_DEBUGGABLE`
+    /// absent de l'APK) afin de conserver les captures d'écran en
+    /// développement. Mettre [FORCE_SECURE_IN_DEBUG] à `true` pour tester la
+    /// protection dans un build debug.
+    ///
+    /// NB : la protection ne concerne pas l'accessibilité (TalkBack / mode
+    /// malvoyant) qui lit les sémantiques Flutter, pas une capture d'écran.
+    private fun applyScreenCaptureProtection() {
+        val debuggable =
+            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (debuggable && !FORCE_SECURE_IN_DEBUG) return
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+    }
 
     override fun onDestroy() {
         bridge?.dispose()

@@ -32,8 +32,11 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../core/models/alert_model.dart';
+import '../database/alert_ttl_policy.dart';
 import '../features/messaging/domain/models/hive_message.dart';
 import '../network/network_config.dart';
+import 'notification_dedup_store.dart';
 import 'notification_service.dart';
 
 /// Clés du stockage partagé entre l'isolate principal et le service.
@@ -52,10 +55,17 @@ class SurveillanceKeys {
 /// Notifieur utilisé par la surveillance (implémentation réelle :
 /// [NotificationService], injectable pour les tests).
 abstract class SurveillanceNotifier {
+  /// Affiche une notification de signalement.
+  ///
+  /// [latitude] / [longitude] : position du signalement (optionnelle) —
+  /// permet de centrer la carte sur le signalement quand l'utilisateur
+  /// touche la notification.
   Future<void> showAlert({
     required String title,
     required String body,
     required int id,
+    double? latitude,
+    double? longitude,
   });
 
   Future<void> showMessage(HiveMessage message);
@@ -80,9 +90,16 @@ class _NotificationServiceSurveillanceNotifier implements SurveillanceNotifier {
     required String title,
     required String body,
     required int id,
+    double? latitude,
+    double? longitude,
   }) =>
-      NotificationService.instance
-          .showAlertNotification(title: title, body: body, id: id);
+      NotificationService.instance.showAlertNotification(
+        title: title,
+        body: body,
+        id: id,
+        latitude: latitude,
+        longitude: longitude,
+      );
 
   @override
   Future<void> showMessage(HiveMessage message) async {
@@ -266,8 +283,17 @@ class BackgroundSurveillance {
       _seenAlertIds.addAll(
         await _readSeenIds(SurveillanceKeys.seenAlertIds),
       );
+      // Fusionne les identifiants déjà notifiés par l'isolate principal
+      // (stockés séparément) : un signalement notifié par l'app avant le
+      // redémarrage ne doit pas être re-notifié depuis le backlog rejoué.
+      _seenAlertIds.addAll(
+        await _readSeenIds(NotificationDedupKeys.alerts),
+      );
       _seenMessageIds.addAll(
         await _readSeenIds(SurveillanceKeys.seenMessageIds),
+      );
+      _seenMessageIds.addAll(
+        await _readSeenIds(NotificationDedupKeys.messages),
       );
     } catch (e) {
       if (kDebugMode) debugPrint('[BgSurveillance] loadState: $e');
@@ -569,6 +595,16 @@ class BackgroundSurveillance {
       return;
     }
 
+    // TTL métier (Phase 2) : un signalement obsolète selon la politique de
+    // l'application (10 min dangers mobiles, 1 min dangers statiques, 30 min
+    // pour un signalement en attente) ne doit JAMAIS déclencher de
+    // notification — en particulier lorsqu'il est rejoué depuis le backlog
+    // serveur (`welcome`) ou renvoyé par `/api/alerts/active`.
+    if (!isAlertAliveForNotification(json)) {
+      _remember(_seenAlertIds, id);
+      return;
+    }
+
     // Filtrage par rayon autour de la dernière position connue.
     final lat = _asDouble(json['lat'] ?? json['latitude']);
     final lng = _asDouble(json['lng'] ?? json['lon'] ?? json['longitude']);
@@ -591,9 +627,31 @@ class BackgroundSurveillance {
       title: 'Alerte StreetPhare',
       body: '$typeLabel signalé à proximité.',
       id: id.hashCode,
+      latitude: lat,
+      longitude: lng,
     );
     if (kDebugMode) {
       debugPrint('[BgSurveillance] alerte notifiée : $id ($typeLabel)');
+    }
+  }
+
+  /// Vrai si le signalement JSON est encore « vivant » selon la politique TTL
+  /// métier de l'application ([AlertTtlPolicy]) : 10 min pour les dangers
+  /// mobiles, 1 min pour les dangers statiques, et fenêtre d'affichage de
+  /// 30 min pour un signalement `pending`.
+  ///
+  /// Tolérant : retourne `true` si le JSON ne permet pas de construire une
+  /// alerte (on ne bloque pas une notification par excès de prudence).
+  @visibleForTesting
+  bool isAlertAliveForNotification(Map<String, dynamic> json) {
+    try {
+      final alert = Alert.fromJson(json);
+      final now = _now().toUtc();
+      if (!AlertTtlPolicy.isAlertAlive(alert, now: now)) return false;
+      if (AlertTtlPolicy.isPendingExpired(alert, now: now)) return false;
+      return true;
+    } catch (_) {
+      return true;
     }
   }
 

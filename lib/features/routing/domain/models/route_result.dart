@@ -493,6 +493,8 @@ class RouteResult {
 
   /// Copie de l'itinéraire avec des champs mis à jour.
   RouteResult copyWith({
+    String? id,
+    String? label,
     double? totalRiskScore,
     List<RestrictedSegment>? restrictedSegments,
     Duration? duration,
@@ -501,13 +503,13 @@ class RouteResult {
     List<RouteStep>? steps,
   }) {
     return RouteResult(
-      id: id,
+      id: id ?? this.id,
       points: points,
       totalDistanceMeters: totalDistanceMeters,
       totalRiskScore: totalRiskScore ?? this.totalRiskScore,
       pois: pois,
       duration: duration ?? this.duration,
-      label: label,
+      label: label ?? this.label,
       restrictedSegments: restrictedSegments ?? this.restrictedSegments,
       transitLegs: transitLegs ?? this.transitLegs,
       segments: segments ?? this.segments,

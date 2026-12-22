@@ -50,6 +50,7 @@ import 'services/background_monitor_guard.dart';
 import 'services/background_surveillance.dart';
 import 'services/connectivity_service.dart';
 import 'services/github_update_service.dart';
+import 'services/notification_dedup_store.dart';
 import 'services/notification_service.dart';
 import 'services/server_config_service.dart';
 import 'services/streetphare_foreground_task.dart';
@@ -140,6 +141,7 @@ void main() async {
     await Future.wait([
       ClientDebugLogger.instance.init(),
       NotificationService.instance.init(),
+      NotificationDedupStore.instance.load(),
       VersionCheckService.instance.init(),
       GithubUpdateService.instance.init(),
       TrustGroupService.instance.init(),
