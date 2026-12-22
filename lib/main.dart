@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:cryptography/cryptography.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalCupertinoLocalizations, GlobalMaterialLocalizations;
@@ -414,6 +415,18 @@ void _onIncomingThreadInvite() {
   if (invite == null) return;
   // One-shot : consomme l'invitation pour ne pas rejouer le dialogue.
   HiveMessagingService.instance.lastIncomingInvite.value = null;
+  // Le dialogue est poussé sur le Navigator : jamais pendant une phase de
+  // build/layout, sinon `setState() or markNeedsBuild() called during build`.
+  final binding = SchedulerBinding.instance;
+  if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+    binding.addPostFrameCallback((_) => _showThreadInviteDialog(invite));
+  } else {
+    _showThreadInviteDialog(invite);
+  }
+}
+
+/// Affiche effectivement le dialogue d'invitation à discuter.
+void _showThreadInviteDialog(IncomingThreadInvite invite) {
   final context = navigatorKey.currentContext;
   if (context != null && context.mounted) {
     unawaited(showThreadInviteDialog(context, invite));

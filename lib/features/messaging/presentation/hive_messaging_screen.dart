@@ -58,9 +58,18 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     HiveMessagingService.instance.start();
-    HiveMessagingService.instance.refreshFilter(
-      userPosition: widget.userPosition,
-    );
+    // Rafraîchissement différé après le premier frame : pendant la phase de
+    // build (construction de la page de la route par `_ModalScopeState`),
+    // notifier `HiveMessagingService` marquerait comme « dirty » le
+    // `ValueListenableBuilder<List<HiveMessage>>` d'un écran de messagerie
+    // déjà monté dans une autre route (ex. invitation à discuter →
+    // « Rejoindre ») → `setState() or markNeedsBuild() called during build`.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      HiveMessagingService.instance.refreshFilter(
+        userPosition: widget.userPosition,
+      );
+    });
     _startThreadTimer();
   }
 

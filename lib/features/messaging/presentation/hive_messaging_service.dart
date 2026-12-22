@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -108,6 +109,14 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
 
   /// Tous les messages reçus (avant filtrage), par ID.
   final Map<String, HiveMessage> _allMessages = {};
+
+  /// Dernière liste filtrée en attente de publication : utilisée lorsque la
+  /// notification doit être différée (le framework était en train de
+  /// construire/mettre en page le frame courant).
+  List<HiveMessage>? _pendingFiltered;
+
+  /// `true` si une publication différée après frame est déjà programmée.
+  bool _publishScheduled = false;
 
   /// Timer de purge automatique des messages expirés.
   Timer? _purgeTimer;
@@ -446,10 +455,16 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
 
   void _notifyThreadInvite(TempThread thread, String fromEphemeralId) {
     if (_isInForeground) {
-      lastIncomingInvite.value = IncomingThreadInvite(
-        thread: thread,
-        fromEphemeralId: fromEphemeralId,
-      );
+      // La mutation du notifieur déclenche l'affichage du dialogue
+      // d'invitation (`showDialog` → `Navigator.push`) : jamais pendant une
+      // phase de build, sinon `setState() or markNeedsBuild() called during
+      // build`.
+      _runOutsideBuild(() {
+        lastIncomingInvite.value = IncomingThreadInvite(
+          thread: thread,
+          fromEphemeralId: fromEphemeralId,
+        );
+      });
     } else {
       unawaited(NotificationService.instance.showAlertNotification(
         title: 'Discussion de groupe',
@@ -600,12 +615,82 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
     }).toList()
       ..sort((a, b) => b.sentAt.compareTo(a.sentAt)); // Plus récent en premier.
 
-    value = filtered;
+    _publishFiltered(filtered);
   }
 
   /// Rafraîchit la liste filtrée avec la position actuelle.
   void refreshFilter({LatLng? userPosition}) {
     _emitFiltered(userPosition: userPosition);
+  }
+
+  // --------------------------------------------------------------------------
+  // Publication sûre du ValueNotifier
+  // --------------------------------------------------------------------------
+
+  /// Publie [filtered] via le [ValueNotifier] sans jamais notifier pendant une
+  /// phase de build/layout du framework.
+  ///
+  /// Deux garde-fous :
+  ///   * aucun événement si la liste est identique à [value] (évite des
+  ///     rebuilds inutiles — ex. `refreshFilter()` appelé à l'ouverture d'un
+  ///     écran alors que le filtre n'a rien changé) ;
+  ///   * si le framework est en train de construire les widgets (ou de les
+  ///     mettre en page), la notification est différée après le frame courant.
+  ///     Sans cela, l'ouverture d'une route (`_ModalScopeState` construit la
+  ///     page dans un `Builder`) dont le `initState` rafraîchit le filtre
+  ///     marque comme « dirty » le `ValueListenableBuilder<List<HiveMessage>>`
+  ///     d'un écran de messagerie déjà monté dans une autre route → exception
+  ///     `setState() or markNeedsBuild() called during build`.
+  void _publishFiltered(List<HiveMessage> filtered) {
+    // Une publication différée est déjà en file : on mémorise la dernière
+    // liste calculée (elle remplace la précédente, plus récente).
+    if (_publishScheduled) {
+      _pendingFiltered = filtered;
+      return;
+    }
+    if (_sameMessages(value, filtered)) return;
+
+    if (_isInBuildPhase) {
+      _pendingFiltered = filtered;
+      _publishScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _publishScheduled = false;
+        final pending = _pendingFiltered;
+        _pendingFiltered = null;
+        if (pending != null) _publishFiltered(pending);
+      });
+      return;
+    }
+
+    value = filtered;
+  }
+
+  /// Exécute [fn] immédiatement, sauf si le framework est en train de
+  /// construire (ou de mettre en page) le frame courant : [fn] est alors
+  /// différée après le frame.
+  void _runOutsideBuild(VoidCallback fn) {
+    if (_isInBuildPhase) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => fn());
+    } else {
+      fn();
+    }
+  }
+
+  /// `true` lorsque le framework exécute la phase de build/layout/paint du
+  /// frame courant (`persistentCallbacks`).
+  bool get _isInBuildPhase =>
+      SchedulerBinding.instance.schedulerPhase ==
+      SchedulerPhase.persistentCallbacks;
+
+  /// `true` si [a] et [b] contiennent exactement les mêmes messages (même
+  /// ordre, mêmes instances : les messages en mémoire ne sont jamais mutés).
+  static bool _sameMessages(List<HiveMessage> a, List<HiveMessage> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
   }
 
   // --------------------------------------------------------------------------
