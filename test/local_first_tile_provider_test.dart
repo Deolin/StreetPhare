@@ -10,6 +10,8 @@
 // Vérifie aussi le layout du cache disque (`tileCacheFilePath`), qui doit
 // rester aligné avec le natif Android (`MapTileDownloadPlugin`).
 
+import 'dart:typed_data';
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_streetphare/features/map/local_first_tile_provider.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -122,6 +124,66 @@ void main() {
         tileCacheFilePath('/cache', a),
         isNot(equals(tileCacheFilePath('/cache', b))),
       );
+    });
+  });
+
+  group('cache mémoire LRU des tuiles', () {
+    late LocalFirstTileProvider provider;
+
+    setUp(() {
+      provider = LocalFirstTileProvider(
+        headers: <String, String>{'User-Agent': 'streetphare-test'},
+      );
+    });
+
+    tearDown(() => provider.dispose());
+
+    // Coordonnées uniques pour i ∈ [0, 512] (grille 64 × 9 à z = 12).
+    TileCoordinates tile(int i) => TileCoordinates(i % 64, i ~/ 64, 12);
+    Uint8List tileBytes(int i) => Uint8List.fromList(<int>[i & 0xFF]);
+
+    test('à saturation : seule la plus ancienne est évincée (pas de clear)',
+        () {
+      const int n = LocalFirstTileProvider.maxMemoryTiles;
+      for (var i = 0; i < n; i++) {
+        provider.debugPutMemoryTile(tile(i), tileBytes(i));
+      }
+      expect(provider.debugMemoryTileCount, n);
+
+      provider.debugPutMemoryTile(tile(n), tileBytes(n));
+
+      expect(provider.debugMemoryTileCount, n);
+      expect(provider.debugGetMemoryTile(tile(0)), isNull,
+          reason: 'la plus ancienne est évincée');
+      expect(provider.debugGetMemoryTile(tile(1)), isNotNull,
+          reason: 'pas de vidage complet du cache');
+      expect(provider.debugGetMemoryTile(tile(n)), isNotNull);
+    });
+
+    test('une lecture récente protège l\'entrée de l\'éviction (LRU)', () {
+      const int n = LocalFirstTileProvider.maxMemoryTiles;
+      for (var i = 0; i < n; i++) {
+        provider.debugPutMemoryTile(tile(i), tileBytes(i));
+      }
+
+      // « Touche » la plus ancienne : elle devient la plus récemment utilisée.
+      expect(provider.debugGetMemoryTile(tile(0)), isNotNull);
+
+      provider.debugPutMemoryTile(tile(n), tileBytes(n));
+
+      expect(provider.debugGetMemoryTile(tile(0)), isNotNull,
+          reason: 'entrée relue récemment → protégée de l\'éviction');
+      expect(provider.debugGetMemoryTile(tile(1)), isNull,
+          reason: 'désormais la plus ancienne → évincée');
+      expect(provider.debugMemoryTileCount, n);
+    });
+
+    test('re-put d\'une tuile existante : pas de doublon', () {
+      provider.debugPutMemoryTile(tile(7), tileBytes(1));
+      provider.debugPutMemoryTile(tile(7), tileBytes(2));
+
+      expect(provider.debugMemoryTileCount, 1);
+      expect(provider.debugGetMemoryTile(tile(7)), equals(tileBytes(2)));
     });
   });
 }

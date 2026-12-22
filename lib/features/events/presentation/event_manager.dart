@@ -8,8 +8,9 @@
 //   3. Charger un événement par code d'invitation (fixtures locales).
 //   4. Charger un événement depuis un JSON QR Code scanné.
 //   5. Gérer la sélection de l'événement "actif" (index).
-//   6. Ticker 1 s pour mettre à jour les countdowns et la logique
-//      d'étapes éphémères (juste-à-temps).
+//   6. Ticker 1 s exposé via [EventManager.tick] pour les countdowns et la
+//      logique d'étapes éphémères (juste-à-temps) — SANS notifier la liste
+//      `value` (sinon toute la carte était reconstruite chaque seconde).
 
 import 'dart:async';
 import 'dart:convert';
@@ -36,6 +37,18 @@ class EventManager extends ValueNotifier<List<EventModel>> {
   Timer? _ticker;
   int _activeIndex = 0;
 
+  /// Tick temporel (1 Hz) destiné UNIQUEMENT aux widgets qui affichent des
+  /// valeurs dépendant de l'heure (countdowns, étape active, etc.).
+  ///
+  /// ⚠️ Dissocié de `EventManager` lui-même (ValueNotifier de la liste
+  /// `value`) : celui-ci ne notifie plus qu'aux changements de DONNÉES
+  /// (chargement, suppression, sélection). Avant, le ticker 1 s appelait
+  /// `notifyListeners()` et reconstruisait chaque seconde tous les
+  /// consommateurs — en particulier la carte complète
+  /// (`ValueListenableBuilder<List<EventModel>>` → Scaffold + FlutterMap).
+  final ValueNotifier<int> tick = ValueNotifier<int>(0);
+  int _tickCounter = 0;
+
   // --------------------------------------------------------------------------
   // Accès rapide
   // --------------------------------------------------------------------------
@@ -54,19 +67,18 @@ class EventManager extends ValueNotifier<List<EventModel>> {
   // Cycle de vie
   // --------------------------------------------------------------------------
 
-  /// Démarre le ticker qui force un rebuild toutes les secondes pour les
-  /// countdowns et la logique d'étapes éphémères.
+  /// Démarre le ticker 1 s (countdowns / logique d'étapes éphémères).
+  ///
+  /// Le tick ne notifie que [tick] — **jamais** les écouteurs de `value`.
   void start() {
     if (_ticker != null) return;
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (value.isNotEmpty) {
-        // Différé après le frame : `notifyListeners()` déclenchait une
-        // reconstruction COMPLÈTE de la carte chaque seconde (le Stack + ses
-        // enfants positionnés) → crash « RenderBox was not laid out /
-        // !_debugDoingThisLayout » (layout réentrant).
-        SchedulerBinding.instance
-            .addPostFrameCallback((_) => notifyListeners());
-      }
+      if (value.isEmpty) return;
+      // Différé après le frame : évite toute notification pendant une phase
+      // de layout (cf. crash historique « RenderBox was not laid out »).
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        tick.value = ++_tickCounter;
+      });
     });
   }
 
@@ -457,6 +469,7 @@ class EventManager extends ValueNotifier<List<EventModel>> {
   @override
   void dispose() {
     stop();
+    tick.dispose();
     super.dispose();
   }
 }

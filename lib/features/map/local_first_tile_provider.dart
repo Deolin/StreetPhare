@@ -14,6 +14,7 @@
 // (voir [onTileRateLimited]) au lieu de contourner la limite.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -55,8 +56,15 @@ class LocalFirstTileProvider extends TileProvider {
 
   /// Cache mémoire de session : évite de relire le disque (ou le réseau) à
   /// chaque mouvement de carte. Borné pour ne pas croître indéfiniment.
-  static const int _maxMemoryTiles = 512;
-  final Map<String, Uint8List> _memoryTiles = <String, Uint8List>{};
+  ///
+  /// Politique d'éviction **LRU** : l'ordre d'insertion de la
+  /// [LinkedHashMap] sert d'ordre d'utilisation (une tuile relue est déplacée
+  /// en fin de table) et seule la plus ancienne entrée est retirée à
+  /// saturation — auparavant un `clear()` vidait TOUT le cache, provoquant
+  /// un « thrashing » (relectures disque/réseau) dès le 513ᵉ tile.
+  static const int maxMemoryTiles = 512;
+  final LinkedHashMap<String, Uint8List> _memoryTiles =
+      LinkedHashMap<String, Uint8List>();
 
   /// Chemin du répertoire de cache PERSISTANT, résolu UNE SEULE fois (future
   /// mémoïsé : les premières tuiles se chargent en parallèle et ne doivent pas
@@ -66,12 +74,26 @@ class LocalFirstTileProvider extends TileProvider {
   /// Dossiers de cache disque `z/x` déjà créés (évite un `create()` par tuile).
   final Set<String> _createdTileDirs = <String>{};
 
-  Uint8List? _memoryGet(TileCoordinates c) =>
-      _memoryTiles['${c.z}/${c.x}/${c.y}'];
+  static String _memoryKey(TileCoordinates c) => '${c.z}/${c.x}/${c.y}';
+
+  Uint8List? _memoryGet(TileCoordinates c) {
+    final String key = _memoryKey(c);
+    final Uint8List? bytes = _memoryTiles.remove(key);
+    if (bytes == null) return null;
+    // Remise en fin de table = « utilisée récemment » (LRU).
+    _memoryTiles[key] = bytes;
+    return bytes;
+  }
 
   void _memoryPut(TileCoordinates c, Uint8List bytes) {
-    if (_memoryTiles.length >= _maxMemoryTiles) _memoryTiles.clear();
-    _memoryTiles['${c.z}/${c.x}/${c.y}'] = bytes;
+    final String key = _memoryKey(c);
+    // Nouvelle tuile ou mise à jour : on la place en fin de table (MRU).
+    _memoryTiles.remove(key);
+    _memoryTiles[key] = bytes;
+    // Évince uniquement la plus ancienne tant que la capacité est dépassée.
+    while (_memoryTiles.length > maxMemoryTiles) {
+      _memoryTiles.remove(_memoryTiles.keys.first);
+    }
   }
 
   Future<String?> _tileCacheDirPath() {
@@ -105,9 +127,24 @@ class LocalFirstTileProvider extends TileProvider {
   @override
   void dispose() {
     _createdTileDirs.clear();
+    _memoryTiles.clear();
     _httpClient.close();
     super.dispose();
   }
+
+  // --------------------------------------------------------------------------
+  // Hooks @visibleForTesting
+  // --------------------------------------------------------------------------
+
+  @visibleForTesting
+  void debugPutMemoryTile(TileCoordinates c, Uint8List bytes) =>
+      _memoryPut(c, bytes);
+
+  @visibleForTesting
+  Uint8List? debugGetMemoryTile(TileCoordinates c) => _memoryGet(c);
+
+  @visibleForTesting
+  int get debugMemoryTileCount => _memoryTiles.length;
 
   void _notifyRateLimit(Duration? waitFor) {
     final DateTime now = DateTime.now();

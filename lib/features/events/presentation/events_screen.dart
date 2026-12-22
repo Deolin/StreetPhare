@@ -222,9 +222,16 @@ class _EventsScreenState extends State<EventsScreen> {
               ),
             ),
             body: MarsBackground(
-              child: ValueListenableBuilder<List<EventModel>>(
-                valueListenable: EventManager.instance,
-                builder: (context, events, _) {
+              // Écoute les DONNÉES (EventManager) ET le tick temporel (1 Hz) :
+              // cet écran affiche des countdowns / l'étape active, contrairement
+              // à la carte qui ne réagit plus qu'aux vrais changements.
+              child: ListenableBuilder(
+                listenable: Listenable.merge(<Listenable>[
+                  EventManager.instance,
+                  EventManager.instance.tick,
+                ]),
+                builder: (context, _) {
+                  final events = EventManager.instance.value;
                   return ListView(
                     padding: const EdgeInsets.all(12),
                     children: [

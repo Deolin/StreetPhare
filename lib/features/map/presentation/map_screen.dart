@@ -471,6 +471,12 @@ class _MapScreenState extends State<MapScreen>
     if (pendingFocus != null) {
       _applyMapFocus(pendingFocus);
     }
+
+    // Tick temporel des événements (1 Hz) : la carte n'est reconstruite que
+    // si une donnée temporelle affichée change réellement (tracé devenu
+    // visible, étape active franchie) — plus de rebuild complet chaque
+    // seconde (cf. `EventManager.tick`).
+    EventManager.instance.tick.addListener(_onEventsTick);
   }
 
   /// Réagit à une demande de centrage de la carte émise depuis l'extérieur
@@ -571,6 +577,7 @@ class _MapScreenState extends State<MapScreen>
     StreetMedicService.instance.medicNavigationTarget
         .removeListener(_onMedicNavigationTarget);
     MapFocusService.instance.request.removeListener(_onMapFocusRequested);
+    EventManager.instance.tick.removeListener(_onEventsTick);
     _tileProvider.dispose();
     _mapController.dispose();
     super.dispose();
@@ -3559,9 +3566,15 @@ class _MapScreenState extends State<MapScreen>
   /// Un point n'apparaît que s'il est `active` (validé par consensus),
   /// ce qui inclut les alertes simulées injectées côté admin.
   List<Marker> _buildAlertMarkers() {
-    final markers = <Marker>[];
     final now = DateTime.now().toUtc();
     final isMars = SkinController.instance.value == AppSkin.marsAttacks;
+    // Mémoïsation : la liste ne change qu'avec les alertes, le skin ou la
+    // seconde courante (les filtres TTL/visibilité dépendent de l'heure).
+    final key = '${identityHashCode(_remoteAlerts)}|$isMars|'
+        '${now.millisecondsSinceEpoch ~/ 1000}';
+    if (key == _alertMarkersKey) return _cachedAlertMarkers;
+
+    final markers = <Marker>[];
     for (final alert in _remoteAlerts) {
       if (!AlertVisibilityPolicy.isVisible(alert, now: now)) continue;
       // Politique TTL métier (Phase 2) : un signalement obsolète (TTL de son
@@ -3607,6 +3620,8 @@ class _MapScreenState extends State<MapScreen>
         ),
       ));
     }
+    _alertMarkersKey = key;
+    _cachedAlertMarkers = markers;
     return markers;
   }
 
@@ -3614,12 +3629,43 @@ class _MapScreenState extends State<MapScreen>
   /// Seules les positions des IDs présents dans la liste de confiance sont
   /// affichées — aucune autre carte ne reçoit ces positions.
   List<Marker> _buildTrustFriendMarkers() {
-    final markers = <Marker>[];
     final positions = TrustGroupService.instance.positions.value;
-    if (positions.isEmpty) return markers;
+    if (positions.isEmpty) {
+      _trustMarkersKey = null;
+      _cachedTrustMarkers = const [];
+      return const <Marker>[];
+    }
 
+    final members = TrustGroupService.instance.members.value;
+
+    // Signature : entrées affichées (ID + position + fraîcheur) et alias.
+    // `isStale` dépend de l'heure → recalculé ici à chaque appel.
+    final sb = StringBuffer();
+    for (final m in members) {
+      sb
+        ..write(m.fixedId)
+        ..write('=')
+        ..write(m.displayName)
+        ..write(',');
+    }
+    sb.write('#');
+    for (final p in positions.values) {
+      sb
+        ..write(p.fixedId)
+        ..write(':')
+        ..write(p.point.latitude)
+        ..write(':')
+        ..write(p.point.longitude)
+        ..write(':')
+        ..write(p.isStale ? 'S' : 'F')
+        ..write(',');
+    }
+    final key = sb.toString();
+    if (key == _trustMarkersKey) return _cachedTrustMarkers;
+
+    final markers = <Marker>[];
     final aliasByFid = <String, String>{};
-    for (final m in TrustGroupService.instance.members.value) {
+    for (final m in members) {
       // Nom affiché : alias local → pseudo partagé → « Ami ».
       aliasByFid[m.fixedId] = m.displayName;
     }
@@ -3659,17 +3705,50 @@ class _MapScreenState extends State<MapScreen>
         ),
       ));
     }
+    _trustMarkersKey = key;
+    _cachedTrustMarkers = markers;
     return markers;
   }
 
   /// Construit les marqueurs des street-medics actifs (croix blanche sur
   /// fond rouge). Distinct en « mode alerté » quand le medic est en mission.
   List<Marker> _buildStreetMedicMarkers() {
-    final markers = <Marker>[];
     final service = StreetMedicService.instance;
     final alertedMedicId = (service.myCall != null && service.myCall!.isActive)
         ? service.myCall!.medicId
         : service.activeMission?.medicId;
+    final activeMission = service.activeMission;
+
+    // Signature : medics actifs (ID/position/fraîcheur), medic alerté et
+    // mission en cours (blessé). `stale` dépend de l'heure → recalculé ici.
+    final sb = StringBuffer();
+    sb
+      ..write(alertedMedicId ?? '-')
+      ..write('#');
+    for (final sm in service.activeStreetmedics.value) {
+      sb
+        ..write(sm.userId)
+        ..write(':')
+        ..write(sm.latitude)
+        ..write(':')
+        ..write(sm.longitude)
+        ..write(':')
+        ..write(sm.stale ? 'S' : 'F')
+        ..write(',');
+    }
+    if (activeMission != null && activeMission.isActive) {
+      sb
+        ..write('#')
+        ..write(activeMission.medicId)
+        ..write(':')
+        ..write(activeMission.injuredLatitude)
+        ..write(':')
+        ..write(activeMission.injuredLongitude);
+    }
+    final key = sb.toString();
+    if (key == _medicMarkersKey) return _cachedMedicMarkers;
+
+    final markers = <Marker>[];
     for (final sm in service.activeStreetmedics.value) {
       if (sm.latitude == null || sm.longitude == null || sm.stale) continue;
       markers.add(Marker(
@@ -3686,7 +3765,6 @@ class _MapScreenState extends State<MapScreen>
       ));
     }
     // Marqueur du blessé (visible par le medic en intervention uniquement).
-    final activeMission = service.activeMission;
     if (activeMission != null && activeMission.isActive) {
       markers.add(Marker(
         point: LatLng(
@@ -3709,6 +3787,8 @@ class _MapScreenState extends State<MapScreen>
         ),
       ));
     }
+    _medicMarkersKey = key;
+    _cachedMedicMarkers = markers;
     return markers;
   }
 
@@ -3732,17 +3812,131 @@ class _MapScreenState extends State<MapScreen>
   }
 
   // --------------------------------------------------------------------------
-  // Couches événements
+  // Couches événements (mémoïsées) + tick temporel
   // --------------------------------------------------------------------------
 
+  /// Cache de la géométrie des événements (cf. [_buildEventLayers]).
+  String? _eventGeometrySignature;
+  List<Polyline> _cachedEventPolylines = const [];
+  List<Marker> _cachedEventMarkers = const [];
+
+  /// Caches des marqueurs mémoïsés (alertes / amis / street-medics).
+  String? _alertMarkersKey;
+  List<Marker> _cachedAlertMarkers = const [];
+  String? _trustMarkersKey;
+  List<Marker> _cachedTrustMarkers = const [];
+  String? _medicMarkersKey;
+  List<Marker> _cachedMedicMarkers = const [];
+
+  /// Tick temporel des événements (1 Hz) : la carte n'est reconstruite que si
+  /// une donnée temporelle affichée change réellement (tracé devenu visible,
+  /// étape active franchie) — et non plus à chaque seconde.
+  void _onEventsTick() {
+    if (!mounted) return;
+    final events = EventManager.instance.value;
+    if (events.isEmpty) return;
+    final signature = _computeEventGeometrySignature(
+      events,
+      DateTime.now().toUtc(),
+    );
+    if (signature == _eventGeometrySignature) return;
+    // Mémorisé pour ne pas empiler plusieurs setState avant le prochain build
+    // (la signature définitive est recalculée dans `_buildEventLayers`).
+    _eventGeometrySignature = signature;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// Signature peu coûteuse des couches événements : langue + code + instance
+  /// + visibilité du tracé + étape active (qui dépend de l'heure ET de la
+  /// position GPS de l'utilisateur).
+  String _computeEventGeometrySignature(
+    List<EventModel> events,
+    DateTime now, [
+    LatLng? userLatLng,
+  ]) {
+    final LatLng? userPos = userLatLng ??
+        (_userPosition != null
+            ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
+            : null);
+    final sb = StringBuffer()
+      ..write(AppLocale.instance.value.code)
+      ..write('#');
+    for (final e in events) {
+      final visible = e.isRouteVisible(now);
+      sb
+        ..write(e.code)
+        ..write('|')
+        ..write(identityHashCode(e))
+        ..write('|')
+        ..write(visible ? '1' : '0')
+        ..write('|')
+        ..write(visible && e.waypoints.isNotEmpty
+            ? e.activeStepIndex(now: now, userPos: userPos)
+            : -1)
+        ..write(';');
+    }
+    return sb.toString();
+  }
+
+  /// Couches complètes de la carte : géométrie des événements (mémoïsée) +
+  /// marqueurs utilisateur / signalement local / alertes / street-medics /
+  /// amis de confiance (chacun mémoïsé par sa propre clé).
   _EventLayers _buildEventLayers(List<EventModel> events) {
     final s = AppLocale.instance.strings;
-    final polylines = <Polyline>[];
-    final markers = <Marker>[];
     final now = DateTime.now().toUtc();
     final userLatLng = _userPosition != null
         ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
         : null;
+
+    // 1) Géométrie des événements (tracés + marqueurs) : partie coûteuse
+    //    (décodage GeoJSON des tracés, recherche des segments, marqueurs
+    //    détaillés) → mémoïsée tant que sa signature ne change pas.
+    final signature = _computeEventGeometrySignature(events, now, userLatLng);
+    if (signature != _eventGeometrySignature) {
+      final built = _buildEventGeometryLayers(events, now, userLatLng, s);
+      _cachedEventPolylines = built.polylines;
+      _cachedEventMarkers = built.markers;
+      _eventGeometrySignature = signature;
+    }
+
+    final polylines = <Polyline>[..._cachedEventPolylines];
+    final markers = <Marker>[..._cachedEventMarkers];
+
+    if (_userPointMarker != null) {
+      markers.add(Marker(
+        point: _userPointMarker!,
+        rotate: true,
+        width: 44,
+        height: 44,
+        child: const _UserPointMarker(),
+      ));
+    }
+
+    // Marqueur local de signalement immédiat.
+    final localMarker = _buildLocalReportMarker();
+    if (localMarker != null) markers.add(localMarker);
+
+    // Marqueurs des alertes réseau (signalements validés / simulés).
+    markers.addAll(_buildAlertMarkers());
+    markers.addAll(_buildStreetMedicMarkers());
+    markers.addAll(_buildTrustFriendMarkers());
+
+    return _EventLayers(polylines: polylines, markers: markers);
+  }
+
+  /// Construit la géométrie propre aux événements (tracés, étapes, POI,
+  /// sorties, zones). Appelée uniquement quand la signature change
+  /// (cf. [_buildEventLayers]).
+  _EventLayers _buildEventGeometryLayers(
+    List<EventModel> events,
+    DateTime now,
+    LatLng? userLatLng,
+    AppStrings s,
+  ) {
+    final polylines = <Polyline>[];
+    final markers = <Marker>[];
 
     for (int i = 0; i < events.length; i++) {
       final event = events[i];
@@ -3898,25 +4092,6 @@ class _MapScreenState extends State<MapScreen>
       }
     }
 
-    if (_userPointMarker != null) {
-      markers.add(Marker(
-        point: _userPointMarker!,
-        rotate: true,
-        width: 44,
-        height: 44,
-        child: const _UserPointMarker(),
-      ));
-    }
-
-    // Marqueur local de signalement immédiat.
-    final localMarker = _buildLocalReportMarker();
-    if (localMarker != null) markers.add(localMarker);
-
-    // Marqueurs des alertes réseau (signalements validés / simulés).
-    markers.addAll(_buildAlertMarkers());
-    markers.addAll(_buildStreetMedicMarkers());
-    markers.addAll(_buildTrustFriendMarkers());
-
     return _EventLayers(polylines: polylines, markers: markers);
   }
 
@@ -3943,9 +4118,6 @@ class _MapScreenState extends State<MapScreen>
                   valueListenable: EventManager.instance,
                   builder: (context, events, _) {
                     final layers = _buildEventLayers(events);
-                    final hasMarkers = layers.markers.isNotEmpty ||
-                        _userPosition != null ||
-                        _placementPoint != null;
 
                     // ── SafeArea global pour Android 15+ (Edge-to-Edge) ──
                     // Android 15 impose le mode Edge-to-Edge par défaut :
@@ -3959,211 +4131,229 @@ class _MapScreenState extends State<MapScreen>
                         child: Stack(
                           children: [
                             // ── Carte ──────────────────────────────────────────────
-                            FlutterMap(
-                              mapController: _mapController,
-                              options: MapOptions(
-                                initialCenter: _defaultCenter,
-                                initialZoom: _defaultZoom,
-                                minZoom: 3,
-                                maxZoom: 19,
-                                interactionOptions: InteractionOptions(
-                                  flags: _draggingPlacement
-                                      ? InteractiveFlag.none
-                                      : InteractiveFlag.all,
-                                ),
-                                onLongPress: _onMapLongPress,
-                                onPositionChanged: (camera, hasGesture) {
-                                  // Désactive le suivi auto ET l'orientation
-                                  // dès que l'utilisateur déplace la carte
-                                  // à la main.
-                                  if (hasGesture &&
-                                      (_followUser || _followHeading)) {
-                                    setState(() {
-                                      _followUser = false;
-                                      _followHeading = false;
-                                    });
-                                    _stopSmoothTickerIfIdle();
-                                  }
-                                },
-                                onMapReady: () {
-                                  if (!mounted) return;
-                                  setState(() => _mapReady = true);
-                                  // Demande de centrage en attente (ex : app
-                                  // lancée par le tap d'une notification de
-                                  // signalement) : appliquée dès que la carte
-                                  // est prête.
-                                  final pending = _pendingMapFocus;
-                                  if (pending != null) {
-                                    _pendingMapFocus = null;
-                                    WidgetsBinding.instance
-                                        .addPostFrameCallback((_) {
-                                      if (mounted) _moveMapTo(pending);
-                                    });
-                                  }
-                                },
-                              ),
-                              children: [
-                                TileLayer(
-                                  key: ValueKey('tiles_$isDark'),
-                                  urlTemplate: tileUrl,
-                                  fallbackUrl: kStreetPhareOsmTileUrlTemplate,
-                                  userAgentPackageName: 'com.streetphare.app',
-                                  tileProvider: _tileProvider,
-                                  maxNativeZoom: 19,
-                                  errorTileCallback: (tile, error, stackTrace) {
-                                    if (kDebugMode) {
-                                      debugPrint(
-                                          '[MapScreen] tuile en échec: $error');
+                            // RepaintBoundary : isole les repeints de la carte
+                            // (tuiles, tracés, marqueurs — caméra animée à
+                            // ~60 fps en navigation) des overlays (FABs,
+                            // badges, barre supérieure) et inversement.
+                            RepaintBoundary(
+                              child: FlutterMap(
+                                mapController: _mapController,
+                                options: MapOptions(
+                                  initialCenter: _defaultCenter,
+                                  initialZoom: _defaultZoom,
+                                  minZoom: 3,
+                                  maxZoom: 19,
+                                  interactionOptions: InteractionOptions(
+                                    flags: _draggingPlacement
+                                        ? InteractiveFlag.none
+                                        : InteractiveFlag.all,
+                                  ),
+                                  onLongPress: _onMapLongPress,
+                                  onPositionChanged: (camera, hasGesture) {
+                                    // Désactive le suivi auto ET l'orientation
+                                    // dès que l'utilisateur déplace la carte
+                                    // à la main.
+                                    if (hasGesture &&
+                                        (_followUser || _followHeading)) {
+                                      setState(() {
+                                        _followUser = false;
+                                        _followHeading = false;
+                                      });
+                                      _stopSmoothTickerIfIdle();
                                     }
                                   },
-                                  tileBuilder:
-                                      isDark ? darkModeTileBuilder : null,
-                                  tileDisplay: const TileDisplay.fadeIn(
-                                    duration: Duration(milliseconds: 350),
-                                  ),
+                                  onMapReady: () {
+                                    if (!mounted) return;
+                                    setState(() => _mapReady = true);
+                                    // Demande de centrage en attente (ex : app
+                                    // lancée par le tap d'une notification de
+                                    // signalement) : appliquée dès que la carte
+                                    // est prête.
+                                    final pending = _pendingMapFocus;
+                                    if (pending != null) {
+                                      _pendingMapFocus = null;
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                        if (mounted) _moveMapTo(pending);
+                                      });
+                                    }
+                                  },
                                 ),
-                                // ── Zone de signalement autorisée ─────────────
-                                // Pendant le placement d'un signalement, un
-                                // cercle discret autour de l'utilisateur
-                                // matérialise la distance maximale autorisée
-                                // (50 m). Déclaré avant les routes et les
-                                // marqueurs pour ne jamais les masquer.
-                                if (_pendingReportType != null &&
-                                    _placementPoint != null &&
-                                    _userPosition != null)
-                                  CircleLayer(
-                                      circles: _buildReportZoneCircles()),
-                                // ── ORDRE DES COUCHES IMPORTANT ─────────────
-                                // La « Route Safe » doit TOUJOURS être déclarée
-                                // APRÈS les polylignes d'événements pour être
-                                // rendue au-dessus de celles-ci.
-                                if (layers.polylines.isNotEmpty)
-                                  PolylineLayer(polylines: layers.polylines),
-                                if (_safeRoutePoints != null &&
-                                    _safeRoutePoints!.length >= 2)
-                                  SafeRouteLayer(
-                                      routePoints: _safeRoutePoints!,
-                                      passedPoints: _passedRoutePoints),
-                                if (_restrictedSegments.isNotEmpty)
-                                  RestrictedSegmentLayer(
-                                      segments: _restrictedSegments),
-                                if (hasMarkers)
-                                  // Position lissée/extrapolée du marqueur
-                                  // utilisateur (mise à jour par le ticker via
-                                  // ValueNotifier, sans rebuild de l'écran).
-                                  ValueListenableBuilder<LatLng?>(
-                                    valueListenable: _displayPositionNotifier,
-                                    builder: (context, displayPos, _) =>
-                                        MarkerLayer(
+                                children: [
+                                  TileLayer(
+                                    key: ValueKey('tiles_$isDark'),
+                                    urlTemplate: tileUrl,
+                                    fallbackUrl: kStreetPhareOsmTileUrlTemplate,
+                                    userAgentPackageName: 'com.streetphare.app',
+                                    tileProvider: _tileProvider,
+                                    maxNativeZoom: 19,
+                                    errorTileCallback:
+                                        (tile, error, stackTrace) {
+                                      if (kDebugMode) {
+                                        debugPrint(
+                                            '[MapScreen] tuile en échec: $error');
+                                      }
+                                    },
+                                    tileBuilder:
+                                        isDark ? darkModeTileBuilder : null,
+                                    tileDisplay: const TileDisplay.fadeIn(
+                                      duration: Duration(milliseconds: 350),
+                                    ),
+                                  ),
+                                  // ── Zone de signalement autorisée ─────────────
+                                  // Pendant le placement d'un signalement, un
+                                  // cercle discret autour de l'utilisateur
+                                  // matérialise la distance maximale autorisée
+                                  // (50 m). Déclaré avant les routes et les
+                                  // marqueurs pour ne jamais les masquer.
+                                  if (_pendingReportType != null &&
+                                      _placementPoint != null &&
+                                      _userPosition != null)
+                                    CircleLayer(
+                                        circles: _buildReportZoneCircles()),
+                                  // ── ORDRE DES COUCHES IMPORTANT ─────────────
+                                  // La « Route Safe » doit TOUJOURS être déclarée
+                                  // APRÈS les polylignes d'événements pour être
+                                  // rendue au-dessus de celles-ci.
+                                  if (layers.polylines.isNotEmpty)
+                                    PolylineLayer(polylines: layers.polylines),
+                                  if (_safeRoutePoints != null &&
+                                      _safeRoutePoints!.length >= 2)
+                                    SafeRouteLayer(
+                                        routePoints: _safeRoutePoints!,
+                                        passedPoints: _passedRoutePoints),
+                                  if (_restrictedSegments.isNotEmpty)
+                                    RestrictedSegmentLayer(
+                                        segments: _restrictedSegments),
+                                  // Marqueur utilisateur : position lissée /
+                                  // extrapolée mise à jour par le ticker via
+                                  // ValueNotifier. Ce ValueListenableBuilder ne
+                                  // reconstruit QUE ce petit MarkerLayer (et non
+                                  // toute la liste des marqueurs) à chaque frame
+                                  // du suivi (~60 fps en navigation).
+                                  if (_userPosition != null)
+                                    ValueListenableBuilder<LatLng?>(
+                                      valueListenable: _displayPositionNotifier,
+                                      builder: (context, displayPos, _) =>
+                                          MarkerLayer(
+                                        markers: [_buildUserMarker(displayPos)],
+                                      ),
+                                    ),
+                                  // Autres marqueurs : listes mémoïsées,
+                                  // reconstruites au rythme des setState de
+                                  // l'écran (pas à chaque frame du ticker).
+                                  if (layers.markers.isNotEmpty ||
+                                      (_pendingReportType != null &&
+                                          _placementPoint != null))
+                                    MarkerLayer(
                                       markers: [
-                                        if (_userPosition != null)
-                                          _buildUserMarker(displayPos),
                                         ...layers.markers,
                                         if (_pendingReportType != null &&
                                             _placementPoint != null)
                                           _buildPlacementMarker()!,
                                       ],
                                     ),
-                                  ),
-                                if (_locating)
-                                  Align(
-                                    alignment: Alignment.bottomLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                          left: 12, bottom: 24),
-                                      child: SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                  StreetPhareTheme.primary),
+                                  if (_locating)
+                                    Align(
+                                      alignment: Alignment.bottomLeft,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                            left: 12, bottom: 24),
+                                        child: SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            valueColor:
+                                                AlwaysStoppedAnimation<Color>(
+                                                    StreetPhareTheme.primary),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                if (_positionError != null)
-                                  Align(
-                                    alignment: Alignment.bottomLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                          left: 12, bottom: 24),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 4),
-                                        decoration: BoxDecoration(
-                                          color: StreetPhareTheme.surface
-                                              .withValues(alpha: 0.85),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.gps_off,
-                                                size: 12,
-                                                color: StreetPhareTheme
-                                                    .textSecondary),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              _positionError!,
-                                              style: TextStyle(
+                                  if (_positionError != null)
+                                    Align(
+                                      alignment: Alignment.bottomLeft,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                            left: 12, bottom: 24),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: StreetPhareTheme.surface
+                                                .withValues(alpha: 0.85),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(Icons.gps_off,
+                                                  size: 12,
                                                   color: StreetPhareTheme
-                                                      .textSecondary,
-                                                  fontSize: 10),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                // ── Position GPS peu fiable : risque d'erreur ──
-                                // Placé SOUS les boutons street-medic / PANIC
-                                // (overlay en bas à gauche, bottom: 32) et À
-                                // DROITE du bouton d'information OpenStreetMap
-                                // (disque de 28 px + marge 8 px → x ∈ [8, 36]).
-                                if (_gpsUnreliable && _positionError == null)
-                                  Align(
-                                    alignment: Alignment.bottomLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                          left: 44, bottom: 6),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 4),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFFF6F00)
-                                              .withValues(alpha: 0.92),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.gps_not_fixed,
-                                                size: 12, color: Colors.white),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              _gpsUnreliableBadge(s),
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
+                                                      .textSecondary),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                _positionError!,
+                                                style: TextStyle(
+                                                    color: StreetPhareTheme
+                                                        .textSecondary,
+                                                    fontSize: 10),
                                               ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
+                                  // ── Position GPS peu fiable : risque d'erreur ──
+                                  // Placé SOUS les boutons street-medic / PANIC
+                                  // (overlay en bas à gauche, bottom: 32) et À
+                                  // DROITE du bouton d'information OpenStreetMap
+                                  // (disque de 28 px + marge 8 px → x ∈ [8, 36]).
+                                  if (_gpsUnreliable && _positionError == null)
+                                    Align(
+                                      alignment: Alignment.bottomLeft,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                            left: 44, bottom: 6),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFFF6F00)
+                                                .withValues(alpha: 0.92),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.gps_not_fixed,
+                                                  size: 12,
+                                                  color: Colors.white),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                _gpsUnreliableBadge(s),
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ExpandableAttributionLayer(
+                                    alignment: Alignment.bottomLeft,
+                                    initialExpansionDuration: Duration.zero,
+                                    expandedBuilder: (context) => const Text(
+                                        '© OpenStreetMap contributors'),
                                   ),
-                                ExpandableAttributionLayer(
-                                  alignment: Alignment.bottomLeft,
-                                  initialExpansionDuration: Duration.zero,
-                                  expandedBuilder: (context) => const Text(
-                                      '© OpenStreetMap contributors'),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
 
                             // ── Écran de chargement carte ───────────────────────────
