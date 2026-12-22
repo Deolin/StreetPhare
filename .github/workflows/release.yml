@@ -30,6 +30,7 @@ jobs:
           fetch-depth: 0
 
       - name: Définir la version de l'application (avant build)
+        id: version
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -41,7 +42,15 @@ jobs:
           else
             RAW_VERSION="$INPUT_VERSION"
           fi
+          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "0.0.0" ]; then
+            RAW_VERSION="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
+          fi
           bash scripts/set_version.sh "$RAW_VERSION"
+          # Tag normalisé (préfixe « v ») pour nommer les artefacts :
+          # ex. streetphare-v0.6.0-alpha-windows-x64.zip
+          NORM="$(printf '%s' "$RAW_VERSION" | sed -E 's/^[vV]+//')"
+          echo "tag=v$NORM" >> "$GITHUB_OUTPUT"
+          echo "Nomenclature des artefacts : streetphare-v$NORM-<os>-<arch>"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -60,13 +69,13 @@ jobs:
 
       - name: Package (zip)
         shell: pwsh
-        run: Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "StreetPhare-windows-x64.zip" -Force
+        run: Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "streetphare-${{ steps.version.outputs.tag }}-windows-x64.zip" -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: windows-build
-          path: StreetPhare-windows-x64.zip
+          path: streetphare-${{ steps.version.outputs.tag }}-windows-x64.zip
           retention-days: 14
 
   # ═════════════════════════════════════════════════════════════════════════════
@@ -82,6 +91,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Définir la version de l'application (avant build)
+        id: version
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -93,7 +103,15 @@ jobs:
           else
             RAW_VERSION="$INPUT_VERSION"
           fi
+          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "0.0.0" ]; then
+            RAW_VERSION="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
+          fi
           bash scripts/set_version.sh "$RAW_VERSION"
+          # Tag normalisé (préfixe « v ») pour nommer les artefacts :
+          # ex. streetphare-v0.6.0-alpha-linux-x64.tar.gz
+          NORM="$(printf '%s' "$RAW_VERSION" | sed -E 's/^[vV]+//')"
+          echo "tag=v$NORM" >> "$GITHUB_OUTPUT"
+          echo "Nomenclature des artefacts : streetphare-v$NORM-<os>-<arch>"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -118,13 +136,13 @@ jobs:
         run: flutter build linux --release
 
       - name: Package (tar.gz)
-        run: tar -czf StreetPhare-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+        run: tar -czf "streetphare-${{ steps.version.outputs.tag }}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: linux-build
-          path: StreetPhare-linux-x64.tar.gz
+          path: streetphare-${{ steps.version.outputs.tag }}-linux-x64.tar.gz
           retention-days: 14
 
   # ═════════════════════════════════════════════════════════════════════════════
@@ -142,6 +160,7 @@ jobs:
           fetch-depth: 0
 
       - name: Définir la version de l'application (avant build)
+        id: version
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -153,7 +172,15 @@ jobs:
           else
             RAW_VERSION="$INPUT_VERSION"
           fi
+          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "0.0.0" ]; then
+            RAW_VERSION="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
+          fi
           bash scripts/set_version.sh "$RAW_VERSION"
+          # Tag normalisé (préfixe « v ») pour nommer les artefacts :
+          # ex. streetphare-v0.6.0-alpha-android-arm64.apk
+          NORM="$(printf '%s' "$RAW_VERSION" | sed -E 's/^[vV]+//')"
+          echo "tag=v$NORM" >> "$GITHUB_OUTPUT"
+          echo "Nomenclature des artefacts : streetphare-v$NORM-<os>-<arch>"
 
       - name: Setup Java 21
         uses: actions/setup-java@v6
@@ -189,21 +216,33 @@ jobs:
       - name: Build AppBundle (release)
         run: flutter build appbundle --release
 
+      - name: Renommer les artefacts (streetphare-<version>-android-<arch>)
+        shell: bash
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          cd build/app/outputs/flutter-apk
+          mv app-armeabi-v7a-release.apk "streetphare-${TAG}-android-armeabi-v7a.apk"
+          mv app-arm64-v8a-release.apk "streetphare-${TAG}-android-arm64.apk"
+          mv app-x86_64-release.apk "streetphare-${TAG}-android-x86_64.apk"
+          mv ../bundle/release/app-release.aab "streetphare-${TAG}-android.aab"
+          ls -la
+          ls -la ../bundle/release
+
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
           name: android-apks
           path: |
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-x86_64-release.apk
+            build/app/outputs/flutter-apk/streetphare-${{ steps.version.outputs.tag }}-android-armeabi-v7a.apk
+            build/app/outputs/flutter-apk/streetphare-${{ steps.version.outputs.tag }}-android-arm64.apk
+            build/app/outputs/flutter-apk/streetphare-${{ steps.version.outputs.tag }}-android-x86_64.apk
           retention-days: 14
 
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v7
         with:
           name: android-aab
-          path: build/app/outputs/bundle/release/app-release.aab
+          path: build/app/outputs/bundle/release/streetphare-${{ steps.version.outputs.tag }}-android.aab
           retention-days: 14
 
   # ═════════════════════════════════════════════════════════════════════════════
@@ -254,7 +293,18 @@ jobs:
           TAG="${{ steps.version.outputs.tag }}"
           REPO="${{ github.repository }}"
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Release $TAG déjà existante → upload des assets."
+            echo "Release $TAG déjà existante → nettoyage des anciens assets mal nommés + upload."
+            # Supprime les assets qui ne suivent pas la nomenclature
+            # `streetphare-<version>-<os>-<arch>.<ext>` (anciens noms génériques
+            # `app-*.apk`, `app-release.aab`, `StreetPhare-*.zip`…) pour éviter
+            # des doublons lors d'une ré-exécution du workflow.
+            gh release view "$TAG" --repo "$REPO" --json assets \
+              --jq '.assets[].name' | while read -r name; do
+                case "$name" in
+                  streetphare-*) ;;
+                  *) echo "Suppression de l'ancien asset : $name"; gh release delete-asset "$TAG" "$name" --repo "$REPO" --yes || true ;;
+                esac
+              done
             gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
           else
             gh release create "$TAG" \
