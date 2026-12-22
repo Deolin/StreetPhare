@@ -208,6 +208,8 @@ class _MapScreenState extends State<MapScreen>
   LatLng? _userPointMarker;
 
   /// Cap de déplacement de l'utilisateur en degrés (0 = Nord, sens horaire).
+  /// Champ logique (voir `_compassHeading`) : mis à jour sans `setState`
+  /// par le flux compas ; ne pas lire dans `build()`.
   double _userHeading = 0.0;
 
   /// Abonnement au compas/gyroscope du téléphone (orientation physique).
@@ -216,6 +218,10 @@ class _MapScreenState extends State<MapScreen>
   /// Cap boussole du téléphone en degrés (0..360, 0 = Nord), ou -1 si le
   /// capteur est indisponible. Utilisé en priorité sur le cap GPS pour que la
   /// carte et la flèche suivent l'orientation physique du téléphone.
+  ///
+  /// ⚠️ Champ purement logique : il est mis à jour à haute fréquence par le
+  /// flux compas SANS `setState` (cf. `_startCompassListener`). Ne jamais le
+  /// lire dans `build()` — exposer la valeur via un notifier si besoin.
   double _compassHeading = -1;
 
   /// Vitesse GPS en m/s (pour valider l'affichage de la flèche directionnelle).
@@ -910,10 +916,23 @@ class _MapScreenState extends State<MapScreen>
         trust = math.min(trust * 1.8, 0.9);
       }
       _headingFusion.feedAbsolute(h, trust);
-      setState(() {
-        _compassHeading = h;
-        _userHeading = _headingFusion.heading;
-      });
+      // ⚠️ PAS de setState ici : le flux compas émet à haute fréquence
+      // (~15 Hz sur Android) et chaque setState reconstruisait tout l'écran
+      // (FlutterMap + marqueurs) sans nécessité — `_compassHeading` et
+      // `_userHeading` ne sont lus que par la logique interne (jamais dans
+      // `build()`). La rotation de la flèche est déjà poussée frame par frame
+      // par le ticker via `_displayHeadingNotifier` (cf. `_buildUserMarker`).
+      // Seul le choix d'affichage « point vs flèche » (`_shouldShowArrow`)
+      // dépend de ces champs : si ce choix change (ex : première acquisition
+      // du compas), on planifie alors UN SEUL rebuild différé après le frame.
+      final wasShowingArrow = _shouldShowArrow;
+      _compassHeading = h;
+      _userHeading = _headingFusion.heading;
+      if (!wasShowingArrow && _shouldShowArrow && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      }
       if (_followHeading) _ensureSmoothTicker();
     }, onError: (_) {
       // Capteur indisponible : on conserve le cap GPS (heading de déplacement).
