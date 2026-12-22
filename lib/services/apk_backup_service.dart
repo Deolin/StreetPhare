@@ -12,6 +12,7 @@
 // Il n'est actif que sur Android (iOS ne permet pas l'accès à l'APK source).
 
 import 'dart:io' as io;
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -112,7 +113,11 @@ class ApkBackupService {
     final destFile = io.File(destPath);
 
     debugPrint('[ApkBackup] Copie en cours : $sourceApkPath → $destPath');
-    await sourceFile.copy(destPath);
+    // Copie dans un isolate dédié : l'APK peut peser ~80 Mo — la copie ne
+    // doit pas mobiliser l'isolate UI (démarrage à froid / fluidité).
+    await Isolate.run(() async {
+      await io.File(sourceApkPath).copy(destPath);
+    });
 
     if (!await destFile.exists()) {
       debugPrint('[ApkBackup] Échec de la copie : fichier destination absent.');

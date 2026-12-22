@@ -293,6 +293,9 @@ class ClientDebugLogger {
   }
 
   void _emit(String level, String emoji, String label, String details) {
+    // No-op total en release : aucune allocation d'événement ni debugPrint
+    // (le fichier n'est de toute façon jamais écrit hors kDebugMode).
+    if (!kDebugMode) return;
     final now = DateTime.now();
     _events.addLast(_ClientEvent(
       ts: now,
@@ -316,6 +319,7 @@ class ClientDebugLogger {
   }
 
   void _addStep(String summary, String detail) {
+    if (!kDebugMode) return;
     _steps.add(_FailoverStep(
       ts: DateTime.now(),
       summary: summary,

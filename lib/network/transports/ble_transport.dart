@@ -77,6 +77,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -98,7 +99,7 @@ const Duration _connectionTimeout = Duration(seconds: 10);
 ///
 /// Combine scanning d'advertisements (comptage HIVE) et échange de
 /// données via connexions GATT (broadcast / sendTo / incoming).
-class BleMeshTransport implements MeshTransport {
+class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
   BleMeshTransport({
     FlutterReactiveBle? ble,
     String? peerId,
@@ -106,10 +107,15 @@ class BleMeshTransport implements MeshTransport {
     Duration scanRestartBaseDelay = const Duration(seconds: 2),
     Duration scanRestartMaxDelay = const Duration(seconds: 10),
     Duration nativePeripheralStartDelay = const Duration(milliseconds: 500),
+    ScanMode foregroundScanMode = ScanMode.balanced,
+    ScanMode backgroundScanMode = ScanMode.lowPower,
   })  : _pingInterval = pingInterval,
         _scanRestartBaseDelay = scanRestartBaseDelay,
         _scanRestartMaxDelay = scanRestartMaxDelay,
         _nativePeripheralStartDelay = nativePeripheralStartDelay,
+        _foregroundScanMode = foregroundScanMode,
+        _backgroundScanMode = backgroundScanMode,
+        _scanMode = foregroundScanMode,
         _bleOverride = ble,
         _peerId = peerId ?? _generateRandomPeerId();
 
@@ -134,6 +140,18 @@ class BleMeshTransport implements MeshTransport {
 
   /// Intervalle entre deux pings BLE de présence.
   final Duration _pingInterval;
+
+  /// Mode de scan BLE au premier plan (balanced : bon compromis
+  /// découverte ↔ batterie) et en arrière-plan (lowPower : duty cycle réduit,
+  /// ~10 % du temps — moins de consommation radio).
+  final ScanMode _foregroundScanMode;
+  final ScanMode _backgroundScanMode;
+
+  /// Mode de scan courant (appliqué au prochain [_startScan]).
+  ScanMode _scanMode;
+
+  /// Vrai si l'observateur du cycle de vie de l'app est enregistré.
+  bool _lifecycleObserved = false;
 
   /// UUIDs du service et de la caractéristique GATT StreetPhare.
   static final Uuid serviceUuid = Uuid.parse(kStreetPhareBleServiceUuid);
@@ -288,6 +306,10 @@ class BleMeshTransport implements MeshTransport {
     // Enregistre l'identifiant local pour exclusion du compteur HIVE.
     PeerCounterService.instance.setLocalPeerId(_peerId);
 
+    // Suit le cycle de vie de l'app pour adapter le mode de scan
+    // (balanced au premier plan ↔ lowPower en arrière-plan).
+    _observeLifecycle();
+
     // ── Surveillance de l'adaptateur Bluetooth ────────────────────────
     // Permet de suspendre proprement le scan et les reconnexions quand
     // l'utilisateur coupe le Bluetooth (ou quand le service Bluetooth
@@ -365,6 +387,7 @@ class BleMeshTransport implements MeshTransport {
 
   @override
   Future<void> stop() async {
+    _unobserveLifecycle();
     // ── Arrêt de la publicité BLE native et du GATT server ─────────
     _stopNativeAdvertising();
     _stopNativeGattServer();
@@ -546,12 +569,70 @@ class BleMeshTransport implements MeshTransport {
 
     _scanSub = _ble.scanForDevices(
       withServices: [serviceUuid],
-      scanMode: ScanMode.lowLatency,
+      scanMode: _scanMode,
     ).listen(
       _onDeviceDiscovered,
       onError: _onScanError,
     );
     _scanRestartAttempt = 0;
+  }
+
+  // ──────────────────────────────────────────────────────────────────
+  // Mode de scan adaptatif (batterie) + cycle de vie de l'app
+  // ──────────────────────────────────────────────────────────────────
+
+  /// S'abonne au cycle de vie de l'application (une seule fois). Ignoré si
+  /// le binding Flutter n'est pas initialisé (tests unitaires purs).
+  void _observeLifecycle() {
+    if (_lifecycleObserved) return;
+    try {
+      WidgetsBinding.instance.addObserver(this);
+      _lifecycleObserved = true;
+    } catch (_) {
+      // Binding non initialisé : pas d'observation du cycle de vie.
+    }
+  }
+
+  void _unobserveLifecycle() {
+    if (!_lifecycleObserved) return;
+    _lifecycleObserved = false;
+    try {
+      WidgetsBinding.instance.removeObserver(this);
+    } catch (_) {
+      // Rien à faire.
+    }
+  }
+
+  /// Adapte le mode de scan au cycle de vie de l'app : premier plan →
+  /// [foregroundScanMode] (balanced), arrière-plan → [backgroundScanMode]
+  /// (lowPower : duty cycle réduit → moins de consommation radio).
+  ///
+  /// `inactive` (volet de notifications, dialogue système…) est ignoré pour
+  /// éviter les basculements intempestifs.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        setScanMode(_backgroundScanMode);
+      case AppLifecycleState.resumed:
+        setScanMode(_foregroundScanMode);
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  /// Change le mode de scan BLE courant. Si un scan est actif, il est
+  /// redémarré pour appliquer immédiatement le nouveau mode.
+  @visibleForTesting
+  void setScanMode(ScanMode mode) {
+    if (mode == _scanMode) return;
+    _scanMode = mode;
+    if (_scanSub != null) {
+      _cancelScan();
+      _startScan();
+    }
   }
 
   /// Annule le scan courant (sans planifier de reprise).

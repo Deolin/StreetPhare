@@ -8,8 +8,11 @@
 // PNG de la tuile à chaque reconstruction du widget tuile.
 //
 // Vérifie aussi le layout du cache disque (`tileCacheFilePath`), qui doit
-// rester aligné avec le natif Android (`MapTileDownloadPlugin`).
+// rester aligné avec le natif Android (`MapTileDownloadPlugin`), l'élagage
+// du cache disque (`pruneTileCacheDirectorySync`) et la clé de cache des
+// chargements annulables (`supportsCancelLoading`).
 
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_map/flutter_map.dart';
@@ -17,6 +20,11 @@ import 'package:flutter_streetphare/features/map/local_first_tile_provider.dart'
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  // Nécessaire car le constructeur de LocalFirstTileProvider déclenche en
+  // arrière-plan une résolution du dossier de cache (élagage disque) via
+  // MethodChannel.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('LocalFirstTileProvider.getImage — clé ImageCache', () {
     late LocalFirstTileProvider provider;
     late TileLayer layer;
@@ -184,6 +192,107 @@ void main() {
 
       expect(provider.debugMemoryTileCount, 1);
       expect(provider.debugGetMemoryTile(tile(7)), equals(tileBytes(2)));
+    });
+  });
+
+  group('annulation des chargements (supportsCancelLoading)', () {
+    late LocalFirstTileProvider provider;
+    late TileLayer layer;
+
+    setUp(() {
+      provider = LocalFirstTileProvider(
+        headers: <String, String>{'User-Agent': 'streetphare-test'},
+      );
+      layer = TileLayer(
+        urlTemplate: 'https://tiles.example.test/{z}/{x}/{y}.png',
+        tileProvider: provider,
+      );
+    });
+
+    tearDown(() => provider.dispose());
+
+    test('activé ; clé de cache identique à getImage pour la même tuile', () {
+      const coords = TileCoordinates(3, 5, 8);
+      expect(provider.supportsCancelLoading, isTrue);
+
+      final a = provider.getImage(coords, layer);
+      final b = provider.getImageWithCancelLoadingSupport(
+        coords,
+        layer,
+        Future<void>.delayed(Duration.zero),
+      );
+
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+    });
+  });
+
+  group('élagage du cache disque (pruneTileCacheDirectorySync)', () {
+    late Directory root;
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('sp_tile_cache_test_');
+    });
+
+    tearDown(() {
+      if (root.existsSync()) root.deleteSync(recursive: true);
+    });
+
+    File writeTile(String relPath, int size, DateTime modified) {
+      final File f = File('${root.path}/$relPath');
+      f.parent.createSync(recursive: true);
+      f.writeAsBytesSync(List<int>.filled(size, 7));
+      f.setLastModifiedSync(modified);
+      return f;
+    }
+
+    test('cache sous le budget → aucun fichier supprimé', () {
+      writeTile('8/3/5.png', 100, DateTime(2026, 1, 1));
+      writeTile('8/3/6.png', 100, DateTime(2026, 1, 2));
+
+      final freed = pruneTileCacheDirectorySync(root.path, 1000);
+
+      expect(freed, 0);
+      expect(File('${root.path}/8/3/5.png').existsSync(), isTrue);
+      expect(File('${root.path}/8/3/6.png').existsSync(), isTrue);
+    });
+
+    test(
+        'au-dessus du budget → supprime les plus anciens (mtime) jusqu\'à '
+        '80 % du budget', () {
+      final File old1 = writeTile('8/3/1.png', 400, DateTime(2026, 1, 1));
+      final File old2 = writeTile('8/3/2.png', 400, DateTime(2026, 1, 2));
+      final File recent = writeTile('8/4/1.png', 400, DateTime(2026, 1, 3));
+
+      // Total = 1200, budget = 1000 → cible = 800 : un seul fichier (le plus
+      // ancien) doit être supprimé.
+      final freed = pruneTileCacheDirectorySync(root.path, 1000);
+
+      expect(freed, 400);
+      expect(old1.existsSync(), isFalse);
+      expect(old2.existsSync(), isTrue);
+      expect(recent.existsSync(), isTrue);
+    });
+
+    test('dossier inexistant → 0 sans erreur', () {
+      expect(
+        pruneTileCacheDirectorySync('${root.path}/absent', 1000),
+        equals(0),
+      );
+    });
+
+    test('supprime les dossiers devenus vides', () {
+      writeTile('10/2/1.png', 600, DateTime(2026, 1, 1));
+      writeTile('10/3/1.png', 600, DateTime(2026, 1, 2));
+
+      // Budget 800 → cible 640 → le plus ancien (10/2/1.png) part ; le dossier
+      // 10/2 devient vide et doit être supprimé.
+      final freed = pruneTileCacheDirectorySync(root.path, 800);
+
+      expect(freed, 600);
+      expect(Directory('${root.path}/10/2').existsSync(), isFalse);
+      expect(Directory('${root.path}/10/3').existsSync(), isTrue);
+      expect(File('${root.path}/10/3/1.png').existsSync(), isTrue);
     });
   });
 }

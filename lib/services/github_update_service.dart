@@ -11,12 +11,12 @@
 
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/network/shared_http_client.dart';
 import '../core/utils/app_version.dart';
 
 // ============================================================================
@@ -106,7 +106,7 @@ class GithubUpdateService {
       // en version sémantique, pré-releases incluses.
       final uri =
           Uri.parse('$_apiBase/repos/$owner/$repo/releases?per_page=100');
-      final response = await http.get(
+      final response = await sharedHttpClient.get(
         uri,
         headers: const {'Accept': 'application/vnd.github+json'},
       ).timeout(const Duration(seconds: 8));

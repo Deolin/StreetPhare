@@ -7,7 +7,8 @@
 
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
+
+import '../../../core/network/shared_http_client.dart';
 
 const String _defaultApiBase = String.fromEnvironment(
   'STREETPHARE_API_BASE',
@@ -399,7 +400,7 @@ class RbacAdminService extends ChangeNotifier {
     required String password,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/auth/login');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: {'Content-Type': 'application/json'},
@@ -426,7 +427,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<ScoutAccount>> listScouts() async {
     final uri = Uri.parse('$_baseUrl/api/admin/scouts');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -448,7 +449,7 @@ class RbacAdminService extends ChangeNotifier {
     List<String>? permissions,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/scouts');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -475,7 +476,7 @@ class RbacAdminService extends ChangeNotifier {
     List<String>? permissions,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/scouts/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .put(
           uri,
           headers: _authHeaders,
@@ -495,7 +496,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> deleteScout(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/scouts/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -509,7 +510,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<EventAdminAccount>> listEventAdmins() async {
     final uri = Uri.parse('$_baseUrl/api/admin/event-admins');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -534,7 +535,7 @@ class RbacAdminService extends ChangeNotifier {
     List<String>? permissions,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/event-admins');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -568,7 +569,7 @@ class RbacAdminService extends ChangeNotifier {
     List<String>? permissions,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/event-admins/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .put(
           uri,
           headers: _authHeaders,
@@ -592,7 +593,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> deleteEventAdmin(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/event-admins/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -606,7 +607,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<GlobalAdminAccount>> listAdmins() async {
     final uri = Uri.parse('$_baseUrl/api/admin/admins');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -629,7 +630,7 @@ class RbacAdminService extends ChangeNotifier {
     String? displayName,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/admins');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -659,7 +660,7 @@ class RbacAdminService extends ChangeNotifier {
     String? password,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/admins/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .put(
           uri,
           headers: _authHeaders,
@@ -681,7 +682,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> deleteAdmin(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/admins/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -695,7 +696,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<PendingEvent>> listPendingEvents() async {
     final uri = Uri.parse('$_baseUrl/api/admin/events/pending');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -712,7 +713,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> acceptPendingEvent(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/events/pending/$id/accept');
-    final res = await http
+    final res = await sharedHttpClient
         .post(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -724,7 +725,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> rejectPendingEvent(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/events/pending/$id/reject');
-    final res = await http
+    final res = await sharedHttpClient
         .post(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -737,7 +738,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<AdminEventSummary>> listEvents() async {
     final uri = Uri.parse('$_baseUrl/api/admin/events');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -775,7 +776,7 @@ class RbacAdminService extends ChangeNotifier {
         : DateTime.now().toUtc().toIso8601String();
 
     final uri = Uri.parse('$_baseUrl/api/admin/events');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -810,7 +811,7 @@ class RbacAdminService extends ChangeNotifier {
   Future<void> deleteEvent(String code) async {
     final cleanCode = Uri.encodeComponent(code.trim().toUpperCase());
     final uri = Uri.parse('$_baseUrl/api/admin/events/$cleanCode');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -824,7 +825,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<ModeratorAccount>> listModerators() async {
     final uri = Uri.parse('$_baseUrl/api/admin/moderators');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -845,7 +846,7 @@ class RbacAdminService extends ChangeNotifier {
     List<String> permissions = const ['reportValidate', 'chatModerate'],
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/moderators');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -866,7 +867,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> deleteModerator(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/moderators/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -880,7 +881,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<List<MedicEmergency>> listMedicEmergencies() async {
     final uri = Uri.parse('$_baseUrl/api/admin/streetmedic-emergencies');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -898,7 +899,7 @@ class RbacAdminService extends ChangeNotifier {
   Future<void> acknowledgeMedicEmergency(String id) async {
     final uri = Uri.parse(
         '$_baseUrl/api/admin/streetmedic-emergencies/$id/acknowledge');
-    final res = await http
+    final res = await sharedHttpClient
         .post(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -910,7 +911,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<void> deleteMedicEmergency(String id) async {
     final uri = Uri.parse('$_baseUrl/api/admin/streetmedic-emergencies/$id');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -924,7 +925,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<Map<String, dynamic>> loadSimulatedStreetMedics() async {
     final uri = Uri.parse('$_baseUrl/api/admin/simulation/streetmedics');
-    final res = await http
+    final res = await sharedHttpClient
         .get(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -950,7 +951,7 @@ class RbacAdminService extends ChangeNotifier {
     bool busy = false,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/simulation/streetmedics');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -971,7 +972,7 @@ class RbacAdminService extends ChangeNotifier {
       {String? status, bool? sharing, bool? busy}) async {
     final uri =
         Uri.parse('$_baseUrl/api/admin/simulation/streetmedics/$userId/state');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -989,7 +990,7 @@ class RbacAdminService extends ChangeNotifier {
   Future<void> deleteFakeStreetMedic(String userId) async {
     final uri =
         Uri.parse('$_baseUrl/api/admin/simulation/streetmedics/$userId');
-    final res = await http
+    final res = await sharedHttpClient
         .delete(uri, headers: _authHeaders)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
@@ -1004,7 +1005,7 @@ class RbacAdminService extends ChangeNotifier {
     bool accept = false,
   }) async {
     final uri = Uri.parse('$_baseUrl/api/admin/simulation/missions');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -1023,7 +1024,7 @@ class RbacAdminService extends ChangeNotifier {
   Future<void> setFakeMissionState(String missionId, String status) async {
     final uri =
         Uri.parse('$_baseUrl/api/admin/simulation/missions/$missionId/state');
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           uri,
           headers: _authHeaders,
@@ -1041,7 +1042,7 @@ class RbacAdminService extends ChangeNotifier {
 
   Future<AdminServerStats> fetchServerStats() async {
     final uri = Uri.parse('$_baseUrl/api/status');
-    final res = await http.get(uri, headers: {
+    final res = await sharedHttpClient.get(uri, headers: {
       'Accept': 'application/json'
     }).timeout(const Duration(seconds: 10));
     final data = jsonDecode(res.body) as Map<String, dynamic>;

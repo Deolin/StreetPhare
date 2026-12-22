@@ -10,11 +10,11 @@ import 'dart:convert';
 import 'dart:io' as io;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/network/shared_http_client.dart';
 import '../core/utils/app_version.dart';
 import '../network/network_config.dart';
 
@@ -59,7 +59,7 @@ class VersionCheckService {
   /// Vérifie la version auprès du serveur principal.
   Future<void> checkVersion(BuildContext context) async {
     try {
-      final response = await http
+      final response = await sharedHttpClient
           .get(
             Uri.parse('${NetworkConfig.primaryServer}/api/version/check'),
           )

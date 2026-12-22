@@ -17,9 +17,10 @@ import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_streetphare/network/network_config.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/network/shared_http_client.dart';
 
 /// Résultat d'un check kick.
 class KickStatus {
@@ -80,7 +81,7 @@ class KickCheckService extends ChangeNotifier {
     if (uuid == null) return;
 
     try {
-      final response = await http
+      final response = await sharedHttpClient
           .get(Uri.parse('$_adminBase/api/kick-status/$uuid'))
           .timeout(const Duration(seconds: 8));
 

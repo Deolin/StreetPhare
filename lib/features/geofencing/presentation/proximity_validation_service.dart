@@ -26,8 +26,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 
+import '../../../core/network/shared_http_client.dart';
 import '../../../database/hive_alert_database.dart';
 import '../../../network/failover_manager.dart';
 import '../../../network/network_config.dart';
@@ -154,7 +154,7 @@ class ProximityValidationService {
     try {
       final uid = NetworkCoordinator.instance.ephemeralUserId;
       final uri = Uri.parse('$_validationApiBase/api/alerts/$alertId/verify');
-      await http
+      await sharedHttpClient
           .post(
             uri,
             headers: {'Content-Type': 'application/json'},

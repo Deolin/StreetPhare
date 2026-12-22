@@ -12,10 +12,19 @@
 // qu'elle reste dans le cache, ce qui soulage le serveur StreetPhare.
 // En cas de 429 (limite de tuiles), on stoppe et on prévient l'utilisateur
 // (voir [onTileRateLimited]) au lieu de contourner la limite.
+//
+// Optimisations réseau / stockage :
+//   - chargements ANNULABLES (`supportsCancelLoading`) : une tuile élaguée ou
+//     disposée avant la fin de son chargement abandonne sa requête HTTP
+//     (`AbortableRequest`) et n'écrit rien ;
+//   - timeout HTTP sur chaque requête de tuile ;
+//   - budget du cache disque (`maxTileDiskCacheBytes`) : élagage automatique
+//     en arrière-plan (isolate dédié) des tuiles les plus anciennes.
 
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -33,12 +42,97 @@ import '../../services/map_tile_download_service.dart';
 String tileCacheFilePath(String cacheDir, TileCoordinates coordinates) =>
     '$cacheDir/${coordinates.z}/${coordinates.x}/${coordinates.y}.png';
 
+/// Budget maximal du cache disque des tuiles (octets). Au-delà, les tuiles
+/// les plus anciennes (date de modification) sont supprimées.
+const int maxTileDiskCacheBytes = 200 * 1024 * 1024; // 200 Mio
+
+/// Après élagage, le cache redescend sous cette fraction du budget
+/// (hystérésis : évite de ré-élaguer à chaque nouvelle tuile).
+const double tileCachePruneTargetRatio = 0.8;
+
+/// Nombre d'écritures de tuiles entre deux élagages (au plus).
+const int tileCachePruneEveryNWrites = 128;
+
+/// Élague SYNCHRONEMENT le cache disque de tuiles `cacheDirPath` pour rester
+/// sous [maxBytes], en supprimant les fichiers les plus anciens (mtime)
+/// jusqu'à redescendre sous [tileCachePruneTargetRatio] × [maxBytes].
+///
+/// Retourne le nombre d'octets libérés. Fonction `dart:io` pure, destinée à
+/// tourner dans un isolate dédié (cf. [pruneTileCacheDirectory]) pour ne
+/// jamais bloquer l'isolate UI.
+int pruneTileCacheDirectorySync(String cacheDirPath, int maxBytes) {
+  final Directory root = Directory(cacheDirPath);
+  if (!root.existsSync()) return 0;
+
+  final List<({File file, DateTime modified, int size})> entries =
+      <({File file, DateTime modified, int size})>[];
+  int total = 0;
+  for (final FileSystemEntity entity
+      in root.listSync(recursive: true, followLinks: false)) {
+    if (entity is! File) continue;
+    try {
+      final FileStat stat = entity.statSync();
+      entries.add((file: entity, modified: stat.modified, size: stat.size));
+      total += stat.size;
+    } catch (_) {
+      // Fichier disparu entre-temps : ignoré.
+    }
+  }
+  if (total <= maxBytes) return 0;
+
+  entries.sort((a, b) {
+    final int byTime = a.modified.compareTo(b.modified);
+    return byTime != 0 ? byTime : a.file.path.compareTo(b.file.path);
+  });
+
+  final int targetBytes = (maxBytes * tileCachePruneTargetRatio).round();
+  int freed = 0;
+  for (final e in entries) {
+    if (total - freed <= targetBytes) break;
+    try {
+      e.file.deleteSync();
+      freed += e.size;
+    } catch (_) {
+      // Best-effort (fichier verrouillé…) : on continue avec les suivants.
+    }
+  }
+
+  // Supprime les sous-dossiers devenus vides (`z` / `z/x`).
+  try {
+    final List<Directory> dirs = root
+        .listSync(recursive: true, followLinks: false)
+        .whereType<Directory>()
+        .toList()
+      ..sort((a, b) => b.path.length.compareTo(a.path.length));
+    for (final d in dirs) {
+      try {
+        if (d.listSync(followLinks: false).isEmpty) d.deleteSync();
+      } catch (_) {
+        // Best-effort.
+      }
+    }
+  } catch (_) {
+    // Best-effort.
+  }
+
+  return freed;
+}
+
+/// Élague le cache disque de tuiles dans un isolate dédié (n'immobilise pas
+/// l'isolate UI). Retourne le nombre d'octets libérés.
+Future<int> pruneTileCacheDirectory(String cacheDirPath, int maxBytes) =>
+    Isolate.run(() => pruneTileCacheDirectorySync(cacheDirPath, maxBytes));
+
 class LocalFirstTileProvider extends TileProvider {
   LocalFirstTileProvider({
     super.headers,
     MapTileDownloadService? downloadService,
     this.onTileRateLimited,
-  }) : _downloadService = downloadService ?? MapTileDownloadService.instance;
+  }) : _downloadService = downloadService ?? MapTileDownloadService.instance {
+    // Élague en arrière-plan un éventuel cache disque devenu trop volumineux
+    // (best-effort, no-op si le cache disque n'est pas disponible).
+    unawaited(_pruneDiskCache());
+  }
 
   final MapTileDownloadService _downloadService;
 
@@ -112,8 +206,44 @@ class LocalFirstTileProvider extends TileProvider {
     });
   }
 
+  /// Nombre de tuiles écrites sur disque depuis le dernier élagage.
+  int _persistedSincePrune = 0;
+
+  /// Vrai pendant un élagage du cache disque (évite d'en lancer plusieurs).
+  bool _pruneInProgress = false;
+
+  /// Compte une écriture disque et déclenche un élagage en arrière-plan tous
+  /// les [tileCachePruneEveryNWrites] fichiers (best-effort).
+  void _noteDiskWrite() {
+    _persistedSincePrune++;
+    if (_persistedSincePrune < tileCachePruneEveryNWrites) return;
+    _persistedSincePrune = 0;
+    unawaited(_pruneDiskCache());
+  }
+
+  /// Élague le cache disque des tuiles pour rester sous
+  /// [maxTileDiskCacheBytes] (dans un isolate dédié). Best-effort : n'échoue
+  /// jamais bruyamment et ne bloque jamais l'isolate UI.
+  Future<void> _pruneDiskCache() async {
+    if (_pruneInProgress) return;
+    _pruneInProgress = true;
+    try {
+      final String? cacheDir = await _tileCacheDirPath();
+      if (cacheDir == null || cacheDir.isEmpty) return;
+      await pruneTileCacheDirectory(cacheDir, maxTileDiskCacheBytes);
+    } catch (_) {
+      // Best-effort.
+    } finally {
+      _pruneInProgress = false;
+    }
+  }
+
+  /// Active l'annulation des chargements de tuiles : flutter_map complète
+  /// `cancelLoading` (dans `TileImage.dispose`) quand une tuile est
+  /// disposée/élaguée avant la fin de son chargement → la requête HTTP en
+  /// cours est abandonnée (`AbortableRequest`) et rien n'est écrit sur disque.
   @override
-  bool get supportsCancelLoading => false;
+  bool get supportsCancelLoading => true;
 
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
@@ -121,6 +251,20 @@ class LocalFirstTileProvider extends TileProvider {
       coordinates: coordinates,
       options: options,
       owner: this,
+    );
+  }
+
+  @override
+  ImageProvider getImageWithCancelLoadingSupport(
+    TileCoordinates coordinates,
+    TileLayer options,
+    Future<void> cancelLoading,
+  ) {
+    return _LocalFirstTileImageProvider(
+      coordinates: coordinates,
+      options: options,
+      owner: this,
+      cancelLoading: cancelLoading,
     );
   }
 
@@ -165,11 +309,21 @@ class _LocalFirstTileImageProvider
     required this.coordinates,
     required TileLayer options,
     required this.owner,
+    this.cancelLoading,
   })  : url = _resolveUrl(owner, coordinates, options),
         fallbackUrl = _resolveFallbackUrl(owner, coordinates, options);
 
   final TileCoordinates coordinates;
   final LocalFirstTileProvider owner;
+
+  /// Complété par flutter_map (`TileImage.dispose`) quand la tuile est
+  /// disposée/élaguée — avant ou après la fin du chargement. `null` quand le
+  /// provider est créé via [LocalFirstTileProvider.getImage] (sans annulation).
+  final Future<void>? cancelLoading;
+
+  /// Vrai une fois [cancelLoading] complété (tuile devenue inutile).
+  bool _cancelled = false;
+  bool _cancelBound = false;
 
   /// URL primaire résolue pour cette tuile (serveur StreetPhare).
   ///
@@ -239,6 +393,7 @@ class _LocalFirstTileImageProvider
     _LocalFirstTileImageProvider key,
     ImageDecoderCallback decode,
   ) {
+    _bindCancellation();
     // MultiFrameImageStreamCompleter (et non OneFrameImageStreamCompleter) :
     // ce dernier appelait setImage() sur un stream déjà disposé quand la tuile
     // sortait de l'écran avant la fin du décodage → StateError
@@ -249,10 +404,31 @@ class _LocalFirstTileImageProvider
     );
   }
 
+  /// Écoute [cancelLoading] (une seule fois) pour marquer la tuile annulée.
+  void _bindCancellation() {
+    if (_cancelBound) return;
+    _cancelBound = true;
+    cancelLoading?.then((_) => _cancelled = true);
+  }
+
+  /// Codec « annulé » : tuile transparente (jamais visible) + éviction de la
+  /// clé du cache d'images pour que cette tuile transparente n'y soit pas
+  /// conservée (même logique que pour les échecs).
+  Future<ui.Codec> _cancelledCodec(ImageDecoderCallback decode) {
+    unawaited(evict());
+    return _decode(TileProvider.transparentImage, decode);
+  }
+
   /// Résout la source réelle de la tuile dans l'ordre
   /// mémoire → cache local → serveur → OSM, et PERSISTE tout téléchargement
   /// réseau dans le cache local pour soulager le serveur.
+  ///
+  /// Si la tuile est annulée en cours de route ([cancelLoading] complété), le
+  /// chargement s'arrête au prochain point d'attente : aucune écriture disque,
+  /// aucune mise en cache mémoire, et la tuile transparente est renvoyée.
   Future<ui.Codec> _loadCodec(ImageDecoderCallback decode) async {
+    if (_cancelled) return _cancelledCodec(decode);
+
     // 1) Cache mémoire (session courante).
     final Uint8List? cached = owner._memoryGet(coordinates);
     if (cached != null) return _decode(cached, decode);
@@ -262,10 +438,12 @@ class _LocalFirstTileImageProvider
     //    `<cacheDir>/z/x/y.png`) : plus d'aller-retour MethodChannel par
     //    tuile (`getLocalTilePath` était appelé pour chaque tuile).
     final String? cacheDir = await owner._tileCacheDirPath();
+    if (_cancelled) return _cancelledCodec(decode);
     if (cacheDir != null) {
       final File file = File(tileCacheFilePath(cacheDir, coordinates));
       try {
         final Uint8List bytes = await file.readAsBytes();
+        if (_cancelled) return await _cancelledCodec(decode);
         if (bytes.isNotEmpty) {
           owner._memoryPut(coordinates, bytes);
           return await _decode(bytes, decode);
@@ -278,6 +456,7 @@ class _LocalFirstTileImageProvider
     // 3) Serveur StreetPhare (puis persistance locale en arrière-plan).
     try {
       final Uint8List bytes = await _fetch(url, isServer: true);
+      if (_cancelled) return await _cancelledCodec(decode);
       owner._memoryPut(coordinates, bytes);
       // Décoder AVANT d'écrire sur disque : l'affichage de la tuile ne doit
       // pas attendre l'I/O disque. La persistance est lancée en arrière-plan
@@ -296,6 +475,8 @@ class _LocalFirstTileImageProvider
       unawaited(evict());
       return _decode(TileProvider.transparentImage, decode);
     } on Exception catch (_) {
+      // Abandon (tuile annulée) → pas de repli OSM inutile.
+      if (_cancelled) return _cancelledCodec(decode);
       // Serveur injoignable/en erreur → on tente le fallback OSM.
     }
 
@@ -304,6 +485,7 @@ class _LocalFirstTileImageProvider
     if (osmUrl != null) {
       try {
         final Uint8List bytes = await _fetch(osmUrl, isServer: false);
+        if (_cancelled) return await _cancelledCodec(decode);
         owner._memoryPut(coordinates, bytes);
         final ui.Codec codec = await _decode(bytes, decode);
         unawaited(_persistToDisk(bytes));
@@ -320,12 +502,27 @@ class _LocalFirstTileImageProvider
     return _decode(TileProvider.transparentImage, decode);
   }
 
+  /// Timeout d'une requête de tuile : évite qu'une requête bloquée
+  /// n'immobilise indéfiniment le chargement de la tuile.
+  static const Duration _fetchTimeout = Duration(seconds: 12);
+
   /// Récupère la tuile HTTP ; lève [_RateLimitException] sur un 429 serveur.
+  ///
+  /// Requête annulable (`AbortableRequest`) liée à [cancelLoading] : si la
+  /// tuile est disposée/élaguée avant la fin du chargement, la requête HTTP
+  /// en cours est abandonnée.
   Future<Uint8List> _fetch(String url, {required bool isServer}) async {
     final http.Response response;
     try {
+      final http.AbortableRequest request = http.AbortableRequest(
+        'GET',
+        Uri.parse(url),
+        abortTrigger: cancelLoading,
+      )..headers.addAll(owner.headers);
+      final http.StreamedResponse streamed =
+          await owner._httpClient.send(request).timeout(_fetchTimeout);
       response =
-          await owner._httpClient.get(Uri.parse(url), headers: owner.headers);
+          await http.Response.fromStream(streamed).timeout(_fetchTimeout);
     } catch (_) {
       throw const _FetchException();
     }
@@ -352,6 +549,7 @@ class _LocalFirstTileImageProvider
   /// Lancée en arrière-plan (`unawaited`) APRÈS le décodage : ne bloque jamais
   /// l'affichage. `flush: false` (pas de fsync) limite le coût I/O.
   Future<void> _persistToDisk(Uint8List bytes) async {
+    if (_cancelled) return; // tuile devenue inutile : ne rien écrire
     final String? cacheDir = await owner._tileCacheDirPath();
     if (cacheDir == null || cacheDir.isEmpty) return;
 
@@ -365,6 +563,8 @@ class _LocalFirstTileImageProvider
       final File file = File(filePath);
       if (!file.existsSync()) {
         await file.writeAsBytes(bytes, flush: false);
+        // Compte l'écriture (déclenche l'élagage du cache disque au seuil).
+        owner._noteDiskWrite();
       }
     } catch (_) {
       // Dossier peut-être supprimé entre-temps : on oublie son état pour

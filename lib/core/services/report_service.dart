@@ -13,10 +13,9 @@
 
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
-
 import '../../features/events/presentation/event_manager.dart';
 import '../models/alert_model.dart';
+import '../network/shared_http_client.dart';
 
 /// Base URL de l'API StreetPhare (surchargeable via variable d'environnement).
 const String _apiBase = String.fromEnvironment('STREETPHARE_API_BASE',
@@ -84,7 +83,7 @@ Future<Alert> submitReport({
     if (_authToken != null && _authToken!.isNotEmpty)
       'Authorization': 'Bearer $_authToken',
   };
-  final response = await http
+  final response = await sharedHttpClient
       .post(
         uri,
         headers: headers,
@@ -134,7 +133,7 @@ Future<void> voidReport(String alertId, {String? token}) async {
   }
 
   final uri = Uri.parse('$_apiBase/api/alerts/$alertId/void');
-  final response = await http.post(
+  final response = await sharedHttpClient.post(
     uri,
     headers: {
       'Content-Type': 'application/json',
@@ -162,7 +161,7 @@ Future<void> followEvent({String? userId, String? eventCode}) async {
   }
 
   final uri = Uri.parse('$_apiBase/api/user/follow-event');
-  final response = await http
+  final response = await sharedHttpClient
       .post(
         uri,
         headers: {'Content-Type': 'application/json'},

@@ -17,9 +17,9 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/network/shared_http_client.dart';
 import '../../../debug/client_debug_logger.dart';
 import '../../../network/failover_manager.dart';
 import '../../../network/network_config.dart';
@@ -143,7 +143,7 @@ class EventManager extends ValueNotifier<List<EventModel>> {
 
   /// Interroge le serveur pour récupérer un événement par son code.
   Future<EventModel?> _fetchFromServer(String code) async {
-    final res = await http
+    final res = await sharedHttpClient
         .post(
           Uri.parse('$_apiBase/api/events/join'),
           headers: {'Content-Type': 'application/json'},

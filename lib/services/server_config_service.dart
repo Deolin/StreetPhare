@@ -11,8 +11,8 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 
+import '../core/network/shared_http_client.dart';
 import '../database/alert_ttl_policy.dart';
 import '../database/alert_visibility_policy.dart';
 import '../database/hive_alert_database.dart';
@@ -40,7 +40,8 @@ class ServerConfigService {
     if (base.isEmpty) return;
     try {
       final uri = Uri.parse('$base/api/config');
-      final resp = await http.get(uri).timeout(const Duration(seconds: 6));
+      final resp =
+          await sharedHttpClient.get(uri).timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return;
       final data = jsonDecode(resp.body);
       if (data is Map<String, dynamic>) apply(data);

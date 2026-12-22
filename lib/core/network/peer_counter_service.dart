@@ -83,8 +83,10 @@ class PeerCounterService extends ValueNotifier<int> {
     SchedulerBinding.instance.addPostFrameCallback((_) => fn());
   }
 
-  /// Période du timer de purge (1 s).
-  static const Duration tickInterval = Duration(seconds: 1);
+  /// Période du timer de purge (5 s) : la fenêtre glissante fait 5 minutes,
+  /// inutile de la purger chaque seconde (économie batterie). L'ajout d'un
+  /// nouveau pair reste notifié immédiatement (`recordPeer`).
+  static const Duration tickInterval = Duration(seconds: 5);
 
   final Map<String, DateTime> _lastSeen = <String, DateTime>{};
 
@@ -296,7 +298,7 @@ class PeerCounterService extends ValueNotifier<int> {
     final filtered = _excludeLocal(kept);
     final count = filtered.length;
     // Ne notifier que si le compteur CHANGE réellement. Notifier à chaque
-    // tick (1 s) déclenchait un flush/sync-push en boucle côté SyncService
+    // tick déclenchait un flush/sync-push en boucle côté SyncService
     // (cf. _onPeersChanged → _pushAndPull).
     if (count != value) {
       _defer(() => value = count);

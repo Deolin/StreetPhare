@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/bootstrap/app_bootstrap.dart';
 import '../../../core/cache/cache_manager.dart';
 import '../../../core/services/permission_guard_screen.dart';
 import '../../../core/services/permission_guard_service.dart';
@@ -93,6 +94,12 @@ class _SplashScreenState extends State<SplashScreen>
   /// Séquence complète de démarrage
   Future<void> _bootstrap() async {
     try {
+      // Étape -1 : attendre la fin du bootstrap lancé par `main()` (stores,
+      // keystore, réseau, services). Le splash est affiché pendant ce temps
+      // (animation + astuces), donc le premier frame n'attend rien.
+      _updateProgress(0.02, 'Initialisation des services…');
+      await AppBootstrap.ready;
+
       // Étape 0 : Vérification des permissions indispensables (maillage P2P)
       _updateProgress(0.05, 'Vérification des permissions…');
       if (mounted) {

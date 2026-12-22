@@ -30,9 +30,9 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/network/shared_http_client.dart';
 import '../../../network/network_config.dart';
 import '../domain/models/route_result.dart';
 
@@ -132,7 +132,7 @@ query plan(
     }
 
     try {
-      final resp = await http
+      final resp = await sharedHttpClient
           .post(
             uri,
             headers: {

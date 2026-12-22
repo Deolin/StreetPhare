@@ -40,10 +40,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/network/shared_http_client.dart';
 import '../../../network/network_config.dart';
 import '../core/danger_point.dart';
 import '../core/models/routing_profile.dart';
@@ -262,7 +262,7 @@ class OsmAndRoutingService {
     );
 
     try {
-      final resp = await http.get(uri, headers: {
+      final resp = await sharedHttpClient.get(uri, headers: {
         'X-StreetPhare-Client': 'OsmAndBridge/1.3',
       }).timeout(timeout ?? _kHttpTimeout);
 
@@ -485,7 +485,7 @@ class OsmAndRoutingService {
     }
 
     try {
-      final resp = await http.get(uri, headers: {
+      final resp = await sharedHttpClient.get(uri, headers: {
         'User-Agent': 'StreetPhare/1.3 OsmAndBridge',
       }).timeout(_kHttpTimeout);
 

@@ -29,10 +29,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/models/alert_model.dart';
+import '../core/network/shared_http_client.dart';
 import '../database/alert_ttl_policy.dart';
 import '../features/messaging/domain/models/hive_message.dart';
 import '../network/network_config.dart';
@@ -451,7 +451,7 @@ class BackgroundSurveillance {
       }
       final uri = Uri.parse('$_apiBaseUrl/api/alerts/active')
           .replace(queryParameters: params);
-      final resp = await http.get(
+      final resp = await sharedHttpClient.get(
         uri,
         headers: const {'X-StreetPhare-Client': 'Surveillance/1.0'},
       ).timeout(const Duration(seconds: 12));

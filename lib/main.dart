@@ -13,6 +13,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalCupertinoLocalizations, GlobalMaterialLocalizations;
 import 'package:material_ui/material_ui.dart';
 
+import 'core/bootstrap/app_bootstrap.dart';
 import 'core/i18n/app_locale.dart';
 import 'core/network/url_strategy_noop.dart'
     if (dart.library.js_util) 'package:flutter_streetphare/core/network/url_strategy_web.dart';
@@ -56,8 +57,12 @@ import 'services/server_config_service.dart';
 import 'services/streetphare_foreground_task.dart';
 import 'services/version_check_service.dart';
 
-/// Point d'entrée principal de l'application StreetPhare
-void main() async {
+/// Point d'entrée principal de l'application StreetPhare.
+///
+/// Le premier frame (splash) est affiché IMMÉDIATEMENT : le bootstrap lourd
+/// (stores, keystore, réseau, services) tourne ensuite en arrière-plan dans
+/// [_bootstrapApp]. Le SplashScreen attend `AppBootstrap.ready`.
+void main() {
   configureUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -132,191 +137,220 @@ void main() async {
     ),
   );
 
-  // === Étape 1 : Chargement des préférences locales (thème + contacts PANIC
-  //     + filtres d'évitement Safe Path + flag premier démarrage tutoriel)
-  // On parallélise le chargement des stores et l'initialisation des services de base.
-  // Timeout de sécurité à 15 secondes : si un store bloque (ex: SharedPreferences
-  // corrompu), on ne bloque pas l'application indéfiniment.
-  try {
-    await Future.wait([
-      ClientDebugLogger.instance.init(),
-      NotificationService.instance.init(),
-      NotificationDedupStore.instance.load(),
-      VersionCheckService.instance.init(),
-      GithubUpdateService.instance.init(),
-      TrustGroupService.instance.init(),
-      AppLocale.instance.load(),
-      ThemeController.instance.load(),
-      SkinController.instance.load(),
-      PanicContactStore.instance.load(),
-      AvoidanceFilterStore.instance.load(),
-      AppPreferencesStore.instance.load(),
-      TutorialStore.instance.load(),
-      StartScreenStore.instance.load(),
-      orientationFuture,
-    ]).timeout(const Duration(seconds: 15));
-  } catch (e, st) {
-    if (kDebugMode) {
-      debugPrint('[main] ⚠ Timeout ou erreur init parallèle : $e\n$st');
-    }
-    ClientDebugLogger.instance.log(
-      'Timeout init parallèle',
-      details: e.toString(),
-      emoji: '⏱️',
-    );
-  }
+  // ═══════════════════════════════════════════════════════════════════
+  // Démarrage à froid : premier frame IMMÉDIAT
+  // ═══════════════════════════════════════════════════════════════════
+  // Le splash (animation + astuces) s'affiche sans attendre le bootstrap :
+  // stores, keystore, réseau et services sont initialisés en arrière-plan
+  // par [_bootstrapApp]. Le SplashScreen attend `AppBootstrap.ready` avant
+  // de poursuivre sa propre séquence (permissions, version, cache, GPS…).
+  runApp(const StreetPhareApp());
+  unawaited(_bootstrapApp(orientationFuture));
+}
 
-  // === Étape 2 : Sauvegarde de l'APK source (premier lancement uniquement) ===
-  // Non-bloquant : s'exécute en arrière-plan sans retarder le démarrage.
-  // Copie l'APK installé vers le stockage Documents persistant pour
-  // la fonctionnalité de distribution P2P (partage sans Play Store).
-  unawaited(
-    ApkBackupService.instance.init().catchError((e, st) {
+/// Bootstrap lourd lancé APRÈS le premier frame (cf. `main()`).
+///
+/// Termine TOUJOURS par `AppBootstrap.complete()` (succès, erreur, timeout)
+/// pour ne jamais bloquer le splash.
+Future<void> _bootstrapApp(Future<void> orientationFuture) async {
+  try {
+    // === Étape 1 : Chargement des préférences locales (thème + contacts PANIC
+    //     + filtres d'évitement Safe Path + flag premier démarrage tutoriel)
+    // On parallélise le chargement des stores et l'initialisation des services de base.
+    // Timeout de sécurité à 15 secondes : si un store bloque (ex: SharedPreferences
+    // corrompu), on ne bloque pas l'application indéfiniment.
+    try {
+      await Future.wait([
+        ClientDebugLogger.instance.init(),
+        NotificationService.instance.init(),
+        NotificationDedupStore.instance.load(),
+        VersionCheckService.instance.init(),
+        GithubUpdateService.instance.init(),
+        TrustGroupService.instance.init(),
+        AppLocale.instance.load(),
+        ThemeController.instance.load(),
+        SkinController.instance.load(),
+        PanicContactStore.instance.load(),
+        AvoidanceFilterStore.instance.load(),
+        AppPreferencesStore.instance.load(),
+        TutorialStore.instance.load(),
+        StartScreenStore.instance.load(),
+        orientationFuture,
+      ]).timeout(const Duration(seconds: 15));
+    } catch (e, st) {
       if (kDebugMode) {
-        debugPrint('[main] ⚠ Erreur init APK backup : $e\n$st');
+        debugPrint('[main] ⚠ Timeout ou erreur init parallèle : $e\n$st');
       }
       ClientDebugLogger.instance.log(
-        'Erreur APK backup',
+        'Timeout init parallèle',
         details: e.toString(),
-        emoji: '📦',
+        emoji: '⏱️',
       );
-    }),
-  );
+    }
 
-  if (kDebugMode) {
-    debugPrint('[main] orientation verrouillée + logger client initialisé');
-  }
+    // === Étape 2 : Sauvegarde de l'APK source (premier lancement uniquement) ===
+    // Non-bloquant : s'exécute en arrière-plan sans retarder le démarrage.
+    // Copie l'APK installé vers le stockage Documents persistant pour
+    // la fonctionnalité de distribution P2P (partage sans Play Store).
+    unawaited(
+      ApkBackupService.instance.init().catchError((e, st) {
+        if (kDebugMode) {
+          debugPrint('[main] ⚠ Erreur init APK backup : $e\n$st');
+        }
+        ClientDebugLogger.instance.log(
+          'Erreur APK backup',
+          details: e.toString(),
+          emoji: '📦',
+        );
+      }),
+    );
 
-  // === Étape 3 : Initialisation de la "ruche" réseau décentralisée ===
-  if (kDebugMode) {
+    if (kDebugMode) {
+      debugPrint('[main] orientation verrouillée + logger client initialisé');
+    }
+
+    // === Étape 3 : Initialisation de la "ruche" réseau décentralisée ===
+    if (kDebugMode) {
+      try {
+        debugPrint('[main] ${NetworkConfig.describe()}');
+      } catch (_) {
+        debugPrint('[main] NetworkConfig indisponible');
+      }
+    }
+
+    // Flag indiquant si l'initialisation réseau a réussi. Si false,
+    // les services dépendants de Hive (Geofencing, Proximity) ne
+    // démarrent pas, évitant la cascade "Bad state: HiveAlertDatabase
+    // non initialisée".
+    var networkInitOk = false;
+
     try {
-      debugPrint('[main] ${NetworkConfig.describe()}');
-    } catch (_) {
-      debugPrint('[main] NetworkConfig indisponible');
+      // Charge la clé maîtresse depuis le keystore sécurisé
+      // (Android Keystore / iOS Keychain). Génère une clé
+      // aléatoire au premier lancement si nécessaire.
+      final masterKey = await KeyStoreService.instance.loadOrCreateMasterKey();
+
+      ClientDebugLogger.instance.log(
+        'Démarrage app',
+        details: 'Web mode',
+        emoji: '🚀',
+      );
+
+      final bootstrap = await buildNetworkBootstrap(
+        primaryServer: NetworkConfig.primaryServer,
+        relayUrl: NetworkConfig.relayUrl,
+        masterKey: masterKey,
+        initialBackupChain: NetworkConfig.initialSecondaryServer.isEmpty
+            ? const []
+            : await _seedSingleBackup(
+                NetworkConfig.initialSecondaryServer, masterKey),
+      );
+
+      await NetworkCoordinator.instance.init(
+        failoverConfig: bootstrap.failoverConfig,
+        transports: bootstrap.transports,
+        localPeerId: bootstrap.peerId,
+      );
+
+      if (kDebugMode) {
+        debugPrint('[main] réseau StreetPhare initialisé sur '
+            '${describePlatform()}');
+      }
+
+      // === Étape 5 : Intelligence StreetPhare (services légers uniquement) ===
+      // Les services sans accès natif lourd démarrent ici.
+      ConnectivityService.instance.start();
+      EventManager.instance.start();
+      unawaited(AppShareService.instance.initDeepLinks());
+      HiveMessagingService.instance.start();
+      unawaited(NotificationService.instance.showPersistentNotification());
+      unawaited(StreetMedicService.instance.init());
+
+      networkInitOk = true;
+
+      // Démarre le heartbeat serveur après l'init réseau (FailoverManager prêt).
+      ServerHeartbeatService.instance.start();
+
+      // Démarre le service de bug report offline-first.
+      unawaited(BugReportService.instance.start());
+
+      // Pont vers la surveillance d'arrière-plan (service avant-plan) :
+      // publie l'identité locale + maintient le battement de cœur « app
+      // vivante » pour que l'isolate du service prenne le relais (alertes et
+      // messages) dès que l'application est fermée.
+      BackgroundSurveillanceBridge.start(
+        selfSenderId: NetworkCoordinator.instance.ephemeralUserId,
+      );
+
+      // Prépare le moteur de routage GraphHopper embarqué en arrière-plan.
+      // Nécessite le fichier assets/osm/fleurus.osm.pbf (sinon le moteur
+      // reste désactivé et la cascade bascule sur OSRM public).
+      unawaited(OsmAndNativeChannel.instance.initEngine());
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('[main] ERREUR initialisation réseau : $e\n$st');
+      }
+      ClientDebugLogger.instance.log(
+        'ERREUR init réseau',
+        details: e.toString(),
+        emoji: '❌',
+      );
     }
-  }
 
-  // Flag indiquant si l'initialisation réseau a réussi. Si false,
-  // les services dépendants de Hive (Geofencing, Proximity) ne
-  // démarrent pas, évitant la cascade "Bad state: HiveAlertDatabase
-  // non initialisée".
-  var networkInitOk = false;
-
-  try {
-    // Charge la clé maîtresse depuis le keystore sécurisé
-    // (Android Keystore / iOS Keychain). Génère une clé
-    // aléatoire au premier lancement si nécessaire.
-    final masterKey = await KeyStoreService.instance.loadOrCreateMasterKey();
-
-    ClientDebugLogger.instance.log(
-      'Démarrage app',
-      details: 'Web mode',
-      emoji: '🚀',
-    );
-
-    final bootstrap = await buildNetworkBootstrap(
-      primaryServer: NetworkConfig.primaryServer,
-      relayUrl: NetworkConfig.relayUrl,
-      masterKey: masterKey,
-      initialBackupChain: NetworkConfig.initialSecondaryServer.isEmpty
-          ? const []
-          : await _seedSingleBackup(
-              NetworkConfig.initialSecondaryServer, masterKey),
-    );
-
-    await NetworkCoordinator.instance.init(
-      failoverConfig: bootstrap.failoverConfig,
-      transports: bootstrap.transports,
-      localPeerId: bootstrap.peerId,
-    );
-
-    if (kDebugMode) {
-      debugPrint('[main] réseau StreetPhare initialisé sur '
-          '${describePlatform()}');
-    }
-
-    // === Étape 5 : Intelligence StreetPhare (services légers uniquement) ===
-    // Les services sans accès natif lourd démarrent ici.
-    ConnectivityService.instance.start();
-    EventManager.instance.start();
-    unawaited(AppShareService.instance.initDeepLinks());
-    HiveMessagingService.instance.start();
-    unawaited(NotificationService.instance.showPersistentNotification());
-    unawaited(StreetMedicService.instance.init());
-
-    networkInitOk = true;
-
-    // Démarre le heartbeat serveur après l'init réseau (FailoverManager prêt).
-    ServerHeartbeatService.instance.start();
-
-    // Démarre le service de bug report offline-first.
-    unawaited(BugReportService.instance.start());
-
-    // Pont vers la surveillance d'arrière-plan (service avant-plan) :
-    // publie l'identité locale + maintient le battement de cœur « app
-    // vivante » pour que l'isolate du service prenne le relais (alertes et
-    // messages) dès que l'application est fermée.
-    BackgroundSurveillanceBridge.start(
-      selfSenderId: NetworkCoordinator.instance.ephemeralUserId,
-    );
-
-    // Prépare le moteur de routage GraphHopper embarqué en arrière-plan.
-    // Nécessite le fichier assets/osm/fleurus.osm.pbf (sinon le moteur
-    // reste désactivé et la cascade bascule sur OSRM public).
-    unawaited(OsmAndNativeChannel.instance.initEngine());
-  } catch (e, st) {
-    if (kDebugMode) {
-      debugPrint('[main] ERREUR initialisation réseau : $e\n$st');
-    }
-    ClientDebugLogger.instance.log(
-      'ERREUR init réseau',
-      details: e.toString(),
-      emoji: '❌',
-    );
-  }
-
-  runApp(const StreetPhareApp());
-
-  // === Étape 6 : Services géolocalisés (démarrage différé après 1er rendu) ===
-  // Le GeofencingService et ProximityValidationService ouvrent des flux
-  // natifs (Geolocator.getPositionStream) qui peuvent saturer le thread UI
-  // et provoquer des drops de frames. On les démarre APRÈS le premier
-  // rendu pour que l'UI soit responsive immédiatement.
-  //
-  // ⚠️ Si l'init réseau a échoué, Hive n'a jamais été ouverte. On bloque
-  //    le démarrage pour éviter la cascade "Bad state: HiveAlertDatabase
-  //    non initialisée" en boucle.
-  if (networkInitOk) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // === Étape 6 : Services géolocalisés ===
+    // Le GeofencingService et ProximityValidationService ouvrent des flux
+    // natifs (Geolocator.getPositionStream) qui peuvent saturer le thread UI
+    // et provoquer des drops de frames. L'app est déjà affichée (`runApp` a
+    // été appelé avant le bootstrap) : un microtask suffit à différer leur
+    // démarrage sans bloquer la suite.
+    //
+    // ⚠️ Si l'init réseau a échoué, Hive n'a jamais été ouverte. On bloque
+    //    le démarrage pour éviter la cascade "Bad state: HiveAlertDatabase
+    //    non initialisée" en boucle.
+    if (networkInitOk) {
       scheduleMicrotask(() {
         GeofencingService.instance.start();
         ProximityValidationService.instance.start();
       });
-    });
+    }
+
+    // === Étape 7 : Vérification des mises à jour GitHub (non bloquante) ===
+    // Lancée après le premier rendu, avec un délai pour ne pas gêner le
+    // démarrage. Si une nouvelle release est détectée, une boîte de dialogue
+    // informe l'utilisateur (via la clé globale du navigateur).
+    // === Étape 7b : Sync de la config serveur (non bloquante) ===
+    // Récupère GET /api/config et applique les paramètres distants (rayon de
+    // fusion, seuil de consensus, densité, TTLs). En cas d'échec, les valeurs
+    // par défaut locales restent actives.
+    unawaited(ServerConfigService.instance.fetchAndApply());
+
+    unawaited(_checkGithubUpdate());
+
+    // Écoute les demandes de suivi de position (groupe de confiance) : affiche
+    // une boîte de dialogue de consentement (accepter / refuser / suivre en retour)
+    // quand l'application est au premier plan.
+    TrustGroupService.instance.lastIncomingRequest
+        .addListener(_onIncomingFollowRequest);
+
+    // Écoute les invitations à rejoindre une discussion de groupe : affiche un
+    // dialogue de consentement quand l'application est au premier plan.
+    HiveMessagingService.instance.lastIncomingInvite
+        .addListener(_onIncomingThreadInvite);
+  } catch (e, st) {
+    // Le bootstrap ne doit jamais faire échouer l'app : on journalise et le
+    // splash poursuit sa séquence (mode dégradé, comme avant).
+    if (kDebugMode) {
+      debugPrint('[main] ⚠ Erreur bootstrap : $e\n$st');
+    }
+    ClientDebugLogger.instance.log(
+      'Erreur bootstrap',
+      details: e.toString(),
+      emoji: '❌',
+    );
+  } finally {
+    // Dans TOUS les cas (succès, erreur, timeout), le splash doit poursuivre.
+    AppBootstrap.complete();
   }
-
-  // === Étape 7 : Vérification des mises à jour GitHub (non bloquante) ===
-  // Lancée après le premier rendu, avec un délai pour ne pas gêner le
-  // démarrage. Si une nouvelle release est détectée, une boîte de dialogue
-  // informe l'utilisateur (via la clé globale du navigateur).
-  // === Étape 7b : Sync de la config serveur (non bloquante) ===
-  // Récupère GET /api/config et applique les paramètres distants (rayon de
-  // fusion, seuil de consensus, densité, TTLs). En cas d'échec, les valeurs
-  // par défaut locales restent actives.
-  unawaited(ServerConfigService.instance.fetchAndApply());
-
-  unawaited(_checkGithubUpdate());
-
-  // Écoute les demandes de suivi de position (groupe de confiance) : affiche
-  // une boîte de dialogue de consentement (accepter / refuser / suivre en retour)
-  // quand l'application est au premier plan.
-  TrustGroupService.instance.lastIncomingRequest
-      .addListener(_onIncomingFollowRequest);
-
-  // Écoute les invitations à rejoindre une discussion de groupe : affiche un
-  // dialogue de consentement quand l'application est au premier plan.
-  HiveMessagingService.instance.lastIncomingInvite
-      .addListener(_onIncomingThreadInvite);
 }
 
 Future<List<String>> _seedSingleBackup(

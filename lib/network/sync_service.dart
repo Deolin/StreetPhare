@@ -21,6 +21,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/models/alert_model.dart';
 import '../core/network/peer_counter_service.dart';
+import '../core/network/shared_http_client.dart';
 import '../database/alert_ttl_policy.dart';
 import '../database/hive_alert_database.dart';
 import 'failover_manager.dart';
@@ -299,7 +300,7 @@ class SyncService {
     };
 
     final uri = Uri.parse('$serverBase/api/sync-push');
-    final response = await http
+    final response = await sharedHttpClient
         .post(
           uri,
           headers: {'Content-Type': 'application/json'},
@@ -371,7 +372,7 @@ class SyncService {
       final uri = Uri.parse('$serverBase/api/sync-check')
           .replace(queryParameters: {'since': since});
 
-      final response = await http.get(uri).timeout(syncTimeout);
+      final response = await sharedHttpClient.get(uri).timeout(syncTimeout);
 
       // Gestion du 429 côté pull aussi.
       if (response.statusCode == 429) {

@@ -8,6 +8,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:flutter_streetphare/network/transports/ble_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,9 @@ class _FakeBle implements FlutterReactiveBle {
       StreamController<BleStatus>.broadcast();
   final List<StreamController<DiscoveredDevice>> scans = [];
 
+  /// Modes de scan demandés, dans l'ordre (vérifie le mode adaptatif).
+  final List<ScanMode> scanModes = [];
+
   @override
   Stream<BleStatus> get statusStream => statusController.stream;
 
@@ -32,6 +36,7 @@ class _FakeBle implements FlutterReactiveBle {
   }) {
     final controller = StreamController<DiscoveredDevice>();
     scans.add(controller);
+    scanModes.add(scanMode);
     return controller.stream;
   }
 
@@ -133,6 +138,33 @@ void main() {
         BleMeshTransport.isAdapterUnavailableError(Exception('timeout')),
         isFalse,
       );
+    });
+
+    test(
+        'mode de scan adaptatif : balanced au premier plan, lowPower en '
+        'arrière-plan', () async {
+      await transport.start();
+      expect(ble.scanModes, [ScanMode.balanced]);
+
+      // Volet de notifications / dialogue : pas de bascule.
+      transport.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(ble.scanModes, [ScanMode.balanced]);
+
+      // Passage en arrière-plan → lowPower (scan redémarré).
+      transport.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(ble.scanModes, [ScanMode.balanced, ScanMode.lowPower]);
+      expect(transport.debugScanActive, isTrue);
+
+      // Retour au premier plan → balanced.
+      transport.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(
+        ble.scanModes,
+        [ScanMode.balanced, ScanMode.lowPower, ScanMode.balanced],
+      );
+      expect(transport.debugScanActive, isTrue);
     });
   });
 }
