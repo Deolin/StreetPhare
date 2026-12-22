@@ -6,6 +6,9 @@
 // (`PaintingBinding.instance.imageCache`). Sans égalité par valeur, chaque
 // `getImage()` produit une clé unique → aucun hit de cache et re-décodage du
 // PNG de la tuile à chaque reconstruction du widget tuile.
+//
+// Vérifie aussi le layout du cache disque (`tileCacheFilePath`), qui doit
+// rester aligné avec le natif Android (`MapTileDownloadPlugin`).
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_streetphare/features/map/local_first_tile_provider.dart';
@@ -101,6 +104,24 @@ void main() {
 
       expect(a, equals(b));
       expect(a.hashCode, equals(b.hashCode));
+    });
+  });
+
+  group('tileCacheFilePath', () {
+    test('respecte le layout natif <cacheDir>/z/x/y.png', () {
+      expect(
+        tileCacheFilePath('/data/tiles', const TileCoordinates(3, 5, 8)),
+        '/data/tiles/8/3/5.png',
+      );
+    });
+
+    test('deux tuiles distinctes → deux chemins distincts', () {
+      const a = TileCoordinates(3, 5, 8);
+      const b = TileCoordinates(4, 5, 8);
+      expect(
+        tileCacheFilePath('/cache', a),
+        isNot(equals(tileCacheFilePath('/cache', b))),
+      );
     });
   });
 }

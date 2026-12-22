@@ -24,6 +24,14 @@ import 'package:http/http.dart' as http;
 
 import '../../services/map_tile_download_service.dart';
 
+/// Chemin du fichier de cache disque d'une tuile : `<cacheDir>/<z>/<x>/<y>.png`.
+///
+/// Doit rester aligné avec le layout natif Android (cf.
+/// `MapTileDownloadPlugin.kt` : `File(File(cacheDir, "$z/$x"), "$y.png")`) et
+/// avec le pré-téléchargement (`MapTileDownloadService.downloadTile`).
+String tileCacheFilePath(String cacheDir, TileCoordinates coordinates) =>
+    '$cacheDir/${coordinates.z}/${coordinates.x}/${coordinates.y}.png';
+
 class LocalFirstTileProvider extends TileProvider {
   LocalFirstTileProvider({
     super.headers,
@@ -50,8 +58,13 @@ class LocalFirstTileProvider extends TileProvider {
   static const int _maxMemoryTiles = 512;
   final Map<String, Uint8List> _memoryTiles = <String, Uint8List>{};
 
-  /// Chemin du répertoire de cache PERSISTANT (résolu une seule fois).
-  String? _tileCacheDir;
+  /// Chemin du répertoire de cache PERSISTANT, résolu UNE SEULE fois (future
+  /// mémoïsé : les premières tuiles se chargent en parallèle et ne doivent pas
+  /// déclencher autant d'appels au MethodChannel).
+  Future<String?>? _tileCacheDirFuture;
+
+  /// Dossiers de cache disque `z/x` déjà créés (évite un `create()` par tuile).
+  final Set<String> _createdTileDirs = <String>{};
 
   Uint8List? _memoryGet(TileCoordinates c) =>
       _memoryTiles['${c.z}/${c.x}/${c.y}'];
@@ -61,10 +74,20 @@ class LocalFirstTileProvider extends TileProvider {
     _memoryTiles['${c.z}/${c.x}/${c.y}'] = bytes;
   }
 
-  Future<String?> _tileCacheDirPath() async {
-    if (_tileCacheDir != null) return _tileCacheDir;
-    _tileCacheDir = await _downloadService.getTileCacheDir();
-    return _tileCacheDir;
+  Future<String?> _tileCacheDirPath() {
+    return _tileCacheDirFuture ??=
+        _downloadService.getTileCacheDir().then<String?>((dir) {
+      if (dir == null || dir.isEmpty) {
+        // Indisponible (plateforme non supportée ou échec ponctuel) :
+        // on pourra retenter au prochain appel.
+        _tileCacheDirFuture = null;
+        return null;
+      }
+      return dir;
+    }).catchError((Object _) {
+      _tileCacheDirFuture = null;
+      return null;
+    });
   }
 
   @override
@@ -75,13 +98,13 @@ class LocalFirstTileProvider extends TileProvider {
     return _LocalFirstTileImageProvider(
       coordinates: coordinates,
       options: options,
-      downloadService: _downloadService,
       owner: this,
     );
   }
 
   @override
   void dispose() {
+    _createdTileDirs.clear();
     _httpClient.close();
     super.dispose();
   }
@@ -104,13 +127,11 @@ class _LocalFirstTileImageProvider
   _LocalFirstTileImageProvider({
     required this.coordinates,
     required TileLayer options,
-    required this.downloadService,
     required this.owner,
   })  : url = _resolveUrl(owner, coordinates, options),
         fallbackUrl = _resolveFallbackUrl(owner, coordinates, options);
 
   final TileCoordinates coordinates;
-  final MapTileDownloadService downloadService;
   final LocalFirstTileProvider owner;
 
   /// URL primaire résolue pour cette tuile (serveur StreetPhare).
@@ -199,27 +220,34 @@ class _LocalFirstTileImageProvider
     final Uint8List? cached = owner._memoryGet(coordinates);
     if (cached != null) return _decode(cached, decode);
 
-    // 2) Cache local persistant.
-    final String? localPath = await downloadService.getLocalTilePath(
-      z: coordinates.z,
-      x: coordinates.x,
-      y: coordinates.y,
-    );
-    if (localPath != null && localPath.isNotEmpty) {
-      final File file = File(localPath);
-      if (file.existsSync()) {
+    // 2) Cache local persistant. Le chemin est calculé en Dart à partir du
+    //    dossier de cache résolu UNE seule fois (même layout que le natif :
+    //    `<cacheDir>/z/x/y.png`) : plus d'aller-retour MethodChannel par
+    //    tuile (`getLocalTilePath` était appelé pour chaque tuile).
+    final String? cacheDir = await owner._tileCacheDirPath();
+    if (cacheDir != null) {
+      final File file = File(tileCacheFilePath(cacheDir, coordinates));
+      try {
         final Uint8List bytes = await file.readAsBytes();
-        owner._memoryPut(coordinates, bytes);
-        return _decode(bytes, decode);
+        if (bytes.isNotEmpty) {
+          owner._memoryPut(coordinates, bytes);
+          return await _decode(bytes, decode);
+        }
+      } on FileSystemException {
+        // Tuile absente du cache disque → on passe au réseau.
       }
     }
 
-    // 3) Serveur StreetPhare (puis persistance locale).
+    // 3) Serveur StreetPhare (puis persistance locale en arrière-plan).
     try {
       final Uint8List bytes = await _fetch(url, isServer: true);
       owner._memoryPut(coordinates, bytes);
-      await _persistToDisk(bytes);
-      return await _decode(bytes, decode);
+      // Décoder AVANT d'écrire sur disque : l'affichage de la tuile ne doit
+      // pas attendre l'I/O disque. La persistance est lancée en arrière-plan
+      // (best-effort, jamais bloquante pour l'affichage).
+      final ui.Codec codec = await _decode(bytes, decode);
+      unawaited(_persistToDisk(bytes));
+      return codec;
     } on _RateLimitException catch (error) {
       // 429 : on informe l'utilisateur et on NE bascule PAS vers OSM,
       // par respect de la limite demandée par le serveur.
@@ -240,8 +268,9 @@ class _LocalFirstTileImageProvider
       try {
         final Uint8List bytes = await _fetch(osmUrl, isServer: false);
         owner._memoryPut(coordinates, bytes);
-        await _persistToDisk(bytes);
-        return await _decode(bytes, decode);
+        final ui.Codec codec = await _decode(bytes, decode);
+        unawaited(_persistToDisk(bytes));
+        return codec;
       } on Exception catch (_) {
         // OSM indisponible également.
       }
@@ -280,21 +309,31 @@ class _LocalFirstTileImageProvider
   }
 
   /// Copie la tuile téléchargée dans le cache local PERSISTANT
-  /// (`getTileCacheDir`/z/x/y.png) pour qu'elle soit servie en local lors
-  /// des prochains mouvements de carte, sans re-solliciter le serveur.
+  /// (`<cacheDir>/z/x/y.png`) pour qu'elle soit servie en local lors des
+  /// prochains mouvements de carte, sans re-solliciter le serveur.
+  ///
+  /// Lancée en arrière-plan (`unawaited`) APRÈS le décodage : ne bloque jamais
+  /// l'affichage. `flush: false` (pas de fsync) limite le coût I/O.
   Future<void> _persistToDisk(Uint8List bytes) async {
+    final String? cacheDir = await owner._tileCacheDirPath();
+    if (cacheDir == null || cacheDir.isEmpty) return;
+
+    final String dirPath = '$cacheDir/${coordinates.z}/${coordinates.x}';
+    final String filePath = tileCacheFilePath(cacheDir, coordinates);
     try {
-      final String? cacheDir = await owner._tileCacheDirPath();
-      if (cacheDir == null || cacheDir.isEmpty) return;
-      final Directory dir =
-          Directory('$cacheDir/${coordinates.z}/${coordinates.x}');
-      await dir.create(recursive: true);
-      final File file = File('${dir.path}/${coordinates.y}.png');
+      // Un seul `create(recursive: true)` par dossier `z/x` (mémorisé).
+      if (owner._createdTileDirs.add(dirPath)) {
+        await Directory(dirPath).create(recursive: true);
+      }
+      final File file = File(filePath);
       if (!file.existsSync()) {
-        await file.writeAsBytes(bytes, flush: true);
+        await file.writeAsBytes(bytes, flush: false);
       }
     } catch (_) {
-      // Persistance best-effort : ne doit jamais casser l'affichage.
+      // Dossier peut-être supprimé entre-temps : on oublie son état pour
+      // retenter sa création au prochain passage. Persistance best-effort :
+      // ne doit jamais casser l'affichage.
+      owner._createdTileDirs.remove(dirPath);
     }
   }
 
