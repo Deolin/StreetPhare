@@ -91,7 +91,7 @@ Règles de placement :
 ```bash
 flutter pub get
 flutter run                     # exécution
-flutter build apk --release     # build Android
+flutter build apk --release --split-per-abi     # build Android (1 APK par ABI)
 flutter build windows --release # build Windows
 ```
 

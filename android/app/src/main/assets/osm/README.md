@@ -3,19 +3,33 @@
 ## Emplacement attendu du fichier
 
 ```text
-android/app/src/main/assets/osm/fleurus.osm.pbf   ← recommandé (PBF)
-android/app/src/main/assets/osm/fleurus.osm       ← XML (Overpass Turbo)
+android/app/src/main/assets/osm/fleurus.osm.pbf   ← fourni dans le dépôt (~630 Ko)
+android/app/src/main/assets/osm/fleurus.osm       ← XML (Overpass Turbo, non versionné)
 ```
 
 Le plugin accepte **PBF** (`.osm.pbf`) **ou** XML (`.osm` / `.osm.xml`),
-essayés dans cet ordre. Le fichier **n'est pas inclus** dans le dépôt Git
-(trop volumineux). Il doit être téléchargé et placé ici avant de compiler.
+essayés dans cet ordre (cf. `OSM_ASSET_CANDIDATES` dans
+`OsmAndBridgePlugin.kt`).
+
+L'extrait **PBF** de la zone de Fleurus (72 182 nœuds, 15 341 ways, ~630 Ko)
+est **versionné** : le moteur GraphHopper embarqué fonctionne sans étape
+manuelle. Il remplace l'ancien extrait XML `fleurus.osm` (10,7 Mo) — même
+contenu, mais ~17× plus léger dans l'APK et bien plus rapide à importer.
 
 ---
 
-## Comment obtenir `fleurus.osm.pbf`
+## Régénérer `fleurus.osm.pbf`
 
-### Option 1 — Geofabrik (recommandée)
+### Option 1 — Script du dépôt (Overpass, recommandée)
+
+```bash
+node scripts/fetch_fleurus_osm.js
+```
+
+Le script demande l'extrait directement en PBF à Overpass et écrit
+`fleurus.osm.pbf` (repli XML si Overpass ne renvoie pas de PBF).
+
+### Option 2 — Geofabrik + osmium
 
 Télécharger l'extrait Belgique puis découper avec `osmium` :
 
@@ -31,14 +45,47 @@ osmium extract --bbox 4.50,50.44,4.60,50.52 belgium-latest.osm.pbf --output fleu
 cp fleurus.osm.pbf android/app/src/main/assets/osm/fleurus.osm.pbf
 ```
 
-### Option 2 — Overpass Turbo (petits extraits, sans osmium)
+### Option 3 — Convertir un XML existant en PBF (pyosmium)
 
-1. Ouvrir <https://overpass-turbo.eu>
-2. Sélectionner la zone de Fleurus (6220)
-3. Exporter → OpenStreetMap **XML**
-4. Enregistrer le fichier `fleurus.osm`
-5. Copier dans `android/app/src/main/assets/osm/fleurus.osm`
-   (le plugin le détecte automatiquement, pas besoin d'osmium)
+C'est ainsi que l'extrait versionné a été produit depuis l'ancien
+`fleurus.osm` (XML). Pour refaire la conversion depuis un XML frais (export
+Overpass Turbo → OpenStreetMap **XML**, ou JOSM) :
+
+```bash
+pip install osmium
+```
+
+```python
+# convert_osm_to_pbf.py — convertit fleurus.osm (XML) en fleurus.osm.pbf
+import osmium
+
+
+class Copy(osmium.SimpleHandler):
+    def __init__(self, w):
+        super().__init__()
+        self.w = w
+
+    def node(self, n):
+        self.w.add_node(n)
+
+    def way(self, w):
+        self.w.add_way(w)
+
+    def relation(self, r):
+        self.w.add_relation(r)
+
+
+writer = osmium.SimpleWriter('fleurus.osm.pbf')
+Copy(writer).apply_file('fleurus.osm')
+writer.close()
+```
+
+> Le XML doit être ordonné « nœuds avant ways » et sans IDs de nœuds en
+> double (GraphHopper l'exige) : `node scripts/fix_osm_order.js fleurus.osm`
+> s'en charge. Le PBF produit conserve cet ordre.
+
+Un fichier XML placé directement dans `assets/osm/fleurus.osm` reste accepté
+par le plugin (repli si aucun PBF n'est présent).
 
 ---
 
@@ -72,7 +119,7 @@ W/StreetPhare.OsmAndBridge: Fichier OSM absent — moteur désactivé.
 
 | Zone | Taille .pbf |
 |------|-------------|
-| Fleurus seul (~6 km²) | ~2–5 MB |
+| **Fleurus seul (~6 km²) — extrait du dépôt** | **~0,6 Mo** (PBF) · 10,7 Mo en XML |
 | Arrondissement de Charleroi | ~25 MB |
 | Province du Hainaut | ~80 MB |
 

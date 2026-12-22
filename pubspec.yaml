@@ -3,12 +3,16 @@ flutter:
   uses-material-design: true
   generate: true
 
-  # To add assets to your application, add an assets section, like this:
+  # Ressources embarquées dans le bundle Flutter.
+  # Liste explicite (pas de dossiers entiers) : les sources d'icônes
+  # (`assets/icon/*`, `assets/mars/launcher_icon.png|.svg`) ne servent qu'à
+  # `flutter_launcher_icons` (lues sur disque au build) et n'ont pas à être
+  # embarquées dans l'APK (~1 Mo évité).
   assets:
-    - assets/icon/
-    - assets/mars/
-  #   - images/a_dot_burr.jpeg
-  #   - images/a_dot_ham.jpeg
+    - assets/mars/alien_head.svg
+    - assets/mars/cow.svg
+    - assets/mars/mars_background.svg
+    - assets/mars/spaceship.svg
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware

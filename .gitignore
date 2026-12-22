@@ -65,9 +65,11 @@ CLIENT_DEBUG.md.tmp
 status/SERVER_STATUS_3000.md
 status/SERVER_STATUS_3001.md
 status/CLIENT_DEBUG.md
+# Extraits OSM volumineux (hors dépôt).
+# NB : l'extrait Fleurus léger `android/app/src/main/assets/osm/fleurus.osm.pbf`
+# (~630 Ko) EST versionné (moteur GraphHopper embarqué).
 belgium-latest.osm.pbf
 server_dart/assets/osm/belgium-260623.osm.pbf
-android/app/src/main/assets/osm/fleurus.osm.pbf
 server/assets/osm/belgium-260623.osm.pbf
 # Widget Preview related
 .widget_preview/

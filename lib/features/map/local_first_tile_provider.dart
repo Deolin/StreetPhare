@@ -96,25 +96,85 @@ class LocalFirstTileProvider extends TileProvider {
   }
 }
 
+/// ImageProvider d'une tuile : résout la source réelle (mémoire → disque →
+/// serveur → OSM) et expose une IDENTITÉ stable (`==`/`hashCode`) pour que le
+/// cache d'images décodées de Flutter puisse réutiliser les tuiles.
 class _LocalFirstTileImageProvider
     extends ImageProvider<_LocalFirstTileImageProvider> {
   _LocalFirstTileImageProvider({
     required this.coordinates,
-    required this.options,
+    required TileLayer options,
     required this.downloadService,
     required this.owner,
-  });
+  })  : url = _resolveUrl(owner, coordinates, options),
+        fallbackUrl = _resolveFallbackUrl(owner, coordinates, options);
 
   final TileCoordinates coordinates;
-  final TileLayer options;
   final MapTileDownloadService downloadService;
   final LocalFirstTileProvider owner;
+
+  /// URL primaire résolue pour cette tuile (serveur StreetPhare).
+  ///
+  /// Avec [fallbackUrl], elle constitue l'identité de la tuile pour le cache
+  /// d'images de Flutter (voir [operator ==]).
+  final String url;
+
+  /// URL de repli résolue (OpenStreetMap), ou `null` si aucun repli.
+  final String? fallbackUrl;
+
+  /// Résout l'URL primaire via [LocalFirstTileProvider.getTileUrl], en
+  /// tolérant l'absence de `urlTemplate`/`wmsOptions` (l'échec réel est levé
+  /// au chargement de la tuile, pas à la construction du provider).
+  static String _resolveUrl(
+    LocalFirstTileProvider owner,
+    TileCoordinates coordinates,
+    TileLayer options,
+  ) {
+    try {
+      return owner.getTileUrl(coordinates, options);
+    } catch (_) {
+      return options.urlTemplate ?? '';
+    }
+  }
+
+  /// Résout l'URL de repli (voir [_resolveUrl]).
+  static String? _resolveFallbackUrl(
+    LocalFirstTileProvider owner,
+    TileCoordinates coordinates,
+    TileLayer options,
+  ) {
+    try {
+      return owner.getTileFallbackUrl(coordinates, options);
+    } catch (_) {
+      return options.fallbackUrl;
+    }
+  }
 
   @override
   Future<_LocalFirstTileImageProvider> obtainKey(
     ImageConfiguration configuration,
   ) =>
       SynchronousFuture(this);
+
+  /// Deux providers décrivant la MÊME tuile doivent être égaux : [obtainKey]
+  /// renvoie `this`, donc cette égalité EST la clé du cache d'images de
+  /// Flutter (`PaintingBinding.instance.imageCache`). Sans elle (égalité par
+  /// identité), chaque `getImage()` produisait une clé unique → aucun hit du
+  /// cache et re-décodage PNG de la tuile à chaque reconstruction du widget.
+  ///
+  /// Sont volontairement EXCLUS de l'égalité (comme pour le
+  /// `NetworkTileImageProvider` de flutter_map) : `owner`, `downloadService`
+  /// et `headers` — ils ne changent pas le contenu de la tuile.
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is _LocalFirstTileImageProvider &&
+          other.coordinates == coordinates &&
+          other.url == url &&
+          other.fallbackUrl == fallbackUrl);
+
+  @override
+  int get hashCode => Object.hash(coordinates, url, fallbackUrl);
 
   @override
   ImageStreamCompleter loadImage(
@@ -156,10 +216,7 @@ class _LocalFirstTileImageProvider
 
     // 3) Serveur StreetPhare (puis persistance locale).
     try {
-      final Uint8List bytes = await _fetch(
-        owner.getTileUrl(coordinates, options),
-        isServer: true,
-      );
+      final Uint8List bytes = await _fetch(url, isServer: true);
       owner._memoryPut(coordinates, bytes);
       await _persistToDisk(bytes);
       return await _decode(bytes, decode);
@@ -167,13 +224,18 @@ class _LocalFirstTileImageProvider
       // 429 : on informe l'utilisateur et on NE bascule PAS vers OSM,
       // par respect de la limite demandée par le serveur.
       owner._notifyRateLimit(error.waitFor);
+      // La tuile transparente ne doit pas rester dans le cache d'images
+      // (sinon la tuile resterait blanche même après la fin du quota) :
+      // évincer une image encore « pending » retire son écouteur de cache
+      // et empêche son insertion (cf. ImageCache.evict).
+      unawaited(evict());
       return _decode(TileProvider.transparentImage, decode);
     } on Exception catch (_) {
       // Serveur injoignable/en erreur → on tente le fallback OSM.
     }
 
     // 4) Internet OpenStreetMap (uniquement si le serveur est indisponible).
-    final String? osmUrl = owner.getTileFallbackUrl(coordinates, options);
+    final String? osmUrl = fallbackUrl;
     if (osmUrl != null) {
       try {
         final Uint8List bytes = await _fetch(osmUrl, isServer: false);
@@ -185,7 +247,10 @@ class _LocalFirstTileImageProvider
       }
     }
 
-    // Échec total → tuile transparente (pas de crash).
+    // Échec total → tuile transparente (pas de crash). On évince la clé du
+    // cache d'images pour permettre une nouvelle tentative au prochain
+    // affichage de la tuile (voir le cas 429 ci-dessus).
+    unawaited(evict());
     return _decode(TileProvider.transparentImage, decode);
   }
 

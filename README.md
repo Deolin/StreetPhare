@@ -97,8 +97,12 @@ lib/
 
 ```bash
 flutter pub get
-flutter run          # ou : flutter build apk --release
+flutter run          # ou : flutter build apk --release --split-per-abi
 ```
+
+> `--split-per-abi` (utilisé aussi par la CI de release) produit un APK par
+> architecture : ~28 Mo pour `arm64-v8a`, contre ~80 Mo pour un APK universel
+> embarquant les 3 ABI (dont `x86_64`, réservé aux émulateurs).
 
 ### Serveur Node.js
 
