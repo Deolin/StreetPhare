@@ -44,6 +44,7 @@ import '../features/streetmedic/presentation/streetmedic_service.dart';
 import '../features/trust_group/presentation/trust_group_service.dart';
 import '../services/connectivity_service.dart';
 import '../services/notification_service.dart';
+import '../services/streetphare_foreground_task.dart';
 import 'collective_panic_service.dart';
 import 'failover_manager.dart';
 import 'network_manager.dart';
@@ -94,6 +95,10 @@ class NetworkCoordinator with WidgetsBindingObserver {
   /// d'écoute passive en arrière-plan et doit être redémarré au retour au
   /// premier plan.
   bool _meshStoppedInBackground = false;
+
+  /// `true` quand la surveillance est maintenue en arrière-plan parce que le
+  /// service avant-plan « surveillance active » est en cours d'exécution.
+  bool _backgroundSurveillanceActive = false;
 
   // [3] Mode dégradé : basculement Hive pur si TOUS les serveurs sont hors ligne.
   /// true = aucun serveur (3000 ni 3001) n'est joignable →
@@ -406,11 +411,43 @@ class NetworkCoordinator with WidgetsBindingObserver {
   }
 
   /// L'application passe en arrière-plan ou est masquée.
-  /// Sauvegarde l'état et gèle les timers sans fermer les sockets.
+  /// Si le service de surveillance (« surveillance active ») est actif, la
+  /// surveillance continue (timers + mesh) pour recevoir réellement les
+  /// signalements et messages ; sinon, sauvegarde l'état et gèle les timers
+  /// sans fermer les sockets.
   void _onAppBackgrounded() {
     if (_lifecyclePaused) return;
     _lifecyclePaused = true;
     _lastBackgroundTimestamp = DateTime.now().toUtc();
+    unawaited(_applyBackgroundPolicy());
+  }
+
+  /// Applique la politique d'arrière-plan :
+  ///   * service de surveillance actif → rien n'est gelé : les timers
+  ///     (sync, upload, purge) et le mesh P2P (BLE / Wi-Fi / relay)
+  ///     restent actifs, les alertes et messages continuent d'arriver ;
+  ///   * service inactif → gel des timers et arrêt du mesh après 5 min
+  ///     (économie de batterie ; l'utilisateur est averti par
+  ///     `BackgroundMonitorGuard`).
+  Future<void> _applyBackgroundPolicy() async {
+    bool serviceRunning;
+    try {
+      serviceRunning = await StreetPhareForegroundTask.isRunning;
+    } catch (_) {
+      serviceRunning = false;
+    }
+    if (!_lifecyclePaused) return; // revenu au premier plan entre-temps
+
+    if (serviceRunning) {
+      _backgroundSurveillanceActive = true;
+      if (kDebugMode) {
+        debugPrint('[NetworkCoordinator] App en arrière-plan — service de '
+            'surveillance actif : timers et mesh MAINTENUS (alertes et '
+            'messages continuent d\'arriver)');
+      }
+      return;
+    }
+    _backgroundSurveillanceActive = false;
 
     // Gèle les timers pour économiser la batterie.
     _uploadTimer?.cancel();
@@ -452,6 +489,8 @@ class NetworkCoordinator with WidgetsBindingObserver {
   void _onAppForegrounded() {
     if (!_lifecyclePaused) return;
     _lifecyclePaused = false;
+    final keptMonitoring = _backgroundSurveillanceActive;
+    _backgroundSurveillanceActive = false;
 
     // Le mesh P2P a été stoppé après le timeout d'écoute passive (5 min) :
     // on le redémarre (transports non disposés) pour retrouver BLE,
@@ -497,7 +536,8 @@ class NetworkCoordinator with WidgetsBindingObserver {
 
     if (kDebugMode) {
       debugPrint('[NetworkCoordinator] App au premier plan '
-          '(après ${downtime.inSeconds}s d\'arrêt) — timers restaurés, '
+          '(après ${downtime.inSeconds}s d\'arrêt) — '
+          '${keptMonitoring ? 'surveillance maintenue en arrière-plan' : 'timers restaurés'}, '
           'sync déclenchée');
     }
   }
@@ -1197,5 +1237,6 @@ class NetworkCoordinator with WidgetsBindingObserver {
     _initialized = false;
     _lifecyclePaused = false;
     _meshStoppedInBackground = false;
+    _backgroundSurveillanceActive = false;
   }
 }

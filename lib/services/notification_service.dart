@@ -17,6 +17,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/messaging/domain/models/hive_message.dart';
+import 'streetphare_foreground_task.dart';
 
 // ============================================================================
 // IDs de notifications
@@ -327,6 +328,22 @@ class NotificationService {
     if (kIsWeb ||
         !(io.Platform.isAndroid || io.Platform.isIOS || io.Platform.isMacOS)) {
       return;
+    }
+
+    // Une seule notification de surveillance : quand le service avant-plan
+    // « surveillance active » tourne, sa notification persistante (obligatoire
+    // côté Android) fait foi. On retire celle-ci pour éviter le doublon.
+    try {
+      if (await StreetPhareForegroundTask.isRunning) {
+        await dismissPersistentNotification();
+        if (kDebugMode) {
+          debugPrint('[NotificationService] notification persistante ignorée '
+              '(service avant-plan « surveillance active » déjà affiché)');
+        }
+        return;
+      }
+    } catch (_) {
+      // En cas de doute (plugin indisponible), on affiche normalement.
     }
 
     const androidDetails = AndroidNotificationDetails(

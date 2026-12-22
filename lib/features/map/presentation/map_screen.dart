@@ -261,6 +261,14 @@ class _MapScreenState extends State<MapScreen>
   /// animée en douceur par le ticker de suivi). `null` = pas d'ajustement.
   double? _navigationTargetZoom;
 
+  /// Mode de transport de l'itinéraire actif (`pedestrian` | `car` |
+  /// `transit`) — conservé pour relancer un calcul « itinéraire alternatif »
+  /// dans le même mode, sans re-proposer la popup de choix du mode.
+  String? _activeRouteMode;
+
+  /// Vrai pendant un calcul « itinéraire alternatif » (anti double-appui).
+  bool _alternativeRouteLoading = false;
+
   /// Détection d'écart : `true` quand on attend un retour sur le tracé avant
   /// de pouvoir re-déclencher un avertissement « hors itinéraire ».
   bool _offRouteArmed = true;
@@ -1791,6 +1799,7 @@ class _MapScreenState extends State<MapScreen>
     _transitMonitor = null;
     _routeManeuvers = const [];
     _navigationTargetZoom = null;
+    _activeRouteMode = null;
     _offRouteArmed = true;
     _offRouteSince = null;
     _offRouteConsecutiveFixes = 0;
@@ -2106,7 +2115,8 @@ class _MapScreenState extends State<MapScreen>
       await _triggerRouteSafe();
       return;
     }
-    final mode = AppPreferencesStore.instance.value.defaultTransportMode ??
+    final mode = _activeRouteMode ??
+        AppPreferencesStore.instance.value.defaultTransportMode ??
         AppPreferencesStore.instance.value.lastTransportMode ??
         'pedestrian';
     _offRouteArmed = true;
@@ -2115,6 +2125,40 @@ class _MapScreenState extends State<MapScreen>
       _routeDestinationLabel,
       transportMode: mode,
     );
+  }
+
+  /// Bouton « Itinéraire alternatif » : relance un calcul depuis la position
+  /// courante vers la destination active et rouvre la feuille de sélection
+  /// (itinéraire recommandé + « Voir les routes alternatives »).
+  ///
+  /// Toujours disponible pour que l'utilisateur puisse demander un nouvel
+  /// itinéraire s'il n'est pas satisfait de celui affiché. Sans destination
+  /// active, se comporte comme le bouton Route Safe (choix de destination).
+  Future<void> _requestAlternativeRoute() async {
+    if (_alternativeRouteLoading) return;
+    _alternativeRouteLoading = true;
+    try {
+      final dest = _routeDestination;
+      if (dest == null) {
+        await _triggerRouteSafe();
+        return;
+      }
+      final mode = _activeRouteMode ??
+          AppPreferencesStore.instance.value.defaultTransportMode ??
+          AppPreferencesStore.instance.value.lastTransportMode ??
+          'pedestrian';
+      if (kDebugMode) {
+        debugPrint('[Navigation] itinéraire alternatif demandé '
+            '(mode=$mode, depuis la position courante)');
+      }
+      await _computeAndShowRoute(
+        dest,
+        _routeDestinationLabel,
+        transportMode: mode,
+      );
+    } finally {
+      _alternativeRouteLoading = false;
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -2233,6 +2277,7 @@ class _MapScreenState extends State<MapScreen>
       _offRouteSince = null;
       _offRouteConsecutiveFixes = 0;
       _lastOffRoutePromptAt = null;
+      _activeRouteMode = chosenMode;
       _routeManeuvers = navigationManeuvers(
         route: selected.points,
         steps: selected.steps,
@@ -4066,6 +4111,7 @@ class _MapScreenState extends State<MapScreen>
                                           _transitMonitor = null;
                                           _routeManeuvers = const [];
                                           _navigationTargetZoom = null;
+                                          _activeRouteMode = null;
                                           _offRouteArmed = true;
                                           _offRouteSince = null;
                                           _offRouteConsecutiveFixes = 0;
@@ -4085,6 +4131,20 @@ class _MapScreenState extends State<MapScreen>
                                 ],
                               ),
                             ),
+
+                            // ── Bouton « Itinéraire alternatif » ────────────────────
+                            // Toujours visible pendant un itinéraire : relance un
+                            // calcul depuis la position courante et rouvre la feuille
+                            // de sélection (recommandé + routes alternatives).
+                            if (_safeRoutePoints != null)
+                              Positioned(
+                                right: 80,
+                                bottom: 164,
+                                child: _AlternativeRouteButton(
+                                  label: s.mapAlternativeRoute,
+                                  onTap: _requestAlternativeRoute,
+                                ),
+                              ),
 
                             // ── Indicateur de destination actuelle ─────────────────
                             ValueListenableBuilder<AppPreferences>(
@@ -4159,6 +4219,14 @@ class _MapScreenState extends State<MapScreen>
                                     foregroundColor: StreetPhareTheme.primary,
                                     borderColor: StreetPhareTheme.primary,
                                     onPressed: () => _triggerRouteSafe(),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _ActionFab(
+                                    icon: Icons.alt_route,
+                                    backgroundColor: StreetPhareTheme.surface,
+                                    foregroundColor: StreetPhareTheme.primary,
+                                    borderColor: StreetPhareTheme.primary,
+                                    onPressed: _requestAlternativeRoute,
                                   ),
                                   const SizedBox(height: 12),
                                   _ActionFab(
@@ -4752,6 +4820,58 @@ class _PlacementBanner extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Pastille « Itinéraire alternatif » affichée sur la carte pendant un
+/// itinéraire : relance un calcul depuis la position courante (feuille de
+/// sélection recommandé + alternatives).
+class _AlternativeRouteButton extends StatelessWidget {
+  const _AlternativeRouteButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 4,
+      color: StreetPhareTheme.surface.withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: StreetPhareTheme.primary.withValues(alpha: 0.5),
+              width: 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.alt_route,
+                size: 14,
+                color: StreetPhareTheme.primary,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: StreetPhareTheme.textPrimary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

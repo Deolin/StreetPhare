@@ -217,6 +217,7 @@ class AppStrings {
         mapGpsUnreliableBadge:
             'GPS imprécis (± {accuracy} m) — risque d\'erreur',
         mapGpsUnreliableBadgeUnknown: 'GPS imprécis — risque d\'erreur',
+        mapAlternativeRoute: 'Itinéraire alternatif',
         mapUserPointDefined: 'Point utilisateur défini — Route Safe lancée…',
         mapDestinationEvent: 'Point d\'événement',
         mapDestinationSafeZone: 'Zone Safe',
@@ -560,6 +561,7 @@ class AppStrings {
         mapGpsUnreliableBadge:
             'Inaccurate GPS (± {accuracy} m) — risk of error',
         mapGpsUnreliableBadgeUnknown: 'Inaccurate GPS — risk of error',
+        mapAlternativeRoute: 'Alternative route',
         mapUserPointDefined: 'User point defined — Safe Route started…',
         mapDestinationEvent: 'Event point',
         mapDestinationSafeZone: 'Safe Zone',
@@ -904,6 +906,7 @@ class AppStrings {
             'GPS-nauwkeurigheid onbekend — route en meldingen kunnen fout zijn.',
         mapGpsUnreliableBadge: 'GPS onnauwkeurig (± {accuracy} m) — foutrisico',
         mapGpsUnreliableBadgeUnknown: 'GPS onnauwkeurig — foutrisico',
+        mapAlternativeRoute: 'Alternatief traject',
         mapUserPointDefined:
             'Gebruikerspunt gedefinieerd — Veilige Route gestart…',
         mapDestinationEvent: 'Evenementpunt',
@@ -1257,6 +1260,7 @@ class AppStrings {
             'GPS-Genauigkeit unbekannt — Route und Warnungen können fehlerhaft sein.',
         mapGpsUnreliableBadge: 'GPS ungenau (± {accuracy} m) — Fehlerrisiko',
         mapGpsUnreliableBadgeUnknown: 'GPS ungenau — Fehlerrisiko',
+        mapAlternativeRoute: 'Alternative Route',
         mapUserPointDefined:
             'Benutzerpunkt definiert — Sichere Route gestartet…',
         mapDestinationEvent: 'Ereignispunkt',
@@ -1564,6 +1568,7 @@ class AppStrings {
     required this.mapGpsUnreliableUnknown,
     required this.mapGpsUnreliableBadge,
     required this.mapGpsUnreliableBadgeUnknown,
+    required this.mapAlternativeRoute,
     required this.mapUserPointDefined,
     required this.mapDestinationEvent,
     required this.mapDestinationSafeZone,
@@ -1882,6 +1887,7 @@ class AppStrings {
   final String mapGpsUnreliableUnknown;
   final String mapGpsUnreliableBadge;
   final String mapGpsUnreliableBadgeUnknown;
+  final String mapAlternativeRoute;
   final String mapUserPointDefined;
   final String mapDestinationEvent;
   final String mapDestinationSafeZone;

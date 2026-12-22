@@ -13,6 +13,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
+import 'background_surveillance.dart';
 import 'notification_service.dart';
 
 /// Point d'entrée exécuté dans l'isolate d'arrière-plan au démarrage du
@@ -33,15 +34,28 @@ class StreetPhareTaskHandler extends TaskHandler {
     // (flutter_local_notifications est enregistré sur le moteur du service).
     try {
       await NotificationService.instance.init();
+      // Une seule notification de surveillance : celle du service avant-plan
+      // fait foi → retire l'éventuelle notification persistante générique
+      // laissée par une session précédente de l'application.
+      await NotificationService.instance.dismissPersistentNotification();
     } catch (e) {
       if (kDebugMode) debugPrint('[FgService] init notif: $e');
+    }
+    // Démarre la surveillance RÉELLE de la zone dans cet isolate : le
+    // service continue de recevoir les signalements et messages même quand
+    // l'application est fermée (voir BackgroundSurveillance).
+    try {
+      await BackgroundSurveillance.instance.start();
+    } catch (e) {
+      if (kDebugMode) debugPrint('[FgService] start surveillance: $e');
     }
   }
 
   @override
   void onRepeatEvent(DateTime timestamp) {
-    // Rappel périodique : maintient l'isolate d'arrière-plan éveillé et
-    // rafraîchit la notification (retour de vie visible pour l'utilisateur).
+    // Rappel périodique : maintient l'isolate d'arrière-plan éveillé,
+    // rafraîchit la notification et relance un cycle de surveillance
+    // (polling des alertes actives + reconnexion relay si besoin).
     unawaited(
       FlutterForegroundTask.updateService(
         notificationTitle: '🔦 StreetPhare — surveillance active',
@@ -49,11 +63,13 @@ class StreetPhareTaskHandler extends TaskHandler {
             'Dernière activité : ${_hhmm(timestamp)}. Vous restez prévenu(e).',
       ),
     );
+    unawaited(BackgroundSurveillance.instance.tick());
   }
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     if (kDebugMode) debugPrint('[FgService] arrêt (timeout=$isTimeout)');
+    await BackgroundSurveillance.instance.stop();
   }
 
   @override

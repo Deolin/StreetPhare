@@ -34,6 +34,7 @@ import '../../../core/models/alert_model.dart';
 import '../../../database/alert_visibility_policy.dart';
 import '../../../database/hive_alert_database.dart';
 import '../../../network/network_coordinator.dart';
+import '../../../services/background_surveillance.dart';
 import '../domain/models/geofence_event.dart';
 
 /// Service singleton de géofencing.
@@ -293,6 +294,13 @@ class GeofencingService extends WidgetsBindingObserver {
 
   void _onPositionUpdate(Position pos) {
     _lastPosition = pos;
+    // Partage la position avec la surveillance d'arrière-plan (service
+    // avant-plan) : elle filtre les signalements autour de l'utilisateur
+    // même quand l'application est fermée.
+    unawaited(BackgroundSurveillanceBridge.updatePosition(
+      pos.latitude,
+      pos.longitude,
+    ));
     // ═══ Dispatch sur le thread principal via addPostFrameCallback ═══
     // Le callback natif de Geolocator (getPositionStream) peut arriver
     // depuis un thread secondaire (Kotlin/Native). Pour éviter les

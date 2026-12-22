@@ -35,6 +35,7 @@ import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_version.dart';
 import '../../../network/bootstrap.dart';
 import '../../../services/app_share_service.dart';
+import '../../../services/background_surveillance.dart';
 import '../../../services/github_update_service.dart';
 import '../../../services/notification_service.dart';
 import '../../../services/permission_service.dart';
@@ -1671,7 +1672,11 @@ class _BackgroundServiceSectionState extends State<_BackgroundServiceSection> {
       // Désactiver
       try {
         await StreetPhareForegroundTask.stop();
-        await NotificationService.instance.dismissPersistentNotification();
+        await BackgroundSurveillanceBridge.reset();
+        // Le service avant-plan (et sa notification « surveillance active »)
+        // est arrêté : on rétablit l'unique notification persistante de
+        // l'application.
+        await NotificationService.instance.showPersistentNotification();
         setState(() => _serviceActive = false);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1719,6 +1724,10 @@ class _BackgroundServiceSectionState extends State<_BackgroundServiceSection> {
   Future<void> _activateBackgroundService() async {
     try {
       await StreetPhareForegroundTask.start();
+      // Le service avant-plan affiche désormais l'unique notification
+      // « surveillance active » : on retire la notification persistante
+      // générique pour éviter le doublon.
+      await NotificationService.instance.dismissPersistentNotification();
 
       if (!mounted) return;
       setState(() => _serviceActive = true);

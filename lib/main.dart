@@ -47,6 +47,7 @@ import 'network/server_heartbeat_service.dart';
 import 'services/apk_backup_service.dart';
 import 'services/app_share_service.dart';
 import 'services/background_monitor_guard.dart';
+import 'services/background_surveillance.dart';
 import 'services/connectivity_service.dart';
 import 'services/github_update_service.dart';
 import 'services/notification_service.dart';
@@ -248,6 +249,14 @@ void main() async {
 
     // Démarre le service de bug report offline-first.
     unawaited(BugReportService.instance.start());
+
+    // Pont vers la surveillance d'arrière-plan (service avant-plan) :
+    // publie l'identité locale + maintient le battement de cœur « app
+    // vivante » pour que l'isolate du service prenne le relais (alertes et
+    // messages) dès que l'application est fermée.
+    BackgroundSurveillanceBridge.start(
+      selfSenderId: NetworkCoordinator.instance.ephemeralUserId,
+    );
 
     // Prépare le moteur de routage GraphHopper embarqué en arrière-plan.
     // Nécessite le fichier assets/osm/fleurus.osm.pbf (sinon le moteur
