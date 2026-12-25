@@ -140,6 +140,15 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- Icône (drawable vectoriel) de la notification du service avant-plan
+             « 🔦 StreetPhare — surveillance active » : un ŒIL.
+             flutter_foreground_task résout la ressource via ce nom de meta-data
+             (voir StreetPhareForegroundTask.kNotificationIconMetaData).
+             Sans elle, le plugin retombe sur l'icône de l'application (carré blanc). -->
+        <meta-data
+            android:name="com.streetphare.notification_icon_surveillance_active"
+            android:resource="@drawable/ic_notif_surveillance" />
     </application>
 
     <queries>

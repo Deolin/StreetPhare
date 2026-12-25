@@ -12,9 +12,11 @@
 // et la confidentialité de la liste de secours des serveurs.
 
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// Génère un identifiant aléatoire anonyme.
 String randomId([int bytes = 16]) {
@@ -58,15 +60,31 @@ class CryptoUtils {
   ///
   /// Le [salt] DOIT être unique par ciphertext (généré aléatoirement).
   /// Si non fourni, un sel aléatoire est généré automatiquement.
+  ///
+  /// ⚠️ PBKDF2 (pur Dart, 100 000 itérations) coûte plusieurs secondes de CPU :
+  /// le calcul est délégué à un ISOLATE DÉDIÉ pour ne jamais bloquer
+  /// l'isolate UI (au démarrage à froid, la chaîne de secours est chiffrée
+  /// puis déchiffrée : deux dérivations successives figeaient le splash
+  /// plusieurs secondes et pouvaient déclencher un ANR / kill Android).
   Future<SecretKey> deriveAesKey(SecretKey masterKey, {List<int>? salt}) async {
-    final pbkdf2 = Pbkdf2(
-      macAlgorithm: Hmac.sha256(),
-      iterations: pbkdf2Iterations,
-      bits: 256,
-    );
-    return pbkdf2.deriveKey(
-      secretKey: masterKey,
-      nonce: salt ?? _generateSalt(),
+    final saltBytes = salt ?? _generateSalt();
+    final masterBytes = await masterKey.extractBytes();
+    final keyBytes = await _deriveKeyBytesOffUi(masterBytes, saltBytes);
+    return SecretKey(keyBytes);
+  }
+
+  /// Exécute la dérivation PBKDF2 hors de l'isolate UI.
+  ///
+  /// Sur le Web (pas d'isolates), le calcul est fait en place.
+  Future<List<int>> _deriveKeyBytesOffUi(
+    List<int> masterBytes,
+    List<int> saltBytes,
+  ) {
+    if (kIsWeb) {
+      return _deriveKeyBytes(masterBytes, saltBytes, pbkdf2Iterations);
+    }
+    return Isolate.run(
+      () => _deriveKeyBytes(masterBytes, saltBytes, pbkdf2Iterations),
     );
   }
 
@@ -172,4 +190,25 @@ class CryptoUtils {
     final clear = await _aes.decrypt(box, secretKey: aesKey);
     return utf8.decode(clear);
   }
+}
+
+/// Dérivation PBKDF2-HMAC-SHA256 → octets de la clé dérivée (32 octets).
+///
+/// Fonction top-level volontairement : elle est exécutée dans un isolate
+/// dédié via [Isolate.run] (voir [CryptoUtils.deriveAesKey]).
+Future<List<int>> _deriveKeyBytes(
+  List<int> masterBytes,
+  List<int> saltBytes,
+  int iterations,
+) async {
+  final pbkdf2 = Pbkdf2(
+    macAlgorithm: Hmac.sha256(),
+    iterations: iterations,
+    bits: 256,
+  );
+  final derived = await pbkdf2.deriveKey(
+    secretKey: SecretKey(masterBytes),
+    nonce: saltBytes,
+  );
+  return derived.extractBytes();
 }

@@ -63,7 +63,9 @@ class VersionCheckService {
           .get(
             Uri.parse('${NetworkConfig.primaryServer}/api/version/check'),
           )
-          .timeout(const Duration(seconds: 5));
+          // Timeout court : ce contrôle est fait pendant le splash et ne doit
+          // pas retarder le démarrage (serveur injoignable → mode dégradé).
+          .timeout(const Duration(seconds: 2));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);

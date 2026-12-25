@@ -233,14 +233,52 @@ Future<List<String>> _seedInitialChain(
   }
 }
 
-Future<void> persistBackupChain(List<String> ciphered) async {
-  final prefs = await SharedPreferences.getInstance();
-  await prefs.setStringList('streetphare_backup_chain', ciphered);
+/// Clé SharedPreferences contenant la chaîne de secours chiffrée.
+const String _kBackupChainPref = 'streetphare_backup_chain';
+
+/// Clé SharedPreferences contenant l'empreinte de la clé maîtresse ayant
+/// chiffré la chaîne persistée (permet de détecter une réinitialisation du
+/// keystore : nouvelle clé → chaîne indéchiffrable → il faut la régénérer).
+const String _kBackupChainKeyIdPref = 'streetphare_backup_chain_key_id';
+
+/// Empreinte non secrète (SHA-256, base64Url) de la clé maîtresse.
+Future<String> _masterKeyFingerprint(SecretKey masterKey) async {
+  final bytes = await masterKey.extractBytes();
+  final hash = await Sha256().hash(bytes);
+  return base64Url.encode(hash.bytes);
 }
 
-Future<List<String>> loadPersistedBackupChain() async {
+/// Persiste la chaîne de secours chiffrée (et, si fournie, l'empreinte de la
+/// clé maîtresse associée).
+Future<void> persistBackupChain(
+  List<String> ciphered, {
+  SecretKey? masterKey,
+}) async {
   final prefs = await SharedPreferences.getInstance();
-  return prefs.getStringList('streetphare_backup_chain') ?? const [];
+  await prefs.setStringList(_kBackupChainPref, ciphered);
+  if (masterKey != null) {
+    await prefs.setString(
+      _kBackupChainKeyIdPref,
+      await _masterKeyFingerprint(masterKey),
+    );
+  }
+}
+
+/// Charge la chaîne de secours chiffrée persistée.
+///
+/// Retourne une liste vide si aucune chaîne n'est persistée ou si [masterKey]
+/// diffère de la clé qui a chiffré la chaîne (keystore réinitialisé) : la
+/// chaîne sera alors régénérée par l'appelant au lieu d'être réutilisée.
+Future<List<String>> loadPersistedBackupChain({SecretKey? masterKey}) async {
+  final prefs = await SharedPreferences.getInstance();
+  final chain = prefs.getStringList(_kBackupChainPref) ?? const [];
+  if (chain.isEmpty) return const [];
+  if (masterKey != null) {
+    final storedId = prefs.getString(_kBackupChainKeyIdPref);
+    final currentId = await _masterKeyFingerprint(masterKey);
+    if (storedId != currentId) return const [];
+  }
+  return chain;
 }
 
 String serializeBackupChain(List<String> ciphered) => jsonEncode(ciphered);

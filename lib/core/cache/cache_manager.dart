@@ -60,12 +60,16 @@ class CacheManager {
 
   /// Purge le cache de l'application.
   ///
-  /// Pour le MVP, on supprime toutes les préférences. Une version
-  /// plus avancée pourra purger spécifiquement le cache des tuiles
-  /// (répertoire géré par `flutter_map_cache`).
+  /// ⚠️ Ne supprime QUE les données de cache : l'ancien `prefs.clear()` effaçait
+  /// TOUTES les préférences (réglages, thème, identité P2P `streetphare.peer_id`,
+  /// chaîne de secours, drapeaux premier lancement tutoriel/écran de démarrage…)
+  /// dès que l'app n'avait pas été ouverte pendant 24 h — l'application
+  /// redémarrait alors dans un état « premier lancement » incohérent.
   Future<void> purge() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
+    await prefs.remove(_keyLastOpen);
+    await prefs.remove('map_cache_last_purge');
+    await prefs.remove('map_cache_preloaded_zones');
   }
 
   /// Indique si le cache est encore valide.

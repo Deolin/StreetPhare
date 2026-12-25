@@ -186,6 +186,11 @@ class FailoverManager {
   bool _started = false;
 
   /// Initialise le gestionnaire avec la configuration de l'app.
+  ///
+  /// Rend la main dès que le serveur principal est prêt : le déchiffrement de
+  /// la chaîne de secours (PBKDF2, ~2 s sur mobile) est lancé EN ARRIÈRE-PLAN
+  /// car ces serveurs ne servent qu'en cas de défaillance du principal
+  /// (≥ 3 heartbeats en échec, soit ≥ 90 s). Cela retire ~2 s du démarrage.
   Future<void> init(FailoverConfig config) async {
     if (_started) return;
     _config = config;
@@ -201,44 +206,72 @@ class FailoverManager {
       markedFailedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
 
-    // Pré-décrypte et charge la chaîne de secours en mémoire en parallèle.
-    final decryptedAddrs = <String>[];
-    await Future.wait(config.encryptedBackupChain.map((cipher) async {
-      try {
-        final clear =
-            await CryptoUtils.instance.decryptAddress(cipher, _aesKey!);
-        _standbys.add(ServerEndpoint(
-          address: clear,
-          encryptedAddress: cipher,
-          status: ServerStatus.standby,
-          consecutiveFailures: 0,
-          lastChecked: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-          markedFailedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        ));
-        decryptedAddrs.add(clear);
-        ClientDebugLogger.instance.backupDecrypted(
-          cipher: cipher,
-          clear: clear,
-        );
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('[FailoverManager] déchiffrement backup échoué: $e');
-        }
-      }
-    }));
-
-    // Notifie le logger client : bootstrap terminé, on connaît
-    // le principal et la chaîne de secours déchiffrée.
-    ClientDebugLogger.instance.bootstrapReady(
-      primaryAddress: config.primaryAddress,
-      decryptedBackupChain: decryptedAddrs,
-    );
+    // Déchiffrement de la chaîne de secours en arrière-plan.
+    _backupChainReady = _decryptBackupChain(config.encryptedBackupChain);
 
     if (kDebugMode) {
       debugPrint(
         '[FailoverManager] init ok. principal=${_current!.address} '
-        'standbys=${_standbys.length}',
+        '(chaîne de secours en cours de déchiffrement : '
+        '${config.encryptedBackupChain.length} entrée(s))',
       );
+    }
+  }
+
+  /// Future de déchiffrement de la chaîne de secours (arrière-plan).
+  Future<void>? _backupChainReady;
+
+  /// Pré-décrypte la chaîne de secours et alimente [_standbys].
+  ///
+  /// Idempotent côté appelants : [_failover] attend ce future avant de
+  /// consulter [_standbys].
+  Future<void> _decryptBackupChain(List<String> chain) async {
+    final decryptedAddrs = <String>[];
+    final endpoints = <ServerEndpoint>[];
+    try {
+      await Future.wait(chain.map((cipher) async {
+        try {
+          final clear =
+              await CryptoUtils.instance.decryptAddress(cipher, _aesKey!);
+          endpoints.add(ServerEndpoint(
+            address: clear,
+            encryptedAddress: cipher,
+            status: ServerStatus.standby,
+            consecutiveFailures: 0,
+            lastChecked: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+            markedFailedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+          ));
+          decryptedAddrs.add(clear);
+          ClientDebugLogger.instance.backupDecrypted(
+            cipher: cipher,
+            clear: clear,
+          );
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('[FailoverManager] déchiffrement backup échoué: $e');
+          }
+        }
+      }));
+      _standbys.addAll(endpoints);
+
+      // Notifie le logger client : le principal et la chaîne de secours
+      // déchiffrée sont connus.
+      ClientDebugLogger.instance.bootstrapReady(
+        primaryAddress: _config?.primaryAddress ?? _current?.address ?? '',
+        decryptedBackupChain: decryptedAddrs,
+      );
+
+      if (kDebugMode) {
+        debugPrint(
+          '[FailoverManager] chaîne de secours prête : '
+          '${_standbys.length} standby(s)',
+        );
+      }
+    } catch (e) {
+      // Ne doit jamais remonter en erreur asynchrone non gérée.
+      if (kDebugMode) {
+        debugPrint('[FailoverManager] chaîne de secours indisponible: $e');
+      }
     }
   }
 
@@ -342,6 +375,17 @@ class FailoverManager {
   /// bloquer le pipeline P2P principal.
   Future<void> _failover() async {
     if (_current == null) return;
+    // Attend la fin du déchiffrement de la chaîne de secours si ce n'est pas
+    // déjà fait (lancé en arrière-plan par [init] ; normalement terminé bien
+    // avant le premier failover : ≥ 3 heartbeats en échec).
+    final pendingChain = _backupChainReady;
+    if (pendingChain != null) {
+      try {
+        await pendingChain;
+      } catch (_) {
+        // Chaîne indisponible : on poursuit avec les standbys connus.
+      }
+    }
     final dying = _current!.address;
     _setCooldown(dying);
     _current = _current!.copyWith(
@@ -656,5 +700,6 @@ class FailoverManager {
     _failureCount.clear();
     _aesKey = null;
     _config = null;
+    _backupChainReady = null;
   }
 }

@@ -149,6 +149,28 @@ void main() {
   unawaited(_bootstrapApp(orientationFuture));
 }
 
+/// Exécute une étape d'initialisation en la protégeant : timeout court et
+/// erreurs journalisées (jamais propagées) pour que le démarrage continue
+/// même si un store ou un service ne répond pas.
+Future<void> _safeInit(
+  String name,
+  Future<void> Function() action, {
+  Duration timeout = const Duration(seconds: 4),
+}) async {
+  try {
+    await action().timeout(timeout);
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('[main] ⚠ init « $name » : $e');
+    }
+    ClientDebugLogger.instance.log(
+      'Init « $name » échouée',
+      details: e.toString(),
+      emoji: '⏱️',
+    );
+  }
+}
+
 /// Bootstrap lourd lancé APRÈS le premier frame (cf. `main()`).
 ///
 /// Termine TOUJOURS par `AppBootstrap.complete()` (succès, erreur, timeout)
@@ -157,37 +179,28 @@ Future<void> _bootstrapApp(Future<void> orientationFuture) async {
   try {
     // === Étape 1 : Chargement des préférences locales (thème + contacts PANIC
     //     + filtres d'évitement Safe Path + flag premier démarrage tutoriel)
-    // On parallélise le chargement des stores et l'initialisation des services de base.
-    // Timeout de sécurité à 15 secondes : si un store bloque (ex: SharedPreferences
-    // corrompu), on ne bloque pas l'application indéfiniment.
-    try {
-      await Future.wait([
-        ClientDebugLogger.instance.init(),
-        NotificationService.instance.init(),
-        NotificationDedupStore.instance.load(),
-        VersionCheckService.instance.init(),
-        GithubUpdateService.instance.init(),
-        TrustGroupService.instance.init(),
-        AppLocale.instance.load(),
-        ThemeController.instance.load(),
-        SkinController.instance.load(),
-        PanicContactStore.instance.load(),
-        AvoidanceFilterStore.instance.load(),
-        AppPreferencesStore.instance.load(),
-        TutorialStore.instance.load(),
-        StartScreenStore.instance.load(),
-        orientationFuture,
-      ]).timeout(const Duration(seconds: 15));
-    } catch (e, st) {
-      if (kDebugMode) {
-        debugPrint('[main] ⚠ Timeout ou erreur init parallèle : $e\n$st');
-      }
-      ClientDebugLogger.instance.log(
-        'Timeout init parallèle',
-        details: e.toString(),
-        emoji: '⏱️',
-      );
-    }
+    // Chaque initialisation est isolée (timeout court + catch) et lancée en
+    // parallèle : un store lent ou en échec ne bloque ni les autres ni le
+    // démarrage. Auparavant un `Future.wait(...).timeout(15 s)` global
+    // pouvait figer le splash jusqu'à 15 s avant de basculer en mode dégradé.
+    await Future.wait<void>([
+      _safeInit('logger', ClientDebugLogger.instance.init),
+      _safeInit('notifications', NotificationService.instance.init),
+      _safeInit(
+          'déduplication notifications', NotificationDedupStore.instance.load),
+      _safeInit('version', VersionCheckService.instance.init),
+      _safeInit('mises à jour', GithubUpdateService.instance.init),
+      _safeInit('groupe de confiance', TrustGroupService.instance.init),
+      _safeInit('langue', AppLocale.instance.load),
+      _safeInit('thème', ThemeController.instance.load),
+      _safeInit('skin', SkinController.instance.load),
+      _safeInit('contacts PANIC', PanicContactStore.instance.load),
+      _safeInit('filtres Safe Path', AvoidanceFilterStore.instance.load),
+      _safeInit('préférences', AppPreferencesStore.instance.load),
+      _safeInit('tutoriel', TutorialStore.instance.load),
+      _safeInit('écran de démarrage', StartScreenStore.instance.load),
+      _safeInit('orientation', () => orientationFuture),
+    ]);
 
     // === Étape 2 : Sauvegarde de l'APK source (premier lancement uniquement) ===
     // Non-bloquant : s'exécute en arrière-plan sans retarder le démarrage.
@@ -241,10 +254,7 @@ Future<void> _bootstrapApp(Future<void> orientationFuture) async {
         primaryServer: NetworkConfig.primaryServer,
         relayUrl: NetworkConfig.relayUrl,
         masterKey: masterKey,
-        initialBackupChain: NetworkConfig.initialSecondaryServer.isEmpty
-            ? const []
-            : await _seedSingleBackup(
-                NetworkConfig.initialSecondaryServer, masterKey),
+        initialBackupChain: await _loadOrSeedBackupChain(masterKey),
       );
 
       await NetworkCoordinator.instance.init(
@@ -374,6 +384,41 @@ Future<List<String>> _seedSingleBackup(
     );
     return const [];
   }
+}
+
+/// Chaîne de secours du bootstrap : réutilise la chaîne CHIFFRÉE persistée
+/// au premier lancement, sinon l'amorce (chiffrement PBKDF2, coûteux) et la
+/// persiste.
+///
+/// Évite un chiffrement PBKDF2 (~4 s de CPU) à chaque démarrage. Si la clé
+/// maîtresse a changé (keystore réinitialisé), [loadPersistedBackupChain]
+/// retourne une liste vide → la chaîne est régénérée pour la nouvelle clé.
+Future<List<String>> _loadOrSeedBackupChain(SecretKey masterKey) async {
+  List<String> persisted = const [];
+  try {
+    persisted = await loadPersistedBackupChain(masterKey: masterKey);
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('[main] ⚠ Lecture chaîne de secours persistée : $e');
+    }
+  }
+  if (persisted.isNotEmpty) return persisted;
+
+  if (NetworkConfig.initialSecondaryServer.isEmpty) return const [];
+
+  final seeded =
+      await _seedSingleBackup(NetworkConfig.initialSecondaryServer, masterKey);
+  if (seeded.isNotEmpty) {
+    // Persistance best-effort : un échec n'empêche pas le démarrage.
+    unawaited(
+      persistBackupChain(seeded, masterKey: masterKey).catchError((Object e) {
+        if (kDebugMode) {
+          debugPrint('[main] ⚠ Persistance chaîne de secours : $e');
+        }
+      }),
+    );
+  }
+  return seeded;
 }
 
 /// Vérifie silencieusement les mises à jour GitHub et affiche un dialogue

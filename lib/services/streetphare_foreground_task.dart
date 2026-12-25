@@ -9,6 +9,7 @@
 
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -101,6 +102,26 @@ class StreetPhareTaskHandler extends TaskHandler {
       '${t.minute.toString().padLeft(2, '0')}';
 }
 
+/// Nom de la meta-data Android (`AndroidManifest.xml`) qui pointe vers le
+/// drawable de l'icône de la notification « surveillance active » (un œil).
+///
+/// `flutter_foreground_task` résout la ressource via
+/// `appInfo.metaData.getInt(metaDataName)` : ce nom doit correspondre
+/// exactement à `<meta-data android:name="...">` du manifeste.
+const String kNotificationIconMetaData =
+    'com.streetphare.notification_icon_surveillance_active';
+
+/// Icône de la notification du service avant-plan « surveillance active » :
+/// un ŒIL (`res/drawable/ic_notif_surveillance.xml`), teinté en ambre.
+///
+/// Sans cette icône, `flutter_foreground_task` retombe sur l'icône de
+/// l'application (`appInfo.icon`) qui s'affiche en carré blanc dans la barre
+/// d'état (les icônes adaptatives ne sont pas des petites icônes valides).
+const NotificationIcon kSurveillanceActiveNotificationIcon = NotificationIcon(
+  metaDataName: kNotificationIconMetaData,
+  backgroundColor: Color(0xFFFFB300),
+);
+
 /// Enveloppe des appels `FlutterForegroundTask` utilisés par l'UI.
 class StreetPhareForegroundTask {
   StreetPhareForegroundTask._();
@@ -168,6 +189,7 @@ class StreetPhareForegroundTask {
       serviceId: 256,
       notificationTitle: '🔦 StreetPhare — surveillance active',
       notificationText: 'Vous serez prévenu(e) des alertes à proximité.',
+      notificationIcon: kSurveillanceActiveNotificationIcon,
       callback: startStreetPhareService,
     );
     if (result is ServiceRequestFailure) {

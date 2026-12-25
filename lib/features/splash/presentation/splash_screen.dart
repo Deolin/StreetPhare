@@ -94,7 +94,14 @@ class _SplashScreenState extends State<SplashScreen>
   /// Séquence complète de démarrage
   Future<void> _bootstrap() async {
     try {
-      // Étape -1 : attendre la fin du bootstrap lancé par `main()` (stores,
+      // Étape -1 : le contrôle de version (kill-switch) part dès le début du
+      // splash, en parallèle du bootstrap applicatif (stores, keystore,
+      // réseau…) : il chevauche cette initialisation et ne s'ajoute plus à la
+      // durée du démarrage (le serveur peut mettre plusieurs secondes à
+      // répondre ou être injoignable).
+      final versionCheckFuture = _checkVersionWhenReady();
+
+      // Étape -0.5 : attendre la fin du bootstrap lancé par `main()` (stores,
       // keystore, réseau, services). Le splash est affiché pendant ce temps
       // (animation + astuces), donc le premier frame n'attend rien.
       _updateProgress(0.02, 'Initialisation des services…');
@@ -114,12 +121,10 @@ class _SplashScreenState extends State<SplashScreen>
         }
       }
 
-      // Étape 1 : Vérification de la version (Kill Switch)
+      // Étape 1 : recherche de position GPS lancée EN PARALLÈLE du cache et
+      // des tuiles (dernière position connue ou fix court ~4 s).
       _updateProgress(0.15, 'Vérification de la version…');
-      if (mounted) {
-        await VersionCheckService.instance.checkVersion(context);
-        if (VersionCheckService.instance.isObsolete) return;
-      }
+      final positionFuture = _getInitialPosition();
 
       // Étape 2 : Vérification du cache
       _updateProgress(0.25, 'Vérification du cache local…');
@@ -136,7 +141,7 @@ class _SplashScreenState extends State<SplashScreen>
       // Étape 4 : Géolocalisation précoce (bloquante pour le loader)
       _updateProgress(0.45, 'Recherche de votre position…');
       _tooltipIndex = (_tooltipIndex + 1) % _tooltips.length;
-      final position = await _getInitialPosition();
+      final position = await positionFuture;
 
       // Étape 5 : Vérification des tuiles en cache autour de la position
       _updateProgress(0.65, 'Vérification des tuiles locales…');
@@ -157,6 +162,12 @@ class _SplashScreenState extends State<SplashScreen>
       _updateProgress(0.85, 'Initialisation du moteur de routage…');
       _tooltipIndex = (_tooltipIndex + 1) % _tooltips.length;
       await _waitForRoutingEngine();
+
+      // Étape 5c : Kill-switch — le contrôle de version a été lancé dès le
+      // début du splash ; on ne l'attend qu'ici, juste avant de quitter le
+      // splash (le plus souvent déjà terminé → coût résiduel nul).
+      await versionCheckFuture;
+      if (VersionCheckService.instance.isObsolete) return;
 
       _updateProgress(1.0, 'Prêt !');
       await Future.delayed(const Duration(milliseconds: 400));
@@ -188,6 +199,22 @@ class _SplashScreenState extends State<SplashScreen>
         _statusMessage = 'Erreur : $e';
       });
     }
+  }
+
+  /// Lance le contrôle de version (kill-switch) dès que le service de version
+  /// est initialisé (PackageInfo chargé par le bootstrap), en parallèle du
+  /// reste du démarrage.
+  ///
+  /// Tant que [VersionCheckService.init] n'a pas tourné, `currentVersion` est
+  /// vide : comparer la version donnerait un résultat faux (kill-switch
+  /// déclenché à tort). On patiente donc (au plus ~2 s) puis on vérifie.
+  Future<void> _checkVersionWhenReady() async {
+    for (var i = 0; i < 40; i++) {
+      if (VersionCheckService.instance.isInitialized) break;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (!mounted || !VersionCheckService.instance.isInitialized) return;
+    await VersionCheckService.instance.checkVersion(context);
   }
 
   /// Affiche l'écran de blocage des permissions et attend que
@@ -276,10 +303,24 @@ class _SplashScreenState extends State<SplashScreen>
           speedAccuracy: 999,
         );
       }
+      // 1) Dernière position connue récente (< 2 min) : réponse immédiate,
+      //    sans attendre un fix GPS (qui peut prendre plusieurs secondes).
+      try {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null &&
+            DateTime.now().difference(lastKnown.timestamp) <
+                const Duration(minutes: 2)) {
+          return lastKnown;
+        }
+      } catch (_) {
+        // Ignoré : on tente la position courante.
+      }
+      // 2) Sinon position courante, avec un délai court : le splash ne doit
+      //    pas attendre un fix GPS complet (la carte affinera ensuite).
       return await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.low,
-          timeLimit: Duration(seconds: 7),
+          timeLimit: Duration(seconds: 4),
         ),
       );
     } catch (e) {
@@ -328,9 +369,12 @@ class _SplashScreenState extends State<SplashScreen>
 
   /// Attend l'initialisation du moteur de routage embarqué.
   ///
-  /// Sur Android, déclenche (ou récupère) l'initialisation GraphHopper et
-  /// attend sa fin. La progression native pilote la barre. Un timeout de
-  /// sécurité évite de bloquer indéfiniment (repli sur le mode en ligne).
+  /// Le moteur GraphHopper continue de s'initialiser en arrière-plan (lancé
+  /// dès le bootstrap, `OsmAndNativeChannel.initEngine()` est idempotent) :
+  /// le splash n'attend qu'un court délai de grâce afin de ne JAMAIS bloquer
+  /// le démarrage sur un import OSM potentiellement long (jusqu'à 90 s
+  /// auparavant). Tant que le moteur n'est pas prêt, le calcul d'itinéraire
+  /// bascule automatiquement sur la cascade en ligne (OSRM).
   Future<void> _waitForRoutingEngine() async {
     final channel = OsmAndNativeChannel.instance;
     if (!channel.isSupported) {
@@ -359,15 +403,21 @@ class _SplashScreenState extends State<SplashScreen>
     channel.initProgress.addListener(onProgress);
     try {
       final ready = await channel.initEngine().timeout(
-            const Duration(seconds: 90),
+            const Duration(seconds: 3),
             onTimeout: () => false,
           );
       if (!mounted) return;
       if (ready) {
         _updateProgress(0.96, 'Moteur de routage prêt');
-      } else {
+      } else if (channel.initProgress.value.stage == 'error') {
         _updateProgress(
             0.96, 'Moteur de routage indisponible — itinéraires en ligne');
+      } else {
+        // Import/initialisation encore en cours en arrière-plan : on laisse
+        // l'utilisateur accéder à la carte, le moteur devient disponible
+        // dès qu'il est prêt (itinéraires en ligne en attendant).
+        _updateProgress(
+            0.96, 'Moteur de routage en préparation — itinéraires en ligne');
       }
     } catch (e) {
       debugPrint('[Splash] Init moteur routage : $e');

@@ -18,6 +18,7 @@
 //   serveur privé est inaccessible).
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -25,6 +26,81 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/map_tile_download_service.dart';
 import '../settings/data/app_preferences_store.dart';
+
+/// Supprime (synchrone — exécutée dans un isolate dédié) les fichiers du cache
+/// plus vieux que [cutoffMillis], puis nettoie les dossiers devenus vides.
+({int purgedCount, int freedBytes}) _purgeExpiredSync(
+  String dirPath,
+  int cutoffMillis,
+) {
+  final dir = Directory(dirPath);
+  if (!dir.existsSync()) return (purgedCount: 0, freedBytes: 0);
+
+  var purgedCount = 0;
+  var freedBytes = 0;
+  try {
+    for (final entity in dir.listSync(recursive: true)) {
+      if (entity is! File) continue;
+      try {
+        final stat = entity.statSync();
+        if (stat.modified.millisecondsSinceEpoch < cutoffMillis) {
+          entity.deleteSync();
+          purgedCount++;
+          freedBytes += stat.size;
+        }
+      } catch (_) {
+        // Fichier verrouillé ou supprimé entre-temps : on continue.
+      }
+    }
+    _cleanEmptyDirsSync(dir);
+  } catch (_) {
+    // Répertoire illisible : rien de plus à faire.
+  }
+  return (purgedCount: purgedCount, freedBytes: freedBytes);
+}
+
+/// Supprime récursivement les dossiers vides.
+void _cleanEmptyDirsSync(Directory dir) {
+  try {
+    for (final entity in dir.listSync()) {
+      if (entity is! Directory) continue;
+      _cleanEmptyDirsSync(entity);
+      try {
+        if (entity.listSync().isEmpty) entity.deleteSync();
+      } catch (_) {
+        // Dossier non supprimable : ignoré.
+      }
+    }
+  } catch (_) {}
+}
+
+/// Vrai si [dirPath] contient au moins un fichier (synchrone — isolate dédié).
+bool _containsFileSync(String dirPath) {
+  final dir = Directory(dirPath);
+  if (!dir.existsSync()) return false;
+  try {
+    for (final entity in dir.listSync(recursive: true, followLinks: false)) {
+      if (entity is File) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/// Taille totale (octets) des fichiers de [dirPath] (synchrone — isolate dédié).
+int _totalSizeSync(String dirPath) {
+  final dir = Directory(dirPath);
+  if (!dir.existsSync()) return 0;
+  var total = 0;
+  try {
+    for (final entity in dir.listSync(recursive: true)) {
+      if (entity is! File) continue;
+      try {
+        total += entity.lengthSync();
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return total;
+}
 
 /// Gestionnaire singleton du cache de tuiles cartographiques.
 class MapCacheManager {
@@ -44,6 +120,10 @@ class MapCacheManager {
   static const String _keyLastPurge = 'map_cache_last_purge';
 
   Directory? _cacheDir;
+
+  /// Force le répertoire de cache (tests uniquement).
+  @visibleForTesting
+  void setCacheDirForTesting(Directory dir) => _cacheDir = dir;
 
   /// Expose la durée actuelle de rétention depuis les préférences,
   /// clampée entre [minCacheDays] et [maxCacheDays].
@@ -103,10 +183,16 @@ class MapCacheManager {
 
   /// Purge les tuiles dont l'âge dépasse la durée configurée.
   ///
+  /// Le parcours du répertoire (potentiellement des milliers de fichiers) et
+  /// les suppressions sont exécutés dans un ISOLATE dédié : le
+  /// `listSync(recursive: true)` + `stat()` par fichier figeaient sinon
+  /// l'isolate UI au démarrage (splash) et à l'ouverture des réglages.
+  ///
   /// Parcourt le répertoire de cache local et supprime les fichiers
   /// plus vieux que [currentMaxAgeDays] jours.
   Future<void> purgeExpired() async {
-    if (_cacheDir == null) return;
+    final cacheDir = _cacheDir;
+    if (cacheDir == null) return;
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -122,38 +208,21 @@ class MapCacheManager {
         }
       }
 
-      final maxAge = Duration(days: currentMaxAgeDays);
-      final cutoff = now.subtract(maxAge);
-      int purgedCount = 0;
-      int totalSize = 0;
-
-      final files = _cacheDir!.listSync(recursive: true);
-      for (final entity in files) {
-        if (entity is File) {
-          final stat = await entity.stat();
-          if (stat.modified.isBefore(cutoff)) {
-            try {
-              totalSize += await entity.length();
-              await entity.delete();
-              purgedCount++;
-            } catch (e) {
-              debugPrint(
-                  '[MapCacheManager] ⚠ Impossible de supprimer le fichier cache: $e');
-            }
-          }
-        }
-      }
-
-      // Nettoie les dossiers vides.
-      _cleanEmptyDirs(_cacheDir!);
+      final cutoffMillis = now
+          .subtract(Duration(days: currentMaxAgeDays))
+          .millisecondsSinceEpoch;
+      final dirPath = cacheDir.path;
+      final result = await Isolate.run(
+        () => _purgeExpiredSync(dirPath, cutoffMillis),
+      );
 
       await prefs.setInt(_keyLastPurge, now.millisecondsSinceEpoch);
 
-      if (kDebugMode && purgedCount > 0) {
+      if (kDebugMode && result.purgedCount > 0) {
         debugPrint(
           '[MapCacheManager] Purge terminée : '
-          '$purgedCount fichiers supprimés '
-          '(${_formatBytes(totalSize)}).',
+          '${result.purgedCount} fichiers supprimés '
+          '(${_formatBytes(result.freedBytes)}).',
         );
       }
 
@@ -166,24 +235,6 @@ class MapCacheManager {
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[MapCacheManager] Erreur purge: $e');
-      }
-    }
-  }
-
-  /// Supprime récursivement les dossiers vides.
-  void _cleanEmptyDirs(Directory dir) {
-    final entities = dir.listSync();
-    for (final entity in entities) {
-      if (entity is Directory) {
-        _cleanEmptyDirs(entity);
-        if (entity.listSync().isEmpty) {
-          try {
-            entity.deleteSync();
-          } catch (e) {
-            debugPrint(
-                '[MapCacheManager] ⚠ Dossier vide impossible à supprimer: $e');
-          }
-        }
       }
     }
   }
@@ -278,33 +329,31 @@ class MapCacheManager {
 
   /// Vérifie si des tuiles sont déjà présentes pour une zone donnée.
   ///
-  /// Retourne `true` si le cache contient au moins un fichier.
+  /// Retourne `true` si le cache contient au moins un fichier (parcours
+  /// exécuté dans un isolate dédié pour ne pas figer l'isolate UI).
   Future<bool> hasCachedTiles() async {
-    if (_cacheDir == null) return false;
+    final cacheDir = _cacheDir;
+    if (cacheDir == null) return false;
     try {
-      final files = _cacheDir!.listSync(recursive: true);
-      return files.any((e) => e is File);
+      final dirPath = cacheDir.path;
+      return await Isolate.run(() => _containsFileSync(dirPath));
     } catch (e) {
       debugPrint('[MapCacheManager] ⚠ Erreur vérification tuiles: $e');
       return false;
     }
   }
 
-  /// Retourne la taille totale du cache en octets.
+  /// Retourne la taille totale du cache en octets (calcul dans un isolate).
   Future<int> getCacheSize() async {
-    if (_cacheDir == null) return 0;
-    int total = 0;
+    final cacheDir = _cacheDir;
+    if (cacheDir == null) return 0;
     try {
-      final files = _cacheDir!.listSync(recursive: true);
-      for (final entity in files) {
-        if (entity is File) {
-          total += await entity.length();
-        }
-      }
+      final dirPath = cacheDir.path;
+      return await Isolate.run(() => _totalSizeSync(dirPath));
     } catch (e) {
       debugPrint('[MapCacheManager] ⚠ Erreur calcul taille cache: $e');
+      return 0;
     }
-    return total;
   }
 
   /// Formate un nombre d'octets en chaîne lisible.

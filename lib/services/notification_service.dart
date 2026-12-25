@@ -55,13 +55,106 @@ const String _kBackgroundStopChannelId = 'streetphare_background_warning';
 
 /// Service singleton de notifications locales pour StreetPhare.
 class NotificationService {
-  NotificationService._();
+  NotificationService._()
+      : _plugin = FlutterLocalNotificationsPlugin(),
+        _mobilePlatformOverride = null;
+
+  /// Construit un service avec un plugin factice (tests uniquement) et,
+  /// optionnellement, une prise en charge « mobile » forcée : les tests
+  /// s'exécutent sur la machine hôte (Windows/Linux), où les notifications
+  /// natives ne sont pas disponibles.
+  @visibleForTesting
+  NotificationService.forTesting(
+    this._plugin, {
+    bool supportedMobilePlatform = true,
+  }) : _mobilePlatformOverride = supportedMobilePlatform;
+
   static final NotificationService instance = NotificationService._();
 
-  final FlutterLocalNotificationsPlugin _plugin =
-      FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin;
+
+  /// Force la valeur de « plateforme mobile supportée » (tests uniquement).
+  final bool? _mobilePlatformOverride;
 
   bool _initialized = false;
+
+  /// Vrai quand la notification persistante « StreetPhare est actif » a été
+  /// masquée au profit de l'avertissement « surveillance interrompue »
+  /// (elle est alors rétablie au retour au premier plan).
+  bool _persistentHiddenByStopWarning = false;
+
+  /// Vrai si l'avertissement « ⚠️ Surveillance interrompue » a masqué la
+  /// notification persistante « StreetPhare est actif ».
+  @visibleForTesting
+  bool get persistentHiddenByStopWarning => _persistentHiddenByStopWarning;
+
+  /// Vrai si les notifications mobiles (Android / iOS) sont disponibles.
+  bool get _isMobileSupported =>
+      _mobilePlatformOverride ??
+      (!kIsWeb && (io.Platform.isAndroid || io.Platform.isIOS));
+
+  /// Vrai si la notification persistante « StreetPhare est actif » est
+  /// supportée (Android, iOS et macOS).
+  bool get _isPersistentSupported =>
+      _mobilePlatformOverride ??
+      (!kIsWeb &&
+          (io.Platform.isAndroid || io.Platform.isIOS || io.Platform.isMacOS));
+
+  // --------------------------------------------------------------------------
+  // Textes des notifications de surveillance (partagés avec les tests)
+  // --------------------------------------------------------------------------
+
+  /// Titre de la notification persistante « StreetPhare est actif ».
+  static const String kPersistentTitle = '🔦 StreetPhare est actif';
+
+  /// Texte de la notification persistante « StreetPhare est actif ».
+  ///
+  /// Elle est affichée quand le service avant-plan (« surveillance active »)
+  /// n'est PAS en cours d'exécution : elle ne doit donc jamais annoncer une
+  /// surveillance en cours, sous peine de contredire l'avertissement
+  /// « ⚠️ Surveillance interrompue » affiché au passage en arrière-plan.
+  static const String kPersistentBody =
+      'Surveillance en arrière-plan désactivée : activez le service '
+      'arrière-plan dans Réglages pour rester prévenu(e) hors de l\'app.';
+
+  /// Titre de l'avertissement affiché quand l'app quitte le premier plan sans
+  /// service de surveillance actif.
+  static const String kBackgroundStopTitle = '⚠️ Surveillance interrompue';
+
+  /// Texte de l'avertissement « ⚠️ Surveillance interrompue ».
+  static const String kBackgroundStopBody =
+      'StreetPhare est en arrière-plan sans surveillance active : vous '
+      'ne recevrez plus d\'alertes. Activez la surveillance en '
+      'arrière-plan dans les réglages pour rester prévenu(e).';
+
+  // --------------------------------------------------------------------------
+  // Icônes des notifications Android (drawables vectoriels res/drawable/)
+  // --------------------------------------------------------------------------
+  //
+  // ⚠️ flutter_local_notifications résout `icon:` avec
+  // `getIdentifier(nom, "drawable", package)` : il faut un NOM DE DRAWABLE nu
+  // (ex. `ic_notif_alert`), jamais une référence `@mipmap/...` — celle-ci
+  // renvoie l'id 0 et Android affiche un carré blanc/vide dans la barre d'état.
+  // Les drawables sont monochromes blanc sur transparent (Material Icons).
+
+  /// Icône de repli quand une notification ne précise pas d'icône
+  /// (triangle d'alerte).
+  static const String kIconDefault = 'ic_notif_alert';
+
+  /// Œil : surveillance en arrière-plan ACTIVE.
+  static const String kIconSurveillance = 'ic_notif_surveillance';
+
+  /// Œil barré : surveillance en arrière-plan interrompue / désactivée.
+  static const String kIconSurveillanceOff = 'ic_notif_surveillance_off';
+
+  /// Triangle d'alerte : signalement de danger à proximité.
+  static const String kIconAlert = 'ic_notif_alert';
+
+  /// Bulle de dialogue : messages Hive P2P.
+  static const String kIconMessage = 'ic_notif_message';
+
+  /// Nuage barré : isolement réseau.
+  static const String kIconIsolation = 'ic_notif_isolation';
 
   // --------------------------------------------------------------------------
   // Buffer de regroupement des messages Hive P2P
@@ -177,6 +270,7 @@ class NotificationService {
       _kMessagesChannelId,
       'Messages',
       channelDescription: 'Messages P2P reçus via le réseau Hive StreetPhare.',
+      icon: kIconMessage,
       importance: Importance.max,
       priority: Priority.high,
       color: const Color(0xFFFFB300),
@@ -232,6 +326,7 @@ class NotificationService {
             'Messages',
             channelDescription:
                 'Messages P2P reçus via le réseau Hive StreetPhare.',
+            icon: kIconMessage,
             importance: Importance.max,
             priority: Priority.high,
             color: Color(0xFFFFB300),
@@ -261,9 +356,38 @@ class NotificationService {
   // Initialisation
   // --------------------------------------------------------------------------
 
-  Future<void> init() async {
-    if (_initialized) return;
+  /// Future d'initialisation en cours (un seul `initialize()` du plugin est
+  /// exécuté, même si [init] est appelé plusieurs fois en parallèle).
+  Future<void>? _initFuture;
 
+  /// Initialise le plugin de notifications (idempotent et thread-safe).
+  ///
+  /// Au démarrage, deux appelants peuvent invoquer [init] simultanément
+  /// (`BackgroundMonitorGuard` avant `runApp` + bootstrap dans `main`) :
+  /// sans mutualisation, `initialize()` était appelé deux fois en parallèle,
+  /// ce qui pouvait échouer aléatoirement (erreur avalée → notifications
+  /// muettes) et polluait les logs (« initialisé » 2×).
+  Future<void> init() {
+    if (_initialized) return Future.value();
+    return _initFuture ??= _initInternal();
+  }
+
+  Future<void> _initInternal() async {
+    try {
+      await _initializePlatform();
+    } catch (e) {
+      // Plugin indisponible / erreur d'initialisation : on dégrade proprement
+      // (aucune propagation : le démarrage de l'app ne doit pas échouer).
+      _initialized = true;
+      if (kDebugMode) {
+        debugPrint('[NotificationService] échec initialisation : $e');
+      }
+    } finally {
+      if (!_initialized) _initFuture = null; // permet une nouvelle tentative
+    }
+  }
+
+  Future<void> _initializePlatform() async {
     // ── Graceful fallback pour Desktop & Web ──────────────────────────────
     // Sur Windows, macOS et Linux, flutter_local_notifications requiert
     // des réglages spécifiques. On les fournit ici ; en cas d'échec
@@ -309,8 +433,10 @@ class NotificationService {
     }
 
     // ── Android + iOS ──────────────────────────────────────────────────────
-    const androidSettings =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+    // Icône par défaut (repli) : nom d'un drawable vectoriel monochrome
+    // (`res/drawable/ic_notif_alert.xml`) — surtout pas `@mipmap/ic_launcher`
+    // qui ne se résout pas et produit un carré blanc dans la barre d'état.
+    const androidSettings = AndroidInitializationSettings(kIconDefault);
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
@@ -337,12 +463,17 @@ class NotificationService {
   // Notification persistante "StreetPhare actif"
   // --------------------------------------------------------------------------
 
+  /// Affiche la notification persistante « 🔦 StreetPhare est actif ».
+  ///
+  /// Elle n'annonce jamais une surveillance en cours : quand le service
+  /// avant-plan « surveillance active » tourne, c'est SA notification qui fait
+  /// foi et celle-ci est retirée. Sinon, son texte signale que la surveillance
+  /// en arrière-plan est désactivée (elle ne doit pas contredire
+  /// l'avertissement « ⚠️ Surveillance interrompue », cf.
+  /// [showBackgroundStopWarning]).
   Future<void> showPersistentNotification() async {
     if (!_initialized) await init();
-    if (kIsWeb ||
-        !(io.Platform.isAndroid || io.Platform.isIOS || io.Platform.isMacOS)) {
-      return;
-    }
+    if (!_isPersistentSupported) return;
 
     // Une seule notification de surveillance : quand le service avant-plan
     // « surveillance active » tourne, sa notification persistante (obligatoire
@@ -364,7 +495,11 @@ class NotificationService {
       _kPersistentChannelId,
       'StreetPhare Actif',
       channelDescription:
-          'Indique que StreetPhare surveille activement votre zone.',
+          'Indique que StreetPhare est actif. Le texte précise si la '
+          'surveillance en arrière-plan est désactivée.',
+      // Œil barré : le service avant-plan « surveillance active » ne tourne
+      // pas (sinon cette notification serait retirée au profit de la sienne).
+      icon: kIconSurveillanceOff,
       importance: Importance.low,
       priority: Priority.low,
       ongoing: true,
@@ -395,8 +530,8 @@ class NotificationService {
 
     await _plugin.show(
       id: _kPersistentNotifId,
-      title: '🔦 StreetPhare est actif',
-      body: 'Surveillance de votre zone en cours. Appuyez pour ouvrir.',
+      title: kPersistentTitle,
+      body: kPersistentBody,
       notificationDetails: details,
       payload: 'bring_to_foreground',
     );
@@ -421,9 +556,20 @@ class NotificationService {
   ///
   /// Importance haute pour apparaître en bannière (heads-up) au moment où
   /// l'utilisateur change d'application ou revient à l'écran d'accueil.
+  ///
+  /// Une seule notification de surveillance à l'écran : l'avertissement
+  /// remplace la notification persistante « StreetPhare est actif » tant
+  /// qu'il est affiché (sinon les deux messages se contrediraient dans le
+  /// volet de notifications). Elle est rétablie par
+  /// [dismissBackgroundStopWarning] au retour au premier plan.
   Future<void> showBackgroundStopWarning() async {
     if (!_initialized) await init();
-    if (kIsWeb || !(io.Platform.isAndroid || io.Platform.isIOS)) return;
+    if (!_isMobileSupported) return;
+
+    // Masque la notification persistante « StreetPhare est actif » AVANT
+    // d'afficher l'avertissement : jamais les deux à la fois.
+    await _plugin.cancel(id: _kPersistentNotifId);
+    _persistentHiddenByStopWarning = true;
 
     const androidDetails = AndroidNotificationDetails(
       _kBackgroundStopChannelId,
@@ -431,6 +577,8 @@ class NotificationService {
       channelDescription:
           "Avertit que la surveillance s'arrête quand StreetPhare passe en "
           'arrière-plan sans service de surveillance actif.',
+      // Œil barré : la surveillance en arrière-plan vient de s'arrêter.
+      icon: kIconSurveillanceOff,
       importance: Importance.high,
       priority: Priority.high,
       color: Color(0xFFFFB300),
@@ -449,10 +597,8 @@ class NotificationService {
 
     await _plugin.show(
       id: _kBackgroundStopNotifId,
-      title: '⚠️ Surveillance interrompue',
-      body: 'StreetPhare est en arrière-plan sans surveillance active : vous '
-          'ne recevrez plus d\'alertes. Activez la surveillance en '
-          'arrière-plan dans les réglages pour rester prévenu(e).',
+      title: kBackgroundStopTitle,
+      body: kBackgroundStopBody,
       notificationDetails: details,
       payload: 'background_stop_warning',
     );
@@ -465,9 +611,16 @@ class NotificationService {
 
   /// Retire l'avertissement « surveillance interrompue » (retour au premier
   /// plan ou nouvel avertissement à venir).
+  ///
+  /// Si l'avertissement avait masqué la notification persistante « StreetPhare
+  /// est actif », celle-ci est rétablie (elle reflète l'état réel du service
+  /// de surveillance via [showPersistentNotification]).
   Future<void> dismissBackgroundStopWarning() async {
     if (!_initialized) await init();
     await _plugin.cancel(id: _kBackgroundStopNotifId);
+    if (!_persistentHiddenByStopWarning) return;
+    _persistentHiddenByStopWarning = false;
+    await showPersistentNotification();
   }
 
   // --------------------------------------------------------------------------
@@ -478,7 +631,7 @@ class NotificationService {
   /// isolé (aucun pair Hive ET aucun serveur joignable).
   Future<void> showIsolationNotification() async {
     if (!_initialized) await init();
-    if (kIsWeb || !(io.Platform.isAndroid || io.Platform.isIOS)) return;
+    if (!_isMobileSupported) return;
 
     const androidDetails = AndroidNotificationDetails(
       _kIsolationChannelId,
@@ -486,6 +639,8 @@ class NotificationService {
       channelDescription:
           "Vous avertit quand vous n'êtes plus connecté au réseau StreetPhare "
           '(Hive ou serveur).',
+      // Nuage barré : plus aucun lien avec les autres appareils.
+      icon: kIconIsolation,
       importance: Importance.high,
       priority: Priority.high,
       ongoing: true,
@@ -538,7 +693,7 @@ class NotificationService {
     double? longitude,
   }) async {
     if (!_initialized) await init();
-    if (kIsWeb || !(io.Platform.isAndroid || io.Platform.isIOS)) return;
+    if (!_isMobileSupported) return;
 
     final notifId = _kAlertNotifBaseId + (id % 100);
 
@@ -546,6 +701,8 @@ class NotificationService {
       _kAlertChannelId,
       'Alertes StreetPhare',
       channelDescription: 'Alertes critiques de danger à proximité.',
+      // Triangle d'alerte : signalement de danger à proximité.
+      icon: kIconAlert,
       importance: Importance.high,
       priority: Priority.high,
       color: Color(0xFFE53935),
@@ -630,6 +787,8 @@ class NotificationService {
       _kMessagesChannelId,
       'Messages',
       channelDescription: 'Messages P2P reçus via le réseau Hive StreetPhare.',
+      // Bulle de dialogue : message Hive P2P.
+      icon: kIconMessage,
       importance: Importance.max,
       priority: Priority.high,
       color: const Color(0xFFFFB300),
@@ -692,6 +851,7 @@ class NotificationService {
             'Messages',
             channelDescription:
                 'Messages P2P reçus via le réseau Hive StreetPhare.',
+            icon: kIconMessage,
             importance: Importance.max,
             priority: Priority.high,
             color: Color(0xFFFFB300),
