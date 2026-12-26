@@ -37,7 +37,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
 
-    <!-- Wi-Fi Direct (Nearby Connections) ───────────────────────────────── -->
+    <!-- Wi-Fi Direct (WifiP2pManager — plugin natif WifiDirectPlugin.kt) ── -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
@@ -45,6 +45,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"/>
+    <!-- Wi-Fi Direct optionnel : l'app reste installable sans (desktop/tablette) -->
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false"/>
 
     <!-- Vibration (retour haptique signalement) ─────────────────────────── -->
     <uses-permission android:name="android.permission.VIBRATE"/>

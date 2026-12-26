@@ -216,8 +216,14 @@ class P2PMeshService {
   final Set<String> _seenEnvelopeIds = {};
   static const int _maxSeenEnvelopeIds = 200;
 
+  /// Dédup du pont inter-transports : un `mid` n'est relayé qu'UNE fois par
+  /// appareil (flood maîtrisé, pas de tempête sur le maillage).
+  final Set<String> _bridgedEnvelopeIds = {};
+
   /// File FIFO des messages entrants (plus jamais de « message ignoré »).
-  final List<String> _incomingBacklog = [];
+  /// Chaque entrée conserve le transport d'origine (`source`) pour pouvoir
+  /// relayer l'enveloppe sur les AUTRES transports.
+  final List<_IncomingFrame> _incomingBacklog = [];
   static const int _maxIncomingBacklog = 1000;
 
   /// Flush l'outbox persistante sur le maillage (appelé au retour du réseau
@@ -239,7 +245,7 @@ class P2PMeshService {
       try {
         if (t.isAvailable) {
           await t.start();
-          _subs.add(t.incoming.listen(_handleIncoming));
+          _subs.add(t.incoming.listen((raw) => _handleIncoming(raw, t.name)));
           if (kDebugMode) {
             debugPrint('[P2PMeshService] transport ${t.name} démarré');
           }
@@ -449,6 +455,7 @@ class P2PMeshService {
     _pendingMicrotasks = 0;
     _recentlyReceivedAlertIds.clear();
     _recentlyTombstonedIds.clear();
+    _bridgedEnvelopeIds.clear();
     _started = false;
   }
 
@@ -497,12 +504,12 @@ class P2PMeshService {
   /// avec un mécanisme de backpressure (max 25 microtasks en attente).
   /// Les messages au-delà de cette limite sont ignorés pour préserver
   /// la réactivité de l'UI.
-  void _handleIncoming(String raw) {
+  void _handleIncoming(String raw, String source) {
     // Anti-perte : tout message est mis en file FIFO, jamais jeté. Un seul
     // « drainer » tourne à la fois (1 message par microtask) pour préserver
     // la réactivité de l'UI lors des bursts BLE/RF.
     if (_incomingBacklog.length < _maxIncomingBacklog) {
-      _incomingBacklog.add(raw);
+      _incomingBacklog.add(_IncomingFrame(raw, source));
     } else if (kDebugMode) {
       debugPrint(
         '[P2PMeshService] backlog saturé ($_maxIncomingBacklog) — la DB '
@@ -517,7 +524,7 @@ class P2PMeshService {
   }
 
   /// Traitement effectif d'un message entrant, exécuté dans un microtask.
-  void _processIncomingMessage(String raw) {
+  void _processIncomingMessage(String raw, String source) {
     try {
       final json = jsonDecode(raw);
       if (json is! Map<String, dynamic>) return;
@@ -552,6 +559,10 @@ class P2PMeshService {
             _replayedIncomingController.add(jsonEncode(inner));
           }
         }
+        // Pont inter-transports : une enveloppe reçue par le relay (GSM) doit
+        // repartir en BLE/Wi-Fi Direct (et inversement) pour atteindre les
+        // appareils non connectés à Internet.
+        _bridgeEnvelope(raw, json, source);
         return;
       }
 
@@ -811,7 +822,9 @@ class P2PMeshService {
       if (data['kind'] == 'welcome') continue;
       final rawData = jsonEncode(data);
       try {
-        _processIncomingMessage(rawData);
+        // Replay du backlog serveur : la source est le relay → le pont
+        // inter-transports le pousse aussi vers les pairs locaux (BLE/Wi-Fi).
+        _processIncomingMessage(rawData, 'relay');
       } catch (e) {
         if (kDebugMode) {
           debugPrint('[P2PMeshService] welcome replay error: $e');
@@ -1030,10 +1043,55 @@ class P2PMeshService {
       _pendingMicrotasks = 0;
       return;
     }
-    final raw = _incomingBacklog.removeAt(0);
-    _processIncomingMessage(raw);
+    final frame = _incomingBacklog.removeAt(0);
+    _processIncomingMessage(frame.raw, frame.source);
     scheduleMicrotask(_processQueue);
   }
+
+  /// Pont inter-transports (synchro des Hive distantes via un hôte connecté).
+  ///
+  /// Une enveloppe fiable reçue par UN transport (ex. le relay GSM) est
+  /// rejouée sur les AUTRES transports (ex. BLE / Wi-Fi Direct) : sans cela,
+  /// un appareil joignable seulement en local (Wi-Fi coupé, pas de données
+  /// mobiles — cas du moto g06) ne reçoit jamais un message émis par un pair
+  /// distant (cas du Redmi en GSM seul). Symétriquement, une enveloppe reçue
+  /// en local repart vers le relay pour atteindre les pairs distants.
+  ///
+  /// Déduplication par `mid` : chaque appareil ne relaie un `mid` qu'une fois
+  /// (flood maîtrisé) et ne réémet jamais ses propres enveloppes.
+  void _bridgeEnvelope(
+    String rawEnvelope,
+    Map<String, dynamic> envelope,
+    String source,
+  ) {
+    final mid = envelope['mid'] as String?;
+    if (mid == null || mid.isEmpty) return;
+    if (envelope['from'] == localPeerId) return; // notre propre message
+    if (!_bridgedEnvelopeIds.add(mid)) return; // déjà relayé
+    if (_bridgedEnvelopeIds.length > _maxSeenEnvelopeIds) {
+      _bridgedEnvelopeIds.remove(_bridgedEnvelopeIds.first);
+    }
+
+    final fromRelay = _isRelayTransportName(source);
+    final targets = transports.where((t) {
+      if (t.name == source) return false;
+      if (!t.isAvailable) return false;
+      final relay = _isRelayTransport(t);
+      // Relay → local uniquement (on ne renvoie pas au relay).
+      // Local → relay + autres canaux locaux (BLE ↔ Wi-Fi Direct).
+      return fromRelay ? !relay : true;
+    }).toList();
+    if (targets.isEmpty) return;
+
+    if (kDebugMode) {
+      debugPrint('[P2PMeshService] pont enveloppe $mid : $source → '
+          '${targets.map((t) => t.name).join(', ')}');
+    }
+    unawaited(Future.wait(targets.map((t) => _safeBroadcast(t, rawEnvelope))));
+  }
+
+  bool _isRelayTransportName(String name) =>
+      name.toLowerCase().contains('relay');
 
   static String _generateMessageId() {
     final rng = Random.secure();
@@ -1041,4 +1099,12 @@ class P2PMeshService {
     final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     return 'm-$hex';
   }
+}
+
+/// Message entrant : charge utile + nom du transport d'origine.
+class _IncomingFrame {
+  const _IncomingFrame(this.raw, this.source);
+
+  final String raw;
+  final String source;
 }

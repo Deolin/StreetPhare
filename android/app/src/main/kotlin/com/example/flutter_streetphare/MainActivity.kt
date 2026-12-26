@@ -7,6 +7,8 @@
 //   - "streetphare/ble_gatt_server"        : serveur GATT natif pour échange P2P.
 //   - "streetphare/map_tiles"              : DownloadManager tuiles cartographiques.
 //   - "streetphare/map_tiles_status"       : EventChannel statut des téléchargements.
+//   - "streetphare/wifi_direct"            : Wi-Fi Direct natif (WifiP2pManager).
+//   - "streetphare/wifi_direct_events"     : EventChannel pairs / état du groupe P2P.
 package com.example.flutter_streetphare
 
 import android.bluetooth.BluetoothAdapter
@@ -51,6 +53,9 @@ class MainActivity : FlutterActivity() {
     /// Plugin de téléchargement de tuiles via DownloadManager.
     private val mapTilesPlugin by lazy { MapTileDownloadPlugin(applicationContext) }
 
+    /// Plugin Wi-Fi Direct natif (WifiP2pManager) — maillage P2P sans AP.
+    private val wifiDirectPlugin by lazy { WifiDirectPlugin(applicationContext) }
+
     /// Event channel for incoming BLE data from remote peers.
     private var incomingEventSink: EventChannel.EventSink? = null
 
@@ -64,9 +69,9 @@ class MainActivity : FlutterActivity() {
     /// Connected remote devices (MAC → device) tracked by the GATT server.
     private val connectedRemotes = ConcurrentHashMap<String, BluetoothDevice>()
 
-    /// Pending send operations awaiting a connection.
-    private data class PendingSend(val deviceId: String, val data: ByteArray)
-    private val pendingSends = mutableListOf<PendingSend>()
+    /// MTU négocié par device connecté à notre GATT server (`onMtuChanged`).
+    /// Défaut = 23 (ATT) tant que la négociation n'a pas eu lieu.
+    private val gattServerMtu = ConcurrentHashMap<String, Int>()
 
     companion object {
         private const val APK_INFO_CHANNEL = "streetphare/apk_info"
@@ -145,6 +150,17 @@ class MainActivity : FlutterActivity() {
         ).setStreamHandler(mapTilesPlugin.streamHandler)
 
         mapTilesPlugin.registerReceiver()
+
+        // ── Canal Wi-Fi Direct (WifiP2pManager) ──────────────────────
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            WifiDirectPlugin.METHOD_CHANNEL
+        ).setMethodCallHandler(wifiDirectPlugin)
+
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            WifiDirectPlugin.EVENT_CHANNEL
+        ).setStreamHandler(wifiDirectPlugin)
 
         // ── Canal APK Info ───────────────────────────────────────────
         MethodChannel(
@@ -356,21 +372,30 @@ class MainActivity : FlutterActivity() {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.i(TAG, "GATT server: device connecté ${device.address}")
                     connectedRemotes[device.address] = device
-                    // Flush pending sends for this device
-                    val iterator = pendingSends.iterator()
-                    while (iterator.hasNext()) {
-                        val pending = iterator.next()
-                        if (pending.deviceId == device.address) {
-                            sendBleMessage(pending.deviceId, pending.data)
-                            iterator.remove()
-                        }
-                    }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     Log.i(TAG, "GATT server: device déconnecté ${device.address}")
                     connectedRemotes.remove(device.address)
+                    gattServerMtu.remove(device.address)
+                    // Prévient le Dart : ce pair n'est plus joignable en
+                    // notification (sinon on continuait à « notifier » un
+                    // fantôme et à empiler des trames mortes).
+                    mainHandler.post {
+                        incomingEventSink?.success(mapOf(
+                            "deviceId" to device.address,
+                            "data" to null,
+                            "connected" to false
+                        ))
+                    }
                 }
             }
+        }
+
+        /// MTU négocié par le client BLE distant : indispensable pour savoir
+        /// quelle taille de notification on peut émettre (MTU - 3 octets).
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            Log.i(TAG, "GATT server: MTU=$mtu pour ${device.address}")
+            gattServerMtu[device.address] = mtu
         }
 
         override fun onCharacteristicWriteRequest(
@@ -392,7 +417,8 @@ class MainActivity : FlutterActivity() {
                 mainHandler.post {
                     incomingEventSink?.success(mapOf(
                         "deviceId" to device.address,
-                        "data" to raw
+                        "data" to raw,
+                        "mtu" to (gattServerMtu[device.address] ?: 23)
                     ))
                 }
 
@@ -512,10 +538,22 @@ class MainActivity : FlutterActivity() {
 
     /// Envoie des données vers un device connecté via notification GATT.
     private fun sendBleMessage(deviceId: String, data: ByteArray) {
+        // `notifyCharacteristicChanged()` refuse au-delà de 512 octets (et le
+        // MTU réel est souvent plus petit) : le Dart fragmente désormais les
+        // frames, on refuse ici par sécurité au lieu de lever une exception.
+        if (data.size > 512) {
+            Log.w(
+                TAG,
+                "sendBleMessage: ${data.size} octets > 512 — frame non fragmenté, ignoré"
+            )
+            return
+        }
         val device = connectedRemotes[deviceId]
         if (device == null) {
-            Log.w(TAG, "sendBleMessage: device $deviceId non connecté — mise en file d'attente")
-            pendingSends.add(PendingSend(deviceId, data))
+            // Pair fantôme (déconnecté entre-temps) : on JETTE au lieu de
+            // mettre en file d'attente — sinon de vieilles trames étaient
+            // rejouées à la reconnexion (en retard, voire obsolètes).
+            Log.w(TAG, "sendBleMessage: device $deviceId non connecté — trame ignorée")
             return
         }
 
@@ -572,6 +610,8 @@ class MainActivity : FlutterActivity() {
         bridge = null
 
         mapTilesPlugin.dispose()
+
+        try { wifiDirectPlugin.dispose() } catch (_: Exception) {}
 
         try { bleAdvertiser?.stopAdvertising(null) } catch (_: Exception) {}
         bleAdvertiser = null

@@ -67,8 +67,12 @@ class WifiDirectMeshTransport
   }
 
   @override
-  // Diffusion UDP multicast : pas de « connexion » suivie, on diffuse toujours.
-  bool get hasActivePeers => true;
+  // Vrai uniquement si la socket multicast est réellement ouverte : sans
+  // réseau Wi-Fi (Wi-Fi coupé / mode avion), `start()` échoue
+  // (`OS Error: No such device`) et `_socket` reste nul. Annoncer `true` en
+  // permanence faisait de ce transport mort le « canal local choisi » par
+  // `P2PMeshService._broadcastEnvelope`, au détriment du BLE.
+  bool get hasActivePeers => _socket != null;
 
   @override
   Future<void> start() async {

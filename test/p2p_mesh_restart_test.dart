@@ -191,4 +191,107 @@ void main() {
       await MeshOutbox.instance.acknowledge(e.id);
     }
   });
+
+  group('pont inter-transports (Hive distantes via un hôte connecté)', () {
+    Map<String, dynamic> envelope(String mid, {String from = 'sp-peer'}) =>
+        <String, dynamic>{
+          'v': 1,
+          'mid': mid,
+          'from': from,
+          'seq': 1,
+          'kind': 'hive_p2p_message',
+          'd': <String, dynamic>{'kind': 'custom_unhandled'},
+        };
+
+    test('enveloppe reçue du relay → rejouée sur BLE et Wi-Fi Direct',
+        () async {
+      final relay = _FakeTransport('relay');
+      final ble = _FakeTransport('ble');
+      final wifiDirect = _FakeTransport('wifi_direct');
+      final mesh = _mesh([relay, ble, wifiDirect]);
+      await mesh.start();
+
+      final raw = jsonEncode(envelope('m-bridge-1'));
+      relay.controller.add(raw);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+
+      expect(ble.sent, contains(raw),
+          reason: 'sans pont, le moto g06 (BLE seul) ne reçoit jamais '
+              'un message émis par le Redmi (GSM seul)');
+      expect(wifiDirect.sent, contains(raw));
+      expect(
+        relay.sent.where((p) => p == raw),
+        isEmpty,
+        reason: 'une enveloppe venue du relay ne doit pas y retourner',
+      );
+
+      await mesh.stop(disposeTransports: true);
+      await relay.controller.close();
+      await ble.controller.close();
+      await wifiDirect.controller.close();
+    });
+
+    test('enveloppe reçue en BLE → rejouée sur le relay', () async {
+      final relay = _FakeTransport('relay');
+      final ble = _FakeTransport('ble');
+      final mesh = _mesh([relay, ble]);
+      await mesh.start();
+
+      final raw = jsonEncode(envelope('m-bridge-2'));
+      ble.controller.add(raw);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+
+      expect(
+        relay.sent,
+        contains(raw),
+        reason: 'un message émis par le moto (BLE seul) doit atteindre '
+            'le serveur pour être délivré au Redmi (GSM seul)',
+      );
+      expect(ble.sent.where((p) => p == raw), isEmpty);
+
+      await mesh.stop(disposeTransports: true);
+      await relay.controller.close();
+      await ble.controller.close();
+    });
+
+    test('dédup par mid : un mid n\'est relayé qu\'une fois', () async {
+      final relay = _FakeTransport('relay');
+      final ble = _FakeTransport('ble');
+      final mesh = _mesh([relay, ble]);
+      await mesh.start();
+
+      final raw = jsonEncode(envelope('m-bridge-3'));
+      relay.controller.add(raw);
+      relay.controller.add(raw);
+      ble.controller.add(raw); // reçu 2× par le relay, puis en local
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(
+        ble.sent.where((p) => p == raw).length,
+        1,
+        reason: 'flood maîtrisé : 1 seul relais par mid et par appareil',
+      );
+
+      await mesh.stop(disposeTransports: true);
+      await relay.controller.close();
+      await ble.controller.close();
+    });
+
+    test('nos propres enveloppes ne sont pas relayées', () async {
+      final relay = _FakeTransport('relay');
+      final ble = _FakeTransport('ble');
+      final mesh = _mesh([relay, ble]);
+      await mesh.start();
+
+      final raw = jsonEncode(envelope('m-bridge-4', from: 'sp-local-test'));
+      relay.controller.add(raw);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+
+      expect(ble.sent.where((p) => p == raw), isEmpty);
+
+      await mesh.stop(disposeTransports: true);
+      await relay.controller.close();
+      await ble.controller.close();
+    });
+  });
 }

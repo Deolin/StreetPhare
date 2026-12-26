@@ -627,18 +627,20 @@ class NetworkCoordinator with WidgetsBindingObserver {
         debugPrint('[NetworkCoordinator] BLE indisponible → Wi-Fi Direct');
       }
 
-      // Étape 2 : Bascule sur Wi-Fi Direct.
+      // Étape 2 : Bascule sur Wi-Fi Direct (P2P natif `wifi_direct`, sinon
+      // le multicast LAN `wifi` — desktop / même box).
       bool wifiOk = false;
       try {
         final wifiTransport = transports.firstWhere(
-          (t) => t.name == 'wifi',
+          (t) => t.name == 'wifi_direct' || t.name == 'wifi',
           orElse: () => transports.first,
         );
-        if (wifiTransport.name == 'wifi') {
+        if (wifiTransport.name == 'wifi_direct' ||
+            wifiTransport.name == 'wifi') {
           wifiOk = wifiTransport.isAvailable;
           if (kDebugMode) {
-            debugPrint(
-                '[NetworkCoordinator] Wi-Fi Direct disponible : $wifiOk');
+            debugPrint('[NetworkCoordinator] ${wifiTransport.name} '
+                'disponible : $wifiOk');
           }
         }
       } catch (_) {

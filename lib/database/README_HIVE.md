@@ -57,7 +57,8 @@ Toutes les bandes disponibles sont utilisées **simultanément** :
 | Bande | Transport | Cas d'usage |
 |---|---|---|
 | BLE (`flutter_reactive_ble`) | `BleMeshTransport` | < 50 m, sans internet |
-| Wi-Fi Direct / LAN multicast | `WifiDirectMeshTransport` | < 200 m, même réseau |
+| Wi-Fi Direct natif (Android) | `WifiP2pMeshTransport` | < 200 m, **sans point d'accès** (groupe P2P + TCP 42424) |
+| Wi-Fi LAN multicast | `WifiDirectMeshTransport` | < 200 m, même réseau IP (box, routeur, hotspot) |
 | 3G/4G/5G / WebSocket | `RelayMeshTransport` | Couverture Internet, longue distance |
 
 **Gossip protocol** : toutes les 30 s, chaque appareil broadcast la

@@ -47,7 +47,7 @@ lib/
 | **Client** | Flutter / Dart (SDK ≥ 3.6.0) |
 | **Cartographie** | `flutter_map` + `latlong2` (tuiles OpenStreetMap, cache hors-ligne) |
 | **Routage** | GraphHopper 7.0 embarqué (Android) + A*/Dijkstra/SPG (Dart) + OsmAnd |
-| **Réseau P2P** | BLE (`flutter_reactive_ble`), WebSocket (`ws`), Wi-Fi Direct |
+| **Réseau P2P** | BLE (`flutter_reactive_ble`), **Wi-Fi Direct natif Android** (`WifiP2pManager` + TCP, sans point d'accès), Wi-Fi LAN multicast (même réseau IP), relais WebSocket (`ws`) |
 | **Stockage local** | Hive CE, `shared_preferences` |
 | **Sécurité client** | `cryptography` (AES-256-CBC, Ed25519), `flutter_secure_storage` (Keystore/Keychain OS) |
 | **Notifications** | `flutter_local_notifications`, `flutter_foreground_task` |

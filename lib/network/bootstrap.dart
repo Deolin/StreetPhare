@@ -33,6 +33,7 @@ import 'transports/ble_transport.dart';
 import 'transports/loopback_transport.dart';
 import 'transports/relay_transport.dart';
 import 'transports/wifi_direct_transport_selector.dart';
+import 'transports/wifi_p2p_transport.dart';
 
 /// Contient la configuration et les services construits.
 class NetworkBootstrap {
@@ -101,15 +102,25 @@ Future<NetworkBootstrap> buildNetworkBootstrap({
   // mais conservent le Wi-Fi Direct multicast.
 
   if (!kIsWeb) {
-    // Wi-Fi Direct / LAN multicast — natif uniquement
-    transports.add(
-      WifiDirectMeshTransport(peerId: sharedPeerId),
-    );
-
-    // BLE — Android, iOS, macOS uniquement (pas Windows/Linux desktop)
+    // ── Ordre = priorité de bascule (cf. `_broadcastEnvelope`) ──────────
+    // 1. BLE — Android, iOS, macOS uniquement (pas Windows/Linux desktop)
     if (!io.Platform.isWindows && !io.Platform.isLinux) {
       transports.add(BleMeshTransport(peerId: sharedPeerId));
     }
+
+    // 2. Wi-Fi Direct **natif** — Android : vrai P2P sans point d'accès
+    //    (`WifiP2pManager` + TCP). Fonctionne même sans Bluetooth ni réseau
+    //    mobile ; le groupe Wi-Fi Direct joue le rôle de LAN privé.
+    if (io.Platform.isAndroid) {
+      transports.add(WifiP2pMeshTransport(peerId: sharedPeerId));
+    }
+
+    // 3. Wi-Fi LAN multicast — appareils **déjà** sur le même réseau IP
+    //    (box Wi-Fi, routeur d'événement, desktop). Ne crée aucun lien
+    //    radio par lui-même : c'est le complément « même LAN » du P2P.
+    transports.add(
+      WifiDirectMeshTransport(peerId: sharedPeerId),
+    );
   }
 
   // Relay via WebSocket (cross-platform, y compris Web)

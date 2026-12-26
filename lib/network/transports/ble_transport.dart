@@ -172,6 +172,46 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
   /// supplémentaire (événements reçus en double).
   StreamSubscription<dynamic>? _gattEventSub;
 
+  /// Pairs connectés à NOTRE serveur GATT natif : ils écrivent chez nous et se
+  /// sont abonnés aux notifications (cf. `MainActivity.kt`). Ils sont donc
+  /// joignables en sortie via `notifyCharacteristicChanged()` — canal
+  /// `streetphare/ble_gatt`, méthode `sendTo`.
+  ///
+  /// Indispensable quand l'appareil n'a AUCUNE connexion GATT **sortante**
+  /// (cas observé : Wi-Fi coupé, BLE seul → les pairs se connectent à nous,
+  /// on reçoit leurs writes… mais `broadcast()` n'écrivait que sur
+  /// `_connections`, vide → l'appareil n'émettait plus rien).
+  final Map<String, DateTime> _gattServerPeers = <String, DateTime>{};
+
+  /// Durée de validité d'un pair serveur (dernier message reçu de lui).
+  static const Duration _gattServerPeerTtl = Duration(seconds: 90);
+
+  // ── MTU & fragmentation BLE ───────────────────────────────────────
+  /// MTU par défaut d'une connexion BLE (attribut ATT : 23 octets, dont
+  /// 3 d'en-tête → 20 octets utiles).
+  static const int _defaultBleMtu = 23;
+
+  /// En-tête de fragment `#<id>,<index>,<total>#` (≤ 16 octets) : n'est utilisé
+  /// que si le frame dépasse la capacité d'une écriture/notification (MTU-3).
+  ///
+  /// Les messages Hive P2P font 645–874 octets : sans fragmentation, ils
+  /// dépassaient la limite GATT (512 o pour `notifyCharacteristicChanged`,
+  /// `MTU-3` pour une écriture) → exceptions et messages perdus.
+  static const int _fragmentHeaderMaxLength = 16;
+
+  /// Taille maximale d'un message réassemblé (garde-fou mémoire).
+  static const int _maxReassembledLength = 64 * 1024;
+
+  /// MTU négocié par connexion GATT sortante (client).
+  final Map<String, int> _mtuByDevice = <String, int>{};
+
+  /// MTU courant des pairs connectés à notre serveur GATT natif
+  /// (`onMtuChanged` côté Kotlin, transmis avec chaque événement).
+  final Map<String, int> _serverMtuByPeer = <String, int>{};
+
+  /// Tampons de réassemblage des fragments (`deviceId|id`).
+  final Map<String, _FragmentBuffer> _fragments = <String, _FragmentBuffer>{};
+
   // ── Scan ──────────────────────────────────────────────────────────
   StreamSubscription<DiscoveredDevice>? _scanSub;
   bool _started = false;
@@ -329,22 +369,39 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
         if (event is Map) {
           final deviceId = event['deviceId'] as String? ?? '';
           final data = event['data'] as String?;
-          if (data != null) {
-            // Déballe le frame BLE ({"p":"peerId","t":ts,"d":"payload"})
-            // pour extraire le payload applicatif. Sans ce décodage,
-            // P2PMeshService._processIncomingMessage() ne reconnaît pas
-            // le format et ignore silencieusement le message.
-            String payload;
-            try {
-              final frame = jsonDecode(data) as Map<String, dynamic>;
-              payload = frame['d'] as String? ?? data;
-            } catch (_) {
-              payload = data; // Frame non-JSON → passe tel quel.
+          if (event['connected'] == false && deviceId.isNotEmpty) {
+            // Déconnexion côté serveur GATT natif : le pair n'est plus
+            // joignable. Sans cette purge, on continuait à « notifier » un
+            // fantôme (file d'attente native qui rejouait de vieilles
+            // trames à la reconnexion).
+            _gattServerPeers.remove(deviceId);
+            _serverMtuByPeer.remove(deviceId);
+            return;
+          }
+          if (deviceId.isNotEmpty) {
+            // Ce pair est joignable en sortie : il est connecté à notre
+            // serveur GATT natif (et abonné aux notifications).
+            _gattServerPeers[deviceId] = DateTime.now();
+            final mtu = event['mtu'];
+            if (mtu is int && mtu > 0) {
+              _serverMtuByPeer[deviceId] = mtu;
             }
-            _incomingController.add(payload);
-            if (kDebugMode) {
-              debugPrint(
-                  '[BLE] ← GATT natif reçu de $deviceId (${data.length} octets)');
+          }
+          if (data != null) {
+            // Un write distant peut être un fragment (`#id,i,n#…`) d'un frame
+            // trop gros pour une seule écriture ATT (MTU-3 octets).
+            final frame = _reassemble(deviceId, data);
+            if (frame == null) {
+              if (kDebugMode) {
+                debugPrint('[BLE] fragment GATT serveur incomplet de $deviceId '
+                    '(${data.length} octets) — en attente de la suite');
+              }
+            } else {
+              _handleIncomingFrame(deviceId, frame);
+              if (kDebugMode) {
+                debugPrint(
+                    '[BLE] ← GATT natif reçu de $deviceId (${frame.length} octets)');
+              }
             }
           }
         }
@@ -421,6 +478,10 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
 
     _lastDeviceSeen.clear();
     _reconnectAttempts.clear();
+    _gattServerPeers.clear();
+    _mtuByDevice.clear();
+    _serverMtuByPeer.clear();
+    _fragments.clear();
     for (final t in _reconnectTimers.values) {
       t.cancel();
     }
@@ -728,10 +789,12 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
       if (!conn.isReady) continue;
 
       try {
-        await _ble.writeCharacteristicWithoutResponse(
-          conn.dataCharacteristic,
-          value: frame,
-        );
+        final ok = await _writeFrameToDevice(entry.key, frame);
+        if (!ok) {
+          // MTU trop faible pour fragmenter : on n'insiste pas, mais le lien
+          // reste valide (pas de déconnexion).
+          continue;
+        }
       } catch (e) {
         if (kDebugMode) {
           debugPrint('[BLE] broadcast erreur vers ${entry.key}: $e');
@@ -751,6 +814,61 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
         '${_connections.length} devices (${frame.length} octets)',
       );
     }
+
+    // Émission sur les pairs connectés à NOTRE serveur GATT (connexions
+    // entrantes) : sans cela, un appareil sans connexion GATT sortante
+    // recevait les messages sans jamais pouvoir en émettre.
+    await _broadcastViaNativeGattServer(frame);
+  }
+
+  /// Écrit le frame chez les pairs connectés à notre serveur GATT natif
+  /// (`notifyCharacteristicChanged()` côté `MainActivity.kt`), en fragmentant
+  /// selon le MTU négocié de chaque pair.
+  Future<void> _broadcastViaNativeGattServer(List<int> frame) async {
+    final peers = _liveGattServerPeers;
+    if (peers.isEmpty) return;
+
+    final text = utf8.decode(frame);
+    var sent = 0;
+    for (final deviceId in peers) {
+      final mtu = _serverMtuByPeer[deviceId] ?? _defaultBleMtu;
+      final fragments = _fragmentFrame(text, mtu);
+      if (fragments.isEmpty) {
+        if (kDebugMode) {
+          debugPrint('[BLE] notify GATT serveur → $deviceId impossible '
+              '(MTU $mtu trop faible pour ${frame.length} o)');
+        }
+        continue;
+      }
+      try {
+        for (final fragment in fragments) {
+          await _gattChannel.invokeMethod<void>('sendTo', <String, dynamic>{
+            'deviceId': deviceId,
+            'data': Uint8List.fromList(utf8.encode(fragment)),
+          });
+        }
+        sent++;
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[BLE] notify GATT serveur → $deviceId erreur: $e');
+        }
+      }
+    }
+    if (kDebugMode && sent > 0) {
+      debugPrint(
+        '[BLE] broadcast via GATT serveur → $sent/${peers.length} pair(s) '
+        '(${frame.length} octets)',
+      );
+    }
+  }
+
+  /// Pairs joignables via notre serveur GATT (clients BLE distants vus
+  /// récemment). Purge les entrées expirées.
+  List<String> get _liveGattServerPeers {
+    final now = DateTime.now();
+    _gattServerPeers
+        .removeWhere((_, seen) => now.difference(seen) > _gattServerPeerTtl);
+    return _gattServerPeers.keys.toList();
   }
 
   // ──────────────────────────────────────────────────────────────────
@@ -771,10 +889,7 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
 
     try {
       final frame = _buildFrame(payload);
-      await _ble.writeCharacteristicWithoutResponse(
-        conn.dataCharacteristic,
-        value: frame,
-      );
+      await _writeFrameToDevice(peer.id, frame);
       if (kDebugMode) {
         debugPrint('[BLE] sendTo ${peer.id} → ${frame.length} octets');
       }
@@ -959,6 +1074,7 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
           deviceId: deviceId,
           mtu: 512,
         );
+        _mtuByDevice[deviceId] = mtu > 0 ? mtu : _defaultBleMtu;
         if (kDebugMode) {
           debugPrint('[BLE] MTU négocié → $mtu octets avec $deviceId');
         }
@@ -1043,37 +1159,190 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
         debugPrint('[BLE] ← data reçue de $deviceId (${data.length} octets)');
       }
 
-      // Déballe le frame BLE externe pour extraire le payload applicatif.
-      // _buildFrame() empaquette dans {"p":"peerId","t":timestamp,"d":"payload"}.
-      // On extrait 'd' pour le passer à P2PMeshService, qui attend
-      // soit un objet alerte, soit un gossip, soit un panic, soit un ping.
-      String payload;
-      try {
-        final frame = jsonDecode(raw) as Map<String, dynamic>;
-        final p = frame['p'] as String?; // peerId émetteur (sp-<hex>)
-        payload = frame['d'] as String? ?? raw;
-        // Comptage HIVE : on ne compte QUE l'identifiant canonique `sp-<hex>`
-        // (jamais l'adresse MAC `deviceId`), pour garantir une identité unique
-        // par appareil et permettre l'exclusion de soi via setLocalPeerId.
-        if (p != null && p.isNotEmpty && p != _peerId) {
-          PeerCounterService.instance.recordPeer(
-            p,
-            serviceUuid: serviceUuid.toString(),
-          );
+      // Un message plus gros que le MTU arrive en fragments : on attend la
+      // dernière partie avant de traiter le frame.
+      final frame = _reassemble(deviceId, raw);
+      if (frame == null) {
+        if (kDebugMode) {
+          debugPrint('[BLE] fragment incomplet de $deviceId — en attente');
         }
-        // p == _peerId → c'est notre propre frame (écho/boucle) : on ignore.
-      } catch (_) {
-        // Frame non-JSON → on passe le raw tel quel (émetteur non identifié).
-        payload = raw;
+        return;
       }
-
-      // Pousse le payload applicatif (non le frame) dans incoming.
-      _incomingController.add(payload);
+      _handleIncomingFrame(deviceId, frame);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[BLE] erreur décodage data $deviceId: $e');
       }
     }
+  }
+
+  /// Déballe un frame BLE complet (`{"p":"peerId","t":ts,"d":"payload"}`),
+  /// compte le pair émetteur et pousse le payload applicatif dans [incoming].
+  void _handleIncomingFrame(String deviceId, String raw) {
+    // _buildFrame() empaquette dans {"p":"peerId","t":timestamp,"d":"payload"}.
+    // On extrait 'd' pour le passer à P2PMeshService, qui attend
+    // soit un objet alerte, soit un gossip, soit un panic, soit un ping.
+    String payload;
+    try {
+      final frame = jsonDecode(raw) as Map<String, dynamic>;
+      final p = frame['p'] as String?; // peerId émetteur (sp-<hex>)
+      payload = frame['d'] as String? ?? raw;
+      // Comptage HIVE : on ne compte QUE l'identifiant canonique `sp-<hex>`
+      // (jamais l'adresse MAC `deviceId`), pour garantir une identité unique
+      // par appareil et permettre l'exclusion de soi via setLocalPeerId.
+      if (p != null && p.isNotEmpty && p != _peerId) {
+        PeerCounterService.instance.recordPeer(
+          p,
+          serviceUuid: serviceUuid.toString(),
+        );
+      }
+      // p == _peerId → c'est notre propre frame (écho/boucle) : on ignore.
+    } catch (_) {
+      // Frame non-JSON → on passe le raw tel quel (émetteur non identifié).
+      payload = raw;
+    }
+
+    // Pousse le payload applicatif (non le frame) dans incoming.
+    _incomingController.add(payload);
+  }
+
+  // ──────────────────────────────────────────────────────────────────
+  // Fragmentation / réassemblage BLE
+  // ──────────────────────────────────────────────────────────────────
+
+  /// Découpe [frame] en fragments tenant dans une écriture/notification de
+  /// [mtu] octets (capacité utile = min(MTU − 3, 512) octets ATT).
+  ///
+  /// ⚠️ La découpe se fait sur les **frontières de caractères** tout en
+  /// respectant une limite en **octets** : un message Hive français contient
+  /// des caractères UTF-8 sur 2–4 octets (accents, emojis). Découper en
+  /// caractères sans compter les octets produisait des fragments > 512 o
+  /// → `notifyCharacteristicChanged()` les refusait et les writes GATT
+  /// échouaient (`WriteCharacteristicFailure`, lien coupé).
+  ///
+  /// Retourne `[frame]` si ça tient en un seul paquet, la liste des fragments
+  /// sinon, ou une liste vide si le MTU est trop faible pour fragmenter
+  /// (mieux vaut ne rien envoyer qu'émettre une exception GATT).
+  List<String> _fragmentFrame(String frame, int mtu) {
+    final capacity = _bleCapacity(mtu);
+    if (utf8.encode(frame).length <= capacity) return <String>[frame];
+    final chunkBytes = capacity - _fragmentHeaderMaxLength;
+    if (chunkBytes < 8) return const <String>[];
+
+    // 1) Découpe en morceaux ≤ chunkBytes octets, jamais au milieu d'un
+    //    caractère UTF-8.
+    final dataChunks = <String>[];
+    final current = StringBuffer();
+    var currentBytes = 0;
+    for (final rune in frame.runes) {
+      final charBytes = rune < 0x80
+          ? 1
+          : rune < 0x800
+              ? 2
+              : rune < 0x10000
+                  ? 3
+                  : 4;
+      if (currentBytes + charBytes > chunkBytes) {
+        dataChunks.add(current.toString());
+        current.clear();
+        currentBytes = 0;
+      }
+      current.writeCharCode(rune);
+      currentBytes += charBytes;
+    }
+    if (current.isNotEmpty) dataChunks.add(current.toString());
+
+    // 2) En-tête `#<id>,<index>,<total>#` (≤ 16 octets).
+    final id = _newFragmentId();
+    final total = dataChunks.length;
+    return <String>[
+      for (var i = 0; i < total; i++) '#$id,$i,$total#${dataChunks[i]}',
+    ];
+  }
+
+  /// Capacité utile d'un paquet ATT pour un [mtu] donné :
+  /// `MTU − 3` octets, plafonnée à 512 (limite `GATT_MAX_ATTR_LEN` de
+  /// `notifyCharacteristicChanged`).
+  int _bleCapacity(int mtu) {
+    final capacity = (mtu <= 0 ? _defaultBleMtu : mtu) - 3;
+    if (capacity < 1) return 1;
+    return capacity > 512 ? 512 : capacity;
+  }
+
+  String _newFragmentId() {
+    final rnd = Random();
+    const hex = '0123456789abcdef';
+    final buf = StringBuffer();
+    for (var i = 0; i < 4; i++) {
+      buf.write(hex[rnd.nextInt(16)]);
+    }
+    return buf.toString();
+  }
+
+  /// Réassemble les fragments `#<id>,<index>,<total>#<data>`.
+  ///
+  /// Retourne [raw] tel quel s'il ne s'agit pas d'un fragment, `null` tant que
+  /// le message est incomplet.
+  String? _reassemble(String deviceId, String raw) {
+    if (!raw.startsWith('#')) return raw;
+    final headerEnd = raw.indexOf('#', 1);
+    if (headerEnd < 0) return null;
+    final parts = raw.substring(1, headerEnd).split(',');
+    if (parts.length != 3) return raw;
+    final id = parts[0];
+    final index = int.tryParse(parts[1]);
+    final total = int.tryParse(parts[2]);
+    if (id.isEmpty ||
+        index == null ||
+        total == null ||
+        total <= 0 ||
+        index < 0 ||
+        index >= total) {
+      return null;
+    }
+    final data = raw.substring(headerEnd + 1);
+    final key = '$deviceId|$id';
+    if (!_fragments.containsKey(key)) {
+      if (_fragments.length >= 64) _fragments.clear();
+      _fragments[key] = _FragmentBuffer(total: total);
+    }
+    final buffer = _fragments[key]!;
+    if (buffer.total != total) {
+      _fragments.remove(key);
+      return null;
+    }
+    if (buffer.length + data.length > _maxReassembledLength) {
+      _fragments.remove(key);
+      return null;
+    }
+    buffer.add(index, data);
+    if (!buffer.isComplete) return null;
+    _fragments.remove(key);
+    return buffer.assemble();
+  }
+
+  /// Écrit [frame] sur la connexion GATT sortante [deviceId], en fragmentant
+  /// si nécessaire. Retourne `false` si le lien est absent/incapable.
+  Future<bool> _writeFrameToDevice(String deviceId, List<int> frame) async {
+    final conn = _connections[deviceId];
+    if (conn == null || !conn.isReady) return false;
+
+    final mtu = _mtuByDevice[deviceId] ?? _defaultBleMtu;
+    final fragments = _fragmentFrame(utf8.decode(frame), mtu);
+    if (fragments.isEmpty) {
+      if (kDebugMode) {
+        debugPrint('[BLE] frame ${frame.length} o > capacité BLE (MTU $mtu) '
+            '→ non envoyé à $deviceId');
+      }
+      return false;
+    }
+    for (final fragment in fragments) {
+      await _ble.writeCharacteristicWithoutResponse(
+        conn.dataCharacteristic,
+        value: utf8.encode(fragment),
+      );
+    }
+    return true;
   }
 
   // ──────────────────────────────────────────────────────────────────
@@ -1088,6 +1357,7 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
     unawaited(_connectSubs[deviceId]?.cancel());
     _connectSubs.remove(deviceId);
     _pendingConnections.remove(deviceId);
+    _mtuByDevice.remove(deviceId);
 
     // Ne pas tenter de reconnexion pour une déconnexion volontaire
     // (ex: trop de connexions). Le scan redécouvrira le device.
@@ -1338,7 +1608,8 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
       _connections.values.where((c) => c.isReady).length;
 
   @override
-  bool get hasActivePeers => activeConnectionCount > 0;
+  bool get hasActivePeers =>
+      activeConnectionCount > 0 || _liveGattServerPeers.isNotEmpty;
 
   // ── BLE Advertising natif (MethodChannel) ─────────────────────────
 
@@ -1432,6 +1703,45 @@ class _BleConnection {
   final StreamSubscription<List<int>> notificationSub;
 
   bool get isReady => true;
+}
+
+/// Tampon de réassemblage d'un message BLE fragmenté.
+class _FragmentBuffer {
+  _FragmentBuffer({required this.total});
+
+  /// Nombre de fragments attendus.
+  final int total;
+
+  final List<String?> _parts = <String?>[];
+  int _received = 0;
+  int _length = 0;
+
+  /// Octets (caractères) déjà reçus.
+  int get length => _length;
+
+  void add(int index, String data) {
+    while (_parts.length <= index) {
+      _parts.add(null);
+    }
+    // Un fragment déjà reçu (retransmission) ne doit pas être compté deux fois.
+    if (_parts[index] == null) {
+      _received++;
+      _length += data.length;
+    } else {
+      _length += data.length - (_parts[index]!.length);
+    }
+    _parts[index] = data;
+  }
+
+  bool get isComplete => _received == total && _parts.length >= total;
+
+  String assemble() {
+    final buf = StringBuffer();
+    for (var i = 0; i < total; i++) {
+      buf.write(_parts[i] ?? '');
+    }
+    return buf.toString();
+  }
 }
 
 /// Helper JSON pour les paquets d'alerte reçus via BLE.
