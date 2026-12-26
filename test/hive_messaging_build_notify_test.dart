@@ -70,8 +70,7 @@ void main() {
         home: Scaffold(
           body: ValueListenableBuilder<List<HiveMessage>>(
             valueListenable: service,
-            builder: (_, messages, __) =>
-                Text('messages: ${messages.length}'),
+            builder: (_, messages, __) => Text('messages: ${messages.length}'),
           ),
         ),
       ),
