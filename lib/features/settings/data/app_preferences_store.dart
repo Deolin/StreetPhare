@@ -192,6 +192,8 @@ class AppPreferences {
       defaultTransportMode: v2Settings ? rawDefault : null,
       lastTransportMode: rawLast ?? rawDefault,
       transitAlightSoundEnabled: (json['transitAlightSound'] as bool?) ?? true,
+      receiveValidationRequests:
+          (json['receiveValidationRequests'] as bool?) ?? true,
     );
   }
   const AppPreferences({
@@ -209,6 +211,7 @@ class AppPreferences {
     this.defaultTransportMode,
     this.lastTransportMode,
     this.transitAlightSoundEnabled = true,
+    this.receiveValidationRequests = true,
   });
 
   final bool batterySaverEnabled;
@@ -253,6 +256,17 @@ class AppPreferences {
   /// (avant-dernier arrêt, arrivée −20 s / −5 s). Activé par défaut.
   final bool transitAlightSoundEnabled;
 
+  /// Participation active aux demandes de confirmation de signalements.
+  ///
+  /// `true` (défaut) : l'utilisateur peut être sollicité (carte centrée +
+  /// question Oui/Non) quand un signalement proche doit être confirmé
+  /// (`proximityEntry`, `staleNoVote5Min`, `contradictoryReport`) ou quand le
+  /// serveur diffuse `validation_requested`.
+  /// `false` : aucune sollicitation (ni feuille de confirmation, ni
+  /// notification de demande) — l'utilisateur reste un simple récepteur des
+  /// signalements, sans participation active.
+  final bool receiveValidationRequests;
+
   /// Retourne si un canal Android est activé (actif par défaut).
   bool isAndroidChannelEnabled(String channelId) =>
       androidChannelSettings[channelId] ?? true;
@@ -273,6 +287,7 @@ class AppPreferences {
     bool clearDefaultTransportMode = false,
     String? lastTransportMode,
     bool? transitAlightSoundEnabled,
+    bool? receiveValidationRequests,
   }) {
     return AppPreferences(
       batterySaverEnabled: batterySaverEnabled ?? this.batterySaverEnabled,
@@ -293,6 +308,8 @@ class AppPreferences {
       lastTransportMode: lastTransportMode ?? this.lastTransportMode,
       transitAlightSoundEnabled:
           transitAlightSoundEnabled ?? this.transitAlightSoundEnabled,
+      receiveValidationRequests:
+          receiveValidationRequests ?? this.receiveValidationRequests,
     );
   }
 
@@ -312,6 +329,7 @@ class AppPreferences {
         'lastTransportMode': lastTransportMode,
         'transportDefaultV2': true,
         'transitAlightSound': transitAlightSoundEnabled,
+        'receiveValidationRequests': receiveValidationRequests,
       };
 }
 
@@ -415,4 +433,9 @@ class AppPreferencesStore extends ValueNotifier<AppPreferences> {
   /// (la vibration et le message visuel restent toujours actifs).
   Future<void> setTransitAlightSound(bool enabled) =>
       update(value.copyWith(transitAlightSoundEnabled: enabled));
+
+  /// Active/désactive la participation active aux demandes de confirmation de
+  /// signalements (feuille de validation + notification de demande).
+  Future<void> setReceiveValidationRequests(bool enabled) =>
+      update(value.copyWith(receiveValidationRequests: enabled));
 }

@@ -148,5 +148,3 @@ flutter_launcher_icons:
 # On force donc la dernière version utilisant le Pigeon classique (2.4.27).
 dependency_overrides:
   shared_preferences_android: 2.4.27
-  permission_handler_android: 13.0.1
-  reactive_ble_mobile: 5.5.0

@@ -1,19 +1,20 @@
-// Kotlin appliqué via le Kotlin Gradle Plugin (mode compatibilité).
+// Kotlin compilé par le « Built-in Kotlin » d'AGP 9.x (android.builtInKotlin=true
+// dans gradle.properties) : le projet NE DOIT PAS appliquer le Kotlin Gradle
+// Plugin (org.jetbrains.kotlin.android / kotlin-android) — l'appliquer ferait
+// échouer le build avec AGP 9 et Flutter le retirera dans une version future.
 //
-// On NE PEUT PAS activer le "Built-in Kotlin" d'AGP 9.x (android.builtInKotlin=true) :
-// le plugin tiers reactive_ble_mobile 5.5.0 (épinglé dans pubspec.yaml) applique
-// encore `org.jetbrains.kotlin.android` (KGP) et le vieux plugin
-// com.google.protobuf 0.9.4, tous deux incompatibles avec AGP 9 (built-in Kotlin
-// + nouvelle DSL). KGP 2.4.20 est donc appliqué explicitement (déclaré dans
-// settings.gradle.kts) et la legacy DSL est conservée (android.newDsl=false).
+// Tous les plugins Flutter utilisés sont migrés : reactive_ble_mobile 5.6.0
+// (« Support built-in Kotlin, AGP 9.0+ and Android SDK 37 »).
+// La legacy DSL est conservée (android.newDsl=false) car des plugins tiers
+// (com.google.protobuf 0.9.4 via reactive_ble_mobile) s'appuient encore sur les
+// anciens types de DSL.
 
 import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin plugins.
+    // The Flutter Gradle Plugin must be applied after the Android plugin.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -61,8 +62,9 @@ val hasReleaseKeystore = releaseKeystoreFile != null &&
     releaseKeyPassword != null &&
     rootProject.file(releaseKeystoreFile).exists()
 
-// DSL legacy (android.newDsl=false) — requise par reactive_ble_mobile 5.5.0,
-// dont le plugin com.google.protobuf caste l'extension vers BaseExtension.
+// DSL legacy (android.newDsl=false) — requise par des plugins tiers dont le
+// plugin com.google.protobuf 0.9.4 (utilisé par reactive_ble_mobile 5.6.0),
+// qui caste l'extension Android vers l'ancien BaseExtension.
 android {
     namespace = "com.example.flutter_streetphare"
     // compileSdk 37 = requis par flutter_local_notifications et androidx.core 1.19+
@@ -156,7 +158,7 @@ dependencies {
     // Fournit les implémentations Java 8+ (java.time, streams, etc.)
     // pour les appareils Android < API 26.
     // Version 2.1.4 compatible AGP 9.x + flutter_local_notifications 18.
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     // ── RxJava2 — requis côté app pour intercepter les erreurs « non
     // livrables » de flutter_reactive_ble (déconnexion BLE) et éviter les
@@ -188,8 +190,8 @@ dependencies {
     // - stax-api      : API StAX (javax.xml.stream.XMLInputFactory) — déclarée
     //   en scope "provided" par stax2-api (JDK) donc ABSENTE d'Android :
     //   à ajouter explicitement.
-    implementation("com.fasterxml.woodstox:woodstox-core:6.5.1")
-    implementation("org.codehaus.woodstox:stax2-api:4.2.1")
+    implementation("com.fasterxml.woodstox:woodstox-core:7.3.0")
+    implementation("org.codehaus.woodstox:stax2-api:4.3.2")
     implementation("javax.xml.stream:stax-api:1.0-2")
     // SLF4J requis par GraphHopper (Android binding)
     implementation("org.slf4j:slf4j-android:1.7.36")
@@ -211,6 +213,6 @@ configurations.all {
     // dans MessageSchema.newSchemaForRawMessageInfo (crash BLE flutter_reactive_ble).
     exclude(group = "com.google.protobuf", module = "protobuf-javalite")
     resolutionStrategy {
-        force("com.google.protobuf:protobuf-java:3.25.3")
+        force("com.google.protobuf:protobuf-java:3.25.9")
     }
 }

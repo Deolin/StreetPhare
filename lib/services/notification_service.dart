@@ -30,6 +30,17 @@ const int _kPersistentNotifId = 1001;
 const int _kIsolationNotifId = 1002;
 const int _kBackgroundStopNotifId = 1003;
 const int _kAlertNotifBaseId = 2000;
+
+/// Nombre de « slots » de notification réservés aux signalements
+/// (`_kAlertNotifBaseId` … `_kAlertNotifBaseId + 99`).
+const int _kAlertNotifSlots = 100;
+
+/// Plage des notifications fonctionnelles (hors signalements : demande de
+/// suivi du groupe de confiance, mission street-medic…). Séparée de
+/// [_kAlertNotifBaseId] pour qu'une purge des notifications de signalement
+/// orphelines ne les touche jamais.
+const int _kActionNotifBaseId = 2100;
+
 const int _kMessageNotifBaseId = 3000;
 
 /// Payload de base d'une notification d'alerte (signalement).
@@ -691,11 +702,49 @@ class NotificationService {
     int id = 0,
     double? latitude,
     double? longitude,
+  }) =>
+      _showHighPriorityNotification(
+        notifId: _kAlertNotifBaseId + (id.abs() % _kAlertNotifSlots),
+        title: title,
+        body: body,
+        latitude: latitude,
+        longitude: longitude,
+        logLabel: 'alerte',
+      );
+
+  /// Notification « fonctionnelle » (hors signalements) : demande de suivi du
+  /// groupe de confiance, mission street-medic…
+  ///
+  /// Stockée dans une plage d'ids dédiée ([_kActionNotifBaseId]) pour ne
+  /// jamais être confondue avec une notification de signalement, ni supprimée
+  /// par la purge des notifications de signalement orphelines.
+  Future<void> showActionNotification({
+    required int slot,
+    required String title,
+    required String body,
+    double? latitude,
+    double? longitude,
+  }) =>
+      _showHighPriorityNotification(
+        notifId: _kActionNotifBaseId + (slot.abs() % _kAlertNotifSlots),
+        title: title,
+        body: body,
+        latitude: latitude,
+        longitude: longitude,
+        logLabel: 'action',
+      );
+
+  /// Affichage commun d'une notification prioritaire (canal alertes).
+  Future<void> _showHighPriorityNotification({
+    required int notifId,
+    required String title,
+    required String body,
+    required String logLabel,
+    double? latitude,
+    double? longitude,
   }) async {
     if (!_initialized) await init();
     if (!_isMobileSupported) return;
-
-    final notifId = _kAlertNotifBaseId + (id % 100);
 
     const androidDetails = AndroidNotificationDetails(
       _kAlertChannelId,
@@ -727,7 +776,90 @@ class NotificationService {
       notificationDetails: details,
       payload: buildAlertPayload(latitude: latitude, longitude: longitude),
     );
-    if (kDebugMode) debugPrint('[NotificationService] alerte: $title');
+    if (kDebugMode) debugPrint('[NotificationService] $logLabel: $title');
+  }
+
+  // --------------------------------------------------------------------------
+  // Nettoyage des notifications dont la source a disparu
+  // --------------------------------------------------------------------------
+
+  /// Identifiant de notification associé au signalement [alertId].
+  ///
+  /// Même calcul que `showAlertNotification(id: alertId.hashCode)` : permet
+  /// d'annuler la notification exacte du signalement lorsque sa source
+  /// disparaît (purge TTL, rejet/suppression serveur, tombstone P2P, vote NON,
+  /// base vidée…).
+  static int alertNotificationIdFor(String alertId) =>
+      _kAlertNotifBaseId + (alertId.hashCode.abs() % _kAlertNotifSlots);
+
+  /// Ids de signalements présents dans [previouslyKnown] qui ne sont plus dans
+  /// [currentlyPresent] : exactement les notifications à annuler.
+  static Set<String> alertIdsToCleanup(
+    Set<String> previouslyKnown,
+    Iterable<String> currentlyPresent,
+  ) =>
+      previouslyKnown.difference(currentlyPresent.toSet());
+
+  /// Annule la notification du signalement [alertId] (sa source a disparu).
+  Future<void> cancelAlertNotification(String alertId) =>
+      _cancelNotificationId(alertNotificationIdFor(alertId));
+
+  /// Annule une notification fonctionnelle (voir [showActionNotification]).
+  Future<void> cancelActionNotification({required int slot}) =>
+      _cancelNotificationId(
+          _kActionNotifBaseId + (slot.abs() % _kAlertNotifSlots));
+
+  Future<void> _cancelNotificationId(int notifId) async {
+    if (!_initialized) await init();
+    if (!_isMobileSupported) return;
+    try {
+      await _plugin.cancel(id: notifId);
+      if (kDebugMode) {
+        debugPrint('[NotificationService] notification annulée (id=$notifId)');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationService] échec annulation id=$notifId: $e');
+      }
+    }
+  }
+
+  /// Purge les notifications de signalement **orphelines** : encore affichées
+  /// alors que plus aucun signalement vivant ne leur correspond (source
+  /// disparue pendant que l'application était fermée — purge TTL, rejet ou
+  /// suppression côté serveur, tombstone reçu hors ligne…).
+  ///
+  /// [liveAlertIds] : ids des signalements encore vivants. Retourne le nombre
+  /// de notifications supprimées.
+  Future<int> purgeOrphanAlertNotifications(Set<String> liveAlertIds) async {
+    if (!_initialized) await init();
+    if (!_isMobileSupported) return 0;
+    try {
+      final liveSlots = liveAlertIds
+          .map((id) => alertNotificationIdFor(id) - _kAlertNotifBaseId)
+          .toSet();
+      final active = await _plugin.getActiveNotifications();
+      var removed = 0;
+      for (final notif in active) {
+        final notifId = notif.id;
+        if (notifId == null) continue;
+        final slot = notifId - _kAlertNotifBaseId;
+        if (slot < 0 || slot >= _kAlertNotifSlots) continue;
+        if (liveSlots.contains(slot)) continue;
+        await _plugin.cancel(id: notifId);
+        removed++;
+      }
+      if (kDebugMode && removed > 0) {
+        debugPrint('[NotificationService] $removed notification(s) de '
+            'signalement orpheline(s) supprimée(s)');
+      }
+      return removed;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[NotificationService] purge des orphelines impossible: $e');
+      }
+      return 0;
+    }
   }
 
   // --------------------------------------------------------------------------

@@ -207,9 +207,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Patch reactive_ble_mobile compileSdk (33 -> 36)
-        run: bash scripts/patch_reactive_blemobile.sh
-
       - name: Configurer la signature release (keystore stable)
         shell: bash
         env:

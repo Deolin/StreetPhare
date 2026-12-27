@@ -29,6 +29,7 @@ import 'features/bug_report/presentation/bug_report_service.dart';
 import 'features/events/presentation/event_manager.dart';
 import 'features/geofencing/presentation/geofencing_service.dart';
 import 'features/geofencing/presentation/proximity_validation_service.dart';
+import 'features/map/local_first_tile_provider.dart';
 import 'features/messaging/presentation/hive_messaging_service.dart';
 import 'features/messaging/presentation/thread_invite_dialog.dart';
 import 'features/routing/data/avoidance_filter_store.dart';
@@ -66,6 +67,22 @@ import 'services/version_check_service.dart';
 void main() {
   configureUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
+
+  // ── Empreinte mémoire (anti-kill système / anti-« crash » à la reprise) ──
+  // 1. Le cache d'images décodées de Flutter est de 100 Mo / 1000 images par
+  //    défaut : trop pour une app de cartographie. On le plafonne.
+  // 2. Quand l'app passe en arrière-plan, on rend les caches graphiques au
+  //    système (cf. [_MemoryTrimObserver]) : sans cela la PSS dépasse 400 Mo
+  //    et Android/MIUI tue le process — la reprise se fait alors par un
+  //    redémarrage à froid très lent (écran noir) perçu comme un plantage.
+  try {
+    final imageCache = PaintingBinding.instance.imageCache;
+    imageCache.maximumSize = 200;
+    imageCache.maximumSizeBytes = 32 << 20; // 32 Mo
+  } catch (_) {
+    // Non critique (survit dans un environnement de test sans binding).
+  }
+  _MemoryTrimObserver.install();
 
   // Ouvre le canal de communication avec le service avant-plan et enregistre
   // ses options (nécessaire au service d'arrière-plan « surveillance »).
@@ -482,6 +499,49 @@ void _showThreadInviteDialog(IncomingThreadInvite invite) {
 /// Clé globale du navigateur, utilisée par le bouton de bug global
 /// pour ouvrir le dialogue sans dépendre du contexte du builder.
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+/// Libère les caches graphiques quand l'application passe en arrière-plan.
+///
+/// Sans cela, la mémoire résidente (PSS) atteint 400–500 Mo (cache d'images
+/// Flutter 100 Mo + tuiles décodées + tas Dart) : Android / MIUI tue alors le
+/// process en arrière-plan. À la reprise, l'app redémarre à froid, très
+/// lentement sur un téléphone en pression mémoire → écran noir perçu comme un
+/// plantage.
+class _MemoryTrimObserver with WidgetsBindingObserver {
+  _MemoryTrimObserver._();
+
+  static _MemoryTrimObserver? _instance;
+
+  /// Enregistre l'observateur (une seule fois).
+  static void install() {
+    if (_instance != null) return;
+    final observer = _MemoryTrimObserver._();
+    _instance = observer;
+    try {
+      WidgetsBinding.instance.addObserver(observer);
+    } catch (_) {
+      // Binding indisponible (tests) : sans effet.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused &&
+        state != AppLifecycleState.hidden) {
+      return;
+    }
+    // 1) Images décodées (tuiles de carte, icônes, avatars…).
+    try {
+      final cache = PaintingBinding.instance.imageCache;
+      cache.clear();
+      cache.clearLiveImages();
+    } catch (_) {}
+    // 2) Cache mémoire des tuiles (octets bruts) des providers de carte.
+    try {
+      LocalFirstTileProvider.clearAllMemoryCaches();
+    } catch (_) {}
+  }
+}
 
 class StreetPhareApp extends StatelessWidget {
   const StreetPhareApp({super.key});

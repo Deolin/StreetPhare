@@ -257,11 +257,15 @@ sans validation explicite** :
 
 ### Build Android
 
-- **AGP 9.3.1**, **Gradle 9.5.0**, **Kotlin 2.4.20** (`android/settings.gradle.kts`).
+- **AGP 9.5.3**, **Gradle 9.9.4**, **Kotlin via Built-in Kotlin d'AGP**
+  (`android.builtInKotlin=true`). Le projet `:app` **ne doit pas** appliquer
+  `org.jetbrains.kotlin.android` (KGP) : ce plugin est incompatible AGP 9 et son
+  support sera retiré par Flutter. `kotlin { compilerOptions { jvmTarget } }`
+  reste utilisé pour la cible JVM.
 - **JDK 21** requis (le lint/R8 d'AGP 9.3 exige des API Java 21).
-- `android.builtInKotlin=false` et `android.newDsl=false` (migration « Built-in
-  Kotlin » **volontairement différée** : plusieurs plugins appliquent encore KGP
-  manuellement).
+- `android.newDsl=false` conservé : des plugins tiers (dont
+  `com.google.protobuf` 0.9.4, utilisé par `reactive_ble_mobile` 5.6.0)
+  s'appuient encore sur les anciens types de DSL.
 - Metaspace Gradle à **2048m** (`android/gradle.properties`) : ne pas réduire,
   sous peine d'`OutOfMemoryError: Metaspace`.
 
@@ -273,15 +277,13 @@ complet :
 ```yaml
 dependency_overrides:
   shared_preferences_android: 2.4.27   # évite la migration Pigeon/JNI (incompatible AGP 9 / R8)
-  permission_handler_android: 13.0.1
-  reactive_ble_mobile: 5.5.0           # la 5.6.0 impose le Built-in Kotlin
 ```
 
-### Patch CI `reactive_ble_mobile`
-
-Le plugin `reactive_ble_mobile` 5.5.0 (pub.dev) déclare `compileSdk 33`, insuffisant
-pour ses dépendances AndroidX. Le script `scripts/patch_reactive_blemobile.sh`
-force `compileSdk/targetSdk 36` en CI. Ne supprimez pas ce patch.
+> `reactive_ble_mobile` n'est plus épinglé en 5.5.0 : la **5.6.0** est requise
+> (elle supporte le Built-in Kotlin / AGP 9 / SDK 37 et déclare `compileSdk 37`,
+> ce qui rend inutile l'ancien patch CI `scripts/patch_reactive_blemobile.sh`,
+> supprimé). Ne pas redescendre en 5.5.0 (elle applique KGP → casse le build
+> avec `android.builtInKotlin=true`).
 
 ---
 

@@ -88,6 +88,11 @@ class NetworkCoordinator with WidgetsBindingObserver {
   final String _ephemeralUserId = generateEphemeralUserId();
   bool _initialized = false;
 
+  /// Ids des signalements connus de la base au dernier changement : sert à
+  /// détecter les disparitions (purge TTL, rejet/suppression serveur, tombstone
+  /// P2P, vote NON, base vidée…) pour annuler la notification correspondante.
+  Set<String> _knownAlertIds = <String>{};
+
   /// État gelé des timers lors du passage en arrière-plan.
   bool _lifecyclePaused = false;
   DateTime? _lastBackgroundTimestamp;
@@ -159,6 +164,24 @@ class NetworkCoordinator with WidgetsBindingObserver {
       _failover.init(failoverConfig),
       NotificationDedupStore.instance.load(),
     ]);
+
+    // ── Notifications de signalement orphelines ─────────────────────────
+    // Une notification peut rester dans le volet alors que sa source a
+    // disparu pendant que l'application était fermée (purge TTL, rejet ou
+    // suppression côté serveur, tombstone reçu hors ligne…). On balaye les
+    // notifications actives : tout signalement qui n'est plus vivant perd la
+    // sienne.
+    final liveAlertIds = _db
+        .getAllValid()
+        .where((a) =>
+            AlertTtlPolicy.isAlertAlive(a) &&
+            !AlertTtlPolicy.isPendingExpired(a))
+        .map((a) => a.id)
+        .toSet();
+    _knownAlertIds = liveAlertIds;
+    unawaited(
+      NotificationService.instance.purgeOrphanAlertNotifications(liveAlertIds),
+    );
 
     // Démarre le failover (heartbeat).
     await _failover.start();
@@ -1092,6 +1115,18 @@ class NetworkCoordinator with WidgetsBindingObserver {
   /// Appelé quand la base locale émet un changement. On déclenche
   /// l'upload pour les alertes validées.
   void _onDatabaseChanged(List<Alert> alerts) {
+    // ── Notifications « périmées » ──────────────────────────────────────
+    // Toute alerte qui n'est plus dans la base (purge TTL, rejet/suppression
+    // serveur, tombstone P2P, vote NON, base vidée…) voit sa notification
+    // annulée : sans cela elle restait dans le volet alors que sa source
+    // n'existe plus.
+    final currentIds = alerts.map((a) => a.id).toSet();
+    for (final goneId
+        in NotificationService.alertIdsToCleanup(_knownAlertIds, currentIds)) {
+      unawaited(NotificationService.instance.cancelAlertNotification(goneId));
+    }
+    _knownAlertIds = currentIds;
+
     final validated =
         alerts.where((a) => a.isConfirmed && a.uploadedTo.isEmpty).toList();
     if (validated.isNotEmpty) {

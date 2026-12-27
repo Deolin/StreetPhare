@@ -28,12 +28,17 @@ class ProximityValidationSheet extends StatelessWidget {
   /// Affiche la feuille d'ancrage modale et renvoie le vote :
   ///   * `true`  → OUI
   ///   * `false` → NON
-  ///   * `null`  → dismiss / ignoré
+  ///   * `null`  → fermé sans voter (croix, « Fermer sans voter », glissement
+  ///     vers le bas, tap hors de la feuille ou bouton retour)
   static Future<bool?> show(BuildContext context, GeofenceEvent event) {
     return showModalBottomSheet<bool>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      // Fermeture libre : aucun vote n'est enregistré si l'utilisateur
+      // choisit de ne pas intervenir.
+      isDismissible: true,
+      enableDrag: true,
       builder: (_) => ProximityValidationSheet(event: event),
     );
   }
@@ -151,16 +156,38 @@ class ProximityValidationSheet extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Poignée
-            Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: StreetPhareTheme.textSecondary.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(2),
+            // Poignée centrée + croix de fermeture à droite.
+            // Fermer la feuille (croix, glissement, tap extérieur, retour) ne
+            // vote PAS : `pop()` sans résultat → `showAndProcessProximityVote`
+            // renvoie `null` et n'appelle ni `castYes` ni `castNo`.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  const SizedBox(width: 48),
+                  Expanded(
+                    child: Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: StreetPhareTheme.textSecondary
+                              .withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Fermer sans voter',
+                    icon: Icon(Icons.close,
+                        color: StreetPhareTheme.textSecondary),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
               ),
             ),
+            const SizedBox(height: 4),
             // Bandeau de raison dynamique (inactivité 5 min / conflit / proximité)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -286,7 +313,7 @@ class ProximityValidationSheet extends StatelessWidget {
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
               child: Text(
-                'Plus tard',
+                'Fermer sans voter',
                 style: TextStyle(color: StreetPhareTheme.textSecondary),
               ),
             ),

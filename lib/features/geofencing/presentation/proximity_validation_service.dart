@@ -33,6 +33,7 @@ import '../../../network/failover_manager.dart';
 import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
 import '../../../services/notification_service.dart';
+import '../../settings/data/app_preferences_store.dart';
 import '../domain/models/geofence_event.dart';
 import 'geofencing_service.dart';
 
@@ -72,6 +73,16 @@ class ProximityValidationService {
     // On s'abonne au flux de GeofencingService et on applique
     // le filtre anti-spam.
     _geofenceSub = GeofencingService.instance.events.listen((event) {
+      // Préférence utilisateur : participation active désactivée → aucune
+      // sollicitation (ni notification, ni feuille de confirmation). On
+      // continue simplement à recevoir les signalements normalement.
+      if (!AppPreferencesStore.instance.value.receiveValidationRequests) {
+        if (kDebugMode) {
+          debugPrint('[ProximityValidation] demandes désactivées par '
+              'l\'utilisateur — skip ${event.alert.id}');
+        }
+        return;
+      }
       // Un signalement contradictoire contourne le cooldown standard si c'est un nouveau conflit
       final bypassCooldown =
           event.reason == ValidationTriggerReason.contradictoryReport;
@@ -103,6 +114,10 @@ class ProximityValidationService {
           title: title,
           body:
               'Un signalement (${event.alert.type.name}) est à ${event.distanceMeters.toStringAsFixed(0)} m. Ouvrez StreetPhare pour confirmer ou infirmer.',
+          // Même slot que la notification du signalement : quand le
+          // signalement disparaît (purge TTL, rejet serveur, vote NON…), la
+          // notification de demande est annulée en même temps.
+          id: event.alert.id.hashCode,
           latitude: event.alert.latitude,
           longitude: event.alert.longitude,
         ),
@@ -123,6 +138,11 @@ class ProximityValidationService {
       event.alert.id,
     );
     unawaited(_sendServerVerification(event.alert.id, confirmed: true));
+    // La demande de confirmation (notification du même slot) n'a plus lieu
+    // d'être : l'utilisateur a voté.
+    unawaited(
+      NotificationService.instance.cancelAlertNotification(event.alert.id),
+    );
     if (kDebugMode) {
       debugPrint(
           '[ProximityValidation] OUI pour ${event.alert.id} (consensus=$reached)');
@@ -140,6 +160,11 @@ class ProximityValidationService {
   Future<void> castNo(GeofenceEvent event) async {
     _lastVoteTimestamps[event.alert.id] = DateTime.now().toUtc();
     await HiveAlertDatabase.instance.delete(event.alert.id);
+    // La source a disparu : on retire aussi sa notification (la purge
+    // générique via `_onDatabaseChanged` fait de même, ceinture + bretelles).
+    unawaited(
+      NotificationService.instance.cancelAlertNotification(event.alert.id),
+    );
     unawaited(_sendServerVerification(event.alert.id, confirmed: false));
     if (kDebugMode) {
       debugPrint('[ProximityValidation] NON pour ${event.alert.id} '

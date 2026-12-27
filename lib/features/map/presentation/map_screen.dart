@@ -86,6 +86,7 @@ import 'heading_fusion.dart';
 import 'map_focus_service.dart';
 import 'navigation_smoothing.dart';
 import 'navigation_zoom.dart';
+import 'validation_focus.dart';
 import 'widgets/long_press_detector.dart';
 import 'widgets/restricted_segment_layer.dart';
 import 'widgets/safe_route_layer.dart';
@@ -397,6 +398,11 @@ class _MapScreenState extends State<MapScreen>
   StreamSubscription<GeofenceEvent>? _proximityValidationSub;
   bool _validationSheetOpen = false;
 
+  /// Signalement en cours de confirmation : la carte est centrée dessus, le
+  /// point est mis en surbrillance (halo + marqueur agrandi) pendant que la
+  /// feuille de confirmation est affichée. `null` = aucune demande en cours.
+  Alert? _validationHighlightAlert;
+
   /// Demande de centrage de la carte en attente de disponibilité de la carte
   /// (ex : application lancée par le tap sur une notification d'alerte).
   MapFocusRequest? _pendingMapFocus;
@@ -544,10 +550,46 @@ class _MapScreenState extends State<MapScreen>
     if (!mounted || _validationSheetOpen) return;
     _validationSheetOpen = true;
     try {
+      // 1) Centrage de la carte sur le signalement à confirmer, avec un zoom
+      //    ajusté pour qu'il soit bien visible et non confondu avec un
+      //    signalement voisin (le zoom augmente quand un autre point est
+      //    proche).
+      _focusOnValidationAlert(event.alert);
+      // 2) Mise en surbrillance du point à confirmer (halo + marqueur
+      //    agrandi) tant que la feuille de confirmation est ouverte.
+      if (mounted) {
+        setState(() => _validationHighlightAlert = event.alert);
+      }
+      // 3) Feuille de confirmation : l'utilisateur peut voter OUI / NON, ou
+      //    fermer sans voter (croix, « Plus tard », glissement, retour).
       await showAndProcessProximityVote(context, event);
     } finally {
       _validationSheetOpen = false;
+      if (mounted && _validationHighlightAlert != null) {
+        setState(() => _validationHighlightAlert = null);
+      }
     }
+  }
+
+  /// Zoom de centrage pour une demande de confirmation : plus un autre
+  /// signalement est proche du point à confirmer, plus on zoome afin que les
+  /// deux points ne puissent pas être confondus.
+  ///
+  /// Seuils (distance au signalement visible le plus proche, hors cible) :
+  ///   ≤ 15 m → 20.0 | ≤ 30 m → 19.5 | ≤ 60 m → 19.0 | ≤ 120 m → 18.5 | sinon 18.0
+  double _zoomForValidationAlert(Alert alert) => validationZoomFor(
+        target: alert.position,
+        otherAlertPositions:
+            _remoteAlerts.where((a) => a.id != alert.id).map((a) => a.position),
+      );
+
+  /// Centre la carte sur le signalement à confirmer (coupe le suivi de la
+  /// position utilisateur pour ne pas ramener la carte ailleurs).
+  void _focusOnValidationAlert(Alert alert) {
+    _applyMapFocus(MapFocusRequest(
+      position: alert.position,
+      zoom: _zoomForValidationAlert(alert),
+    ));
   }
 
   @override
@@ -1395,6 +1437,25 @@ class _MapScreenState extends State<MapScreen>
         color: color.withValues(alpha: 0.10),
         borderColor: color.withValues(alpha: outOfZone ? 0.75 : 0.55),
         borderStrokeWidth: outOfZone ? 2.0 : 1.5,
+      ),
+    ];
+  }
+
+  /// Halo du signalement en cours de confirmation : cercle au sol autour du
+  /// point à confirmer (couleur du type), affiché pendant que la feuille de
+  /// validation est ouverte. Vide s'il n'y a aucune demande en cours.
+  List<CircleMarker> _buildValidationHighlightCircles() {
+    final alert = _validationHighlightAlert;
+    if (alert == null) return const [];
+    final color = _alertColor(alert.type);
+    return [
+      CircleMarker(
+        point: alert.position,
+        radius: 22,
+        useRadiusInMeter: true,
+        color: color.withValues(alpha: 0.20),
+        borderColor: const Color(0xFFFFEB3B),
+        borderStrokeWidth: 3,
       ),
     ];
   }
@@ -3568,10 +3629,12 @@ class _MapScreenState extends State<MapScreen>
   List<Marker> _buildAlertMarkers() {
     final now = DateTime.now().toUtc();
     final isMars = SkinController.instance.value == AppSkin.marsAttacks;
-    // Mémoïsation : la liste ne change qu'avec les alertes, le skin ou la
-    // seconde courante (les filtres TTL/visibilité dépendent de l'heure).
+    // Mémoïsation : la liste ne change qu'avec les alertes, le skin, la
+    // seconde courante (les filtres TTL/visibilité dépendent de l'heure) ou
+    // le signalement mis en surbrillance (demande de confirmation).
+    final highlightId = _validationHighlightAlert?.id ?? '-';
     final key = '${identityHashCode(_remoteAlerts)}|$isMars|'
-        '${now.millisecondsSinceEpoch ~/ 1000}';
+        '${now.millisecondsSinceEpoch ~/ 1000}|$highlightId';
     if (key == _alertMarkersKey) return _cachedAlertMarkers;
 
     final markers = <Marker>[];
@@ -3591,31 +3654,39 @@ class _MapScreenState extends State<MapScreen>
       final tooltip = alert.description.isNotEmpty
           ? '$label — ${alert.description}'
           : label;
+      // Point à confirmer : marqueur agrandi, liseré jaune épais + halo pour
+      // ne pas le confondre avec un signalement voisin.
+      final highlighted = highlightId == alert.id;
       markers.add(Marker(
         point: alert.position,
         // Garde le « haut » de l'icône vers le haut de l'écran quand la carte
         // tourne (contre-rotation = on garde le nord).
         rotate: true,
-        width: 40,
-        height: 40,
+        width: highlighted ? 60 : 40,
+        height: highlighted ? 60 : 40,
         child: Tooltip(
           message: tooltip,
           child: Container(
             decoration: BoxDecoration(
               color: color.withValues(alpha: 0.9),
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2),
+              border: highlighted
+                  ? Border.all(color: const Color(0xFFFFEB3B), width: 4)
+                  : Border.all(color: Colors.white, width: 2),
               boxShadow: [
                 BoxShadow(
-                  color: color.withValues(alpha: 0.5),
-                  blurRadius: 8,
-                  spreadRadius: 2,
+                  color: highlighted
+                      ? const Color(0xFFFFEB3B).withValues(alpha: 0.8)
+                      : color.withValues(alpha: 0.5),
+                  blurRadius: highlighted ? 14 : 8,
+                  spreadRadius: highlighted ? 5 : 2,
                 ),
               ],
             ),
             child: marsAsset != null
-                ? SvgPicture.asset(marsAsset, width: 22, height: 22)
-                : Icon(icon, color: Colors.white, size: 20),
+                ? SvgPicture.asset(marsAsset,
+                    width: highlighted ? 32 : 22, height: highlighted ? 32 : 22)
+                : Icon(icon, color: Colors.white, size: highlighted ? 30 : 20),
           ),
         ),
       ));
@@ -4142,7 +4213,11 @@ class _MapScreenState extends State<MapScreen>
                                   initialCenter: _defaultCenter,
                                   initialZoom: _defaultZoom,
                                   minZoom: 3,
-                                  maxZoom: 19,
+                                  // 20 pour pouvoir séparer deux
+                                  // signalements très proches lors d'une
+                                  // demande de confirmation (sur-zoom des
+                                  // tuiles au-delà de 19, `maxNativeZoom`).
+                                  maxZoom: 20,
                                   interactionOptions: InteractionOptions(
                                     flags: _draggingPlacement
                                         ? InteractiveFlag.none
@@ -4211,6 +4286,17 @@ class _MapScreenState extends State<MapScreen>
                                       _userPosition != null)
                                     CircleLayer(
                                         circles: _buildReportZoneCircles()),
+                                  // ── Halo du signalement à confirmer ──────
+                                  // Demandes de confirmation : le point à
+                                  // confirmer est entouré d'un halo (cercle
+                                  // au sol) sous le marqueur agrandi, pour ne
+                                  // pas le confondre avec un signalement
+                                  // voisin. Déclaré avant les marqueurs pour
+                                  // ne pas masquer les icônes.
+                                  if (_validationHighlightAlert != null)
+                                    CircleLayer(
+                                        circles:
+                                            _buildValidationHighlightCircles()),
                                   // ── ORDRE DES COUCHES IMPORTANT ─────────────
                                   // La « Route Safe » doit TOUJOURS être déclarée
                                   // APRÈS les polylignes d'événements pour être

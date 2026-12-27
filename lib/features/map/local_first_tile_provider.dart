@@ -129,9 +129,25 @@ class LocalFirstTileProvider extends TileProvider {
     MapTileDownloadService? downloadService,
     this.onTileRateLimited,
   }) : _downloadService = downloadService ?? MapTileDownloadService.instance {
+    _liveInstances.add(this);
     // Élague en arrière-plan un éventuel cache disque devenu trop volumineux
     // (best-effort, no-op si le cache disque n'est pas disponible).
     unawaited(_pruneDiskCache());
+  }
+
+  /// Instances vivantes : permet de purger leur cache mémoire quand
+  /// l'application passe en arrière-plan (cf. `_MemoryTrimObserver` dans
+  /// `main.dart`) et de rendre la mémoire au système avant d'être tué.
+  static final Set<LocalFirstTileProvider> _liveInstances =
+      <LocalFirstTileProvider>{};
+
+  /// Vide le cache mémoire (octets bruts des tuiles) de TOUTES les instances.
+  /// Les tuiles seront relues depuis le cache disque au retour au premier
+  /// plan (rapide, hors réseau).
+  static void clearAllMemoryCaches() {
+    for (final provider in _liveInstances) {
+      provider._memoryTiles.clear();
+    }
   }
 
   final MapTileDownloadService _downloadService;
@@ -270,6 +286,7 @@ class LocalFirstTileProvider extends TileProvider {
 
   @override
   void dispose() {
+    _liveInstances.remove(this);
     _createdTileDirs.clear();
     _memoryTiles.clear();
     _httpClient.close();

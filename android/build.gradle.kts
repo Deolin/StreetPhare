@@ -45,6 +45,16 @@ subprojects {
 // ============================================================================
 
 gradle.beforeProject {
+    // reactive_ble_mobile 5.6.0 embarque com.google.protobuf:protobuf-gradle-plugin
+    // 0.9.4, cassé par AGP 9.5 (« ProtoSourceSet with name 'debug' not found »).
+    // On force le plugin protobuf 0.10.1 (compatible AGP 9.5) dans le
+    // buildscript de chaque sous-projet.
+    project.buildscript.configurations.all {
+        resolutionStrategy.force(
+            "com.google.protobuf:protobuf-gradle-plugin:0.10.1"
+        )
+    }
+
     if (project.name == "app") return@beforeProject
 
     // Injection via les propriétés d'extension (extra)

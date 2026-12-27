@@ -496,6 +496,8 @@ List<Widget> _sectionWidgetsFor(SettingsSectionId id, AppStrings s) {
       return [_SkinSection(strings: s)];
     case SettingsSectionId.batterySaver:
       return [_BatterySaverSection(strings: s)];
+    case SettingsSectionId.validationRequests:
+      return [_ValidationRequestsSection(strings: s)];
     case SettingsSectionId.androidChannels:
       return [_AndroidNotificationSection(strings: s)];
     case SettingsSectionId.avoidanceFilters:
@@ -1115,6 +1117,75 @@ class _SkinSection extends StatelessWidget {
                       ),
                   ],
                 ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// [5b] Section DEMANDES DE CONFIRMATION (participation active)
+// ============================================================================
+
+/// Permet de couper la participation active : plus aucune demande de
+/// confirmation de signalement (ni feuille de validation, ni notification),
+/// l'utilisateur reste un simple récepteur des signalements.
+class _ValidationRequestsSection extends StatelessWidget {
+  const _ValidationRequestsSection({required this.strings});
+  final AppStrings strings;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return _Card(
+      child: ValueListenableBuilder<AppPreferences>(
+        valueListenable: AppPreferencesStore.instance,
+        builder: (context, prefs, _) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SectionHeader(
+                icon: Icons.how_to_vote_outlined,
+                title: strings.validationRequestsTitle,
+                color: const Color(0xFFE65100),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 30),
+                child: Text(
+                  strings.validationRequestsDescription,
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.65),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                title: Text(
+                  prefs.receiveValidationRequests
+                      ? strings.validationRequestsEnabledLabel
+                      : strings.validationRequestsDisabledLabel,
+                  style: TextStyle(color: onSurface, fontSize: 14),
+                ),
+                subtitle: Text(
+                  prefs.receiveValidationRequests
+                      ? strings.validationRequestsStatusEnabled
+                      : strings.validationRequestsStatusDisabled,
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+                value: prefs.receiveValidationRequests,
+                onChanged: (v) => AppPreferencesStore.instance
+                    .setReceiveValidationRequests(v),
+                activeThumbColor: const Color(0xFFE65100),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
               ),
             ],
           );

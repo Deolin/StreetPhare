@@ -656,10 +656,10 @@ class TrustGroupService {
     if (_isInForeground) {
       lastIncomingRequest.value = request;
     } else {
-      unawaited(NotificationService.instance.showAlertNotification(
+      unawaited(NotificationService.instance.showActionNotification(
+        slot: 45,
         title: 'Groupe de confiance',
         body: '« $alias » souhaite suivre votre position.',
-        id: 45,
       ));
     }
   }
@@ -670,6 +670,13 @@ class TrustGroupService {
         .where((r) => r.fromFixedId != fromFixedId)
         .toList();
     unawaited(_persistPending());
+    // La source de la notification « demande de suivi » a disparu (demande
+    // acceptée/refusée) : s'il n'en reste plus aucune en attente, on retire la
+    // notification du volet.
+    if (pendingFollowRequests.value.isEmpty) {
+      unawaited(
+          NotificationService.instance.cancelActionNotification(slot: 45));
+    }
   }
 
   /// Persiste la file des demandes en attente.

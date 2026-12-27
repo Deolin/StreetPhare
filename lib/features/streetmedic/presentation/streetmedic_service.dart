@@ -469,7 +469,8 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
           _lastPendingMissionId = newPending.id;
           unawaited(_vibrateAlert());
           unawaited(
-            NotificationService.instance.showAlertNotification(
+            NotificationService.instance.showActionNotification(
+              slot: 46,
               title: '🚑 Mission street-medic',
               body:
                   'Un blessé à ${newPending.injuredLatitude.toStringAsFixed(4)}, '
@@ -481,8 +482,12 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
           );
         }
       } else if (_lastPendingMissionId != null) {
-        // Plus de mission en attente : si elle a disparu de notre liste
-        // (réaffectée après timeout), on prévient le medic silencieux.
+        // Plus de mission en attente : la notification de mission n'a plus de
+        // source → on l'annule avant d'éventuellement signaler le timeout.
+        unawaited(
+            NotificationService.instance.cancelActionNotification(slot: 46));
+        // Si elle a disparu de notre liste (réaffectée après timeout), on
+        // prévient le medic silencieux.
         final stillMine = all
             .any((m) => m.id == _lastPendingMissionId && m.medicId == userId);
         if (!stillMine) {
@@ -572,7 +577,8 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
   /// considéré « occupé » et la mission est passée au street-medic suivant.
   Future<void> _notifyMissionTimeout() async {
     try {
-      await NotificationService.instance.showAlertNotification(
+      await NotificationService.instance.showActionNotification(
+        slot: 47,
         title: '🕒 Mission refusée',
         body: 'Vous n\'avez pas répondu à temps. '
             'La mission a été transmise à un autre street-medic.',

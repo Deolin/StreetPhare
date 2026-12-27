@@ -48,6 +48,15 @@ class AppStrings {
         batterySaverDisabledLabel: 'Mode Économe désactivé',
         batterySaverStatusEnabled: 'Scans réduits, carte suspendue',
         batterySaverStatusDisabled: 'Fonctionnement normal',
+        validationRequestsTitle: 'Demandes de confirmation',
+        validationRequestsDescription:
+            'Quand un signalement proche a besoin d\'être confirmé, l\'application vous sollicite (carte centrée sur le point + question Oui/Non). Désactivez cette option pour ne plus être sollicité et rester un simple récepteur.',
+        validationRequestsEnabledLabel: 'Demandes de confirmation activées',
+        validationRequestsDisabledLabel: 'Demandes de confirmation désactivées',
+        validationRequestsStatusEnabled:
+            'Vous pouvez être sollicité pour confirmer un signalement',
+        validationRequestsStatusDisabled:
+            'Aucune sollicitation — participation passive',
         backgroundAlertsTitle: 'Alertes en arrière-plan',
         notificationFilterTitle: 'Filtre de notifications',
         notificationFilterAllLabel: 'Toutes les alertes',
@@ -398,6 +407,14 @@ class AppStrings {
         batterySaverDisabledLabel: 'Battery Saver disabled',
         batterySaverStatusEnabled: 'Reduced scans, map suspended',
         batterySaverStatusDisabled: 'Normal operation',
+        validationRequestsTitle: 'Confirmation requests',
+        validationRequestsDescription:
+            'When a nearby report needs confirmation, the app asks you (map centered on the point + Yes/No question). Disable this option to stop being asked and remain a passive receiver.',
+        validationRequestsEnabledLabel: 'Confirmation requests enabled',
+        validationRequestsDisabledLabel: 'Confirmation requests disabled',
+        validationRequestsStatusEnabled: 'You may be asked to confirm a report',
+        validationRequestsStatusDisabled:
+            'No requests — passive participation only',
         backgroundAlertsTitle: 'Background alerts',
         notificationFilterTitle: 'Notification Filter',
         notificationFilterAllLabel: 'All alerts',
@@ -742,6 +759,14 @@ class AppStrings {
         batterySaverDisabledLabel: 'Energiebesparing uitgeschakeld',
         batterySaverStatusEnabled: 'Verminderde scans, kaart onderbroken',
         batterySaverStatusDisabled: 'Normale werking',
+        validationRequestsTitle: 'Bevestigingsverzoeken',
+        validationRequestsDescription:
+            'Wanneer een melding in de buurt bevestigd moet worden, vraagt de app het je (kaart gecentreerd op het punt + Ja/Nee-vraag). Schakel deze optie uit om niet meer gevraagd te worden en een passieve ontvanger te blijven.',
+        validationRequestsEnabledLabel: 'Bevestigingsverzoeken ingeschakeld',
+        validationRequestsDisabledLabel: 'Bevestigingsverzoeken uitgeschakeld',
+        validationRequestsStatusEnabled:
+            'Je kunt gevraagd worden een melding te bevestigen',
+        validationRequestsStatusDisabled: 'Geen verzoeken — passieve deelname',
         backgroundAlertsTitle: 'Achtergrondmeldingen',
         notificationFilterTitle: 'Notificatiefilter',
         notificationFilterAllLabel: 'Alle meldingen',
@@ -1095,6 +1120,15 @@ class AppStrings {
         batterySaverDisabledLabel: 'Energiesparmodus deaktiviert',
         batterySaverStatusEnabled: 'Reduzierte Scans, Karte angehalten',
         batterySaverStatusDisabled: 'Normalbetrieb',
+        validationRequestsTitle: 'Bestätigungsanfragen',
+        validationRequestsDescription:
+            'Wenn eine Meldung in der Nähe bestätigt werden muss, fragt die App nach (Karte auf den Punkt zentriert + Ja/Nein-Frage). Deaktiviere diese Option, um nicht mehr gefragt zu werden und ein passiver Empfänger zu bleiben.',
+        validationRequestsEnabledLabel: 'Bestätigungsanfragen aktiviert',
+        validationRequestsDisabledLabel: 'Bestätigungsanfragen deaktiviert',
+        validationRequestsStatusEnabled:
+            'Du kannst gebeten werden, eine Meldung zu bestätigen',
+        validationRequestsStatusDisabled:
+            'Keine Anfragen — nur passive Teilnahme',
         backgroundAlertsTitle: 'Hintergrundwarnungen',
         notificationFilterTitle: 'Benachrichtigungsfilter',
         notificationFilterAllLabel: 'Alle Warnungen',
@@ -1443,6 +1477,12 @@ class AppStrings {
     required this.batterySaverDisabledLabel,
     required this.batterySaverStatusEnabled,
     required this.batterySaverStatusDisabled,
+    required this.validationRequestsTitle,
+    required this.validationRequestsDescription,
+    required this.validationRequestsEnabledLabel,
+    required this.validationRequestsDisabledLabel,
+    required this.validationRequestsStatusEnabled,
+    required this.validationRequestsStatusDisabled,
     required this.backgroundAlertsTitle,
     required this.notificationFilterTitle,
     required this.notificationFilterAllLabel,
@@ -1742,6 +1782,15 @@ class AppStrings {
   final String batterySaverDisabledLabel;
   final String batterySaverStatusEnabled;
   final String batterySaverStatusDisabled;
+
+  // Demandes de confirmation de signalements (participation active)
+  final String validationRequestsTitle;
+  final String validationRequestsDescription;
+  final String validationRequestsEnabledLabel;
+  final String validationRequestsDisabledLabel;
+  final String validationRequestsStatusEnabled;
+  final String validationRequestsStatusDisabled;
+
   final String backgroundAlertsTitle;
   final String notificationFilterTitle;
   final String notificationFilterAllLabel;

@@ -24,6 +24,7 @@ enum SettingsSectionId {
   theme,
   skin,
   batterySaver,
+  validationRequests,
   androidChannels,
   avoidanceFilters,
   mapCache,
@@ -261,6 +262,7 @@ const List<SettingsCategory> kSettingsCategories = [
     color: Color(0xFFE65100),
     sections: [
       SettingsSectionId.batterySaver,
+      SettingsSectionId.validationRequests,
       SettingsSectionId.backgroundService,
       SettingsSectionId.transitAlerts,
       SettingsSectionId.androidChannels,
