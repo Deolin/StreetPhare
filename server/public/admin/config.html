@@ -16,6 +16,7 @@
     .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
     label { display:block; font-size:12px; color:#8b949e; margin-bottom:4px; }
     input { width:100%; background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:6px; padding:8px 10px; font-size:14px; }
+    input[type="checkbox"] { width:auto; height:18px; padding:0; }
     input:focus { outline:none; border-color:#ffb300; }
     .actions { display:flex; gap:10px; align-items:center; margin-top:8px; }
     button { background:#ffb300; color:#0d1117; border:0; border-radius:6px; padding:10px 18px; font-size:14px; font-weight:600; cursor:pointer; }
@@ -74,6 +75,20 @@
         <div><label>Rayon zone auto (m)</label><input type="number" id="panicAutoZoneRadius" min="10" max="1000"></div>
       </div>
     </div>
+    <div class="card">
+      <h2>Kill switch — version minimale</h2>
+      <div class="grid">
+        <div><label>Blocage actif (enabled)</label><input type="checkbox" id="vcEnabled"></div>
+        <div><label>Version minimale (ex. 0.6.2-alpha)</label><input type="text" id="vcMinRequired" placeholder="0.0.0"></div>
+        <div><label>URL de mise à jour</label><input type="text" id="vcUpdateUrl" placeholder="https://github.com/Deolin/StreetPhare/releases"></div>
+        <div><label>Message complémentaire (optionnel)</label><input type="text" id="vcMessage" maxlength="300"></div>
+      </div>
+      <div class="sub" style="margin:10px 0 0">
+        Toute application dont la version installée est <b>inférieure</b> à « Version minimale »
+        reçoit au démarrage un dialogue bloquant l'invitant à se mettre à jour
+        (<code>GET /api/version/check</code>). Laisser <code>0.0.0</code> (ou décocher) ne bloque rien.
+      </div>
+    </div>
     <div class="actions">
       <button onclick="saveConfig()">💾 Enregistrer</button>
       <span id="status">Chargement…</span>
@@ -103,6 +118,11 @@
       set('panicTimeWindowMinutes', p.timeWindowMinutes);
       set('panicThreshold', p.threshold);
       set('panicAutoZoneRadius', p.autoZoneRadius);
+      const vc = c.versionCheck || {};
+      document.getElementById('vcEnabled').checked = vc.enabled !== false;
+      set('vcMinRequired', vc.minRequired || '0.0.0');
+      set('vcUpdateUrl', vc.updateUrl || '');
+      set('vcMessage', vc.message || '');
     }
 
     function collectForm() {
@@ -125,6 +145,12 @@
           timeWindowMinutes: num('panicTimeWindowMinutes'),
           threshold: num('panicThreshold'),
           autoZoneRadius: num('panicAutoZoneRadius'),
+        },
+        versionCheck: {
+          enabled: document.getElementById('vcEnabled').checked,
+          minRequired: document.getElementById('vcMinRequired').value.trim(),
+          updateUrl: document.getElementById('vcUpdateUrl').value.trim(),
+          message: document.getElementById('vcMessage').value.trim(),
         },
       };
     }

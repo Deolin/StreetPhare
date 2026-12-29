@@ -11,6 +11,8 @@
 //   - crowdDensityRadiusMeters  → rayon de comptage de la densité
 //   - ttls.*                    → durées de vie par type de signalement (minutes)
 //   - panic.*                   → paramètres de l'agrégation PANIC collectif
+//   - versionCheck.*            → kill switch applicatif (version minimale
+//                                 requise, URL de mise à jour, message)
 //
 // Fonctionnement : au démarrage, on MUTE `config` avec les éventuelles valeurs
 // persistées (server/data/runtime-config.json). Les mises à jour ré-écrivent le
@@ -48,6 +50,21 @@ const SCHEMA = {
       autoZoneRadius: { min: 10, max: 1000 },
     },
   },
+  // ── Kill switch applicatif (contrôle de version) ─────────────────────
+  // Champs TYPÉS (les champs d'objet sans `type` sont numériques par défaut) :
+  //   - enabled     : booléen (coupe-circuit général) ;
+  //   - minRequired : semver `X.Y.Z[-pre]` — version minimale acceptée ;
+  //   - updateUrl   : URL http(s) ouverte par le bouton « Mettre à jour » ;
+  //   - message     : texte libre (300 caractères max) affiché en complément.
+  versionCheck: {
+    type: 'object',
+    fields: {
+      enabled: { type: 'boolean' },
+      minRequired: { type: 'semver' },
+      updateUrl: { type: 'url' },
+      message: { type: 'string', maxLength: 300 },
+    },
+  },
 };
 
 /// Clés éditables par l'admin ET exposées aux clients.
@@ -59,7 +76,67 @@ function publicConfig() {
     crowdDensityRadiusMeters: config.crowdDensityRadiusMeters,
     ttls: { ...config.ttls },
     panic: { ...config.panic },
+    versionCheck: { ...config.versionCheck },
   };
+}
+
+/// Motif semver accepté pour `versionCheck.minRequired` :
+/// `X.Y.Z` suivi éventuellement d'un suffixe pré-release (`-alpha`, `-beta.1`…).
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/// Valide puis applique un CHAMP d'objet (nombre, booléen, chaîne, semver, URL).
+/// Retourne `true` si la valeur a été retenue (les valeurs invalides sont
+/// ignorées sans erreur : on conserve l'ancienne valeur).
+function _applyObjectField(target, field, meta, raw) {
+  const type = meta.type || 'number';
+
+  if (type === 'number') {
+    const v = Number(raw);
+    if (!Number.isFinite(v)) return false;
+    if (v < meta.min || v > meta.max) return false;
+    target[field] = Math.round(v);
+    return true;
+  }
+
+  if (type === 'boolean') {
+    if (typeof raw === 'boolean') {
+      target[field] = raw;
+      return true;
+    }
+    const s = String(raw).trim().toLowerCase();
+    if (['true', '1', 'yes', 'on'].includes(s)) {
+      target[field] = true;
+      return true;
+    }
+    if (['false', '0', 'no', 'off'].includes(s)) {
+      target[field] = false;
+      return true;
+    }
+    return false;
+  }
+
+  if (type === 'string') {
+    const v = String(raw ?? '').trim();
+    if (meta.maxLength && v.length > meta.maxLength) return false;
+    target[field] = v;
+    return true;
+  }
+
+  if (type === 'semver') {
+    const v = String(raw ?? '').trim().replace(/^[vV]+/, '');
+    if (!SEMVER_RE.test(v)) return false;
+    target[field] = v;
+    return true;
+  }
+
+  if (type === 'url') {
+    const v = String(raw ?? '').trim();
+    if (!/^https?:\/\/\S+$/i.test(v)) return false;
+    target[field] = v;
+    return true;
+  }
+
+  return false;
 }
 
 function _applyValue(key, meta, rawValue) {
@@ -71,14 +148,14 @@ function _applyValue(key, meta, rawValue) {
     return true;
   }
   if (meta.type === 'object' && rawValue && typeof rawValue === 'object') {
+    let touched = false;
     for (const [field, fmeta] of Object.entries(meta.fields || {})) {
       if (rawValue[field] === undefined) continue;
-      const v = Number(rawValue[field]);
-      if (!Number.isFinite(v)) continue;
-      if (v < fmeta.min || v > fmeta.max) continue;
-      config[key][field] = Math.round(v);
+      if (_applyObjectField(config[key], field, fmeta, rawValue[field])) {
+        touched = true;
+      }
     }
-    return true;
+    return touched;
   }
   return false;
 }

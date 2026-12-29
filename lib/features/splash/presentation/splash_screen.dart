@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:geolocator/geolocator.dart';
@@ -8,9 +9,17 @@ import '../../../core/cache/cache_manager.dart';
 import '../../../core/services/permission_guard_screen.dart';
 import '../../../core/services/permission_guard_service.dart';
 import '../../../core/theme/streetphare_theme.dart';
+import '../../../network/network_coordinator.dart';
+import '../../../network/server_heartbeat_service.dart';
+import '../../../services/connectivity_service.dart';
 import '../../../services/version_check_service.dart';
+import '../../bug_report/presentation/bug_report_service.dart';
+import '../../events/presentation/event_manager.dart';
+import '../../geofencing/presentation/geofencing_service.dart';
+import '../../geofencing/presentation/proximity_validation_service.dart';
 import '../../map/map_cache_manager.dart';
 import '../../map/presentation/map_screen.dart';
+import '../../messaging/presentation/hive_messaging_service.dart';
 import '../../routing/infrastructure/osmand_native_channel.dart';
 import '../../start_screen/data/start_screen_store.dart';
 import '../../start_screen/presentation/start_screen.dart';
@@ -167,7 +176,14 @@ class _SplashScreenState extends State<SplashScreen>
       // début du splash ; on ne l'attend qu'ici, juste avant de quitter le
       // splash (le plus souvent déjà terminé → coût résiduel nul).
       await versionCheckFuture;
-      if (VersionCheckService.instance.isObsolete) return;
+      if (VersionCheckService.instance.isObsolete) {
+        // Kill switch : version installée inférieure à `min_required`.
+        // On coupe TOUTES les émissions réseau avant de rester bloqué sur le
+        // dialogue de mise à jour, pour qu'une version obsolète/compromise ne
+        // continue pas d'alimenter le maillage ni le serveur.
+        await _cutNetworkForKillSwitch();
+        return;
+      }
 
       _updateProgress(1.0, 'Prêt !');
       await Future.delayed(const Duration(milliseconds: 400));
@@ -199,6 +215,51 @@ class _SplashScreenState extends State<SplashScreen>
         _statusMessage = 'Erreur : $e';
       });
     }
+  }
+
+  /// Kill switch applicatif : coupe toutes les émissions réseau de
+  /// l'application (maillage P2P, relais WebSocket, heartbeat, messagerie,
+  /// géorepérage, remontée d'alertes et de bugs) lorsqu'une version obsolète
+  /// est détectée par `GET /api/version/check`.
+  ///
+  /// Chaque arrêt est isolé : un service non démarré, déjà arrêté ou en échec
+  /// ne doit ni empêcher les autres de s'arrêter, ni lever.
+  Future<void> _cutNetworkForKillSwitch() async {
+    Future<void> stop(String label, FutureOr<void> Function() action) async {
+      try {
+        await action();
+      } catch (e) {
+        debugPrint('[KillSwitch] arrêt « $label » impossible : $e');
+      }
+    }
+
+    await stop('coordinateur réseau', () {
+      return NetworkCoordinator.instance.dispose();
+    });
+    await stop('heartbeat serveur', () {
+      ServerHeartbeatService.instance.stop();
+    });
+    await stop('messagerie P2P', () {
+      HiveMessagingService.instance.stop();
+    });
+    await stop('géorepérage', () {
+      GeofencingService.instance.stop();
+    });
+    await stop('validation de proximité', () {
+      return ProximityValidationService.instance.dispose();
+    });
+    await stop('événements', () {
+      EventManager.instance.stop();
+    });
+    await stop('rapports de bug', () {
+      BugReportService.instance.stop();
+    });
+    await stop('connectivité', () {
+      ConnectivityService.instance.dispose();
+    });
+
+    _updateProgress(1.0, 'Mise à jour requise');
+    debugPrint('[KillSwitch] émissions réseau coupées (version obsolète).');
   }
 
   /// Lance le contrôle de version (kill-switch) dès que le service de version

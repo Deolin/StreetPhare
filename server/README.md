@@ -33,6 +33,7 @@ Primary (3000)  ⇄  Sync HTTP toutes les 30 s  ⇄  Backup (3001)
 | `src/config.js` | Configuration centralisée (.env) + garde-fous production |
 | `src/middleware/auth.js` | Authentification JWT + RBAC |
 | `src/routes/api.js` | Routes REST + WebSocket `/mesh` et `/admin` |
+| `src/services/versionCheck.js` | Kill switch applicatif — réponse de `GET /api/version/check` |
 | `scripts/build-sea.js` | Build Single Executable (Node SEA) |
 
 ---
@@ -67,6 +68,7 @@ source de vérité si une route évolue.
 | Méthode | Route | Description |
 |---|---|---|
 | GET | `/api/ping` | Heartbeat (heartbeat client + failover) |
+| GET | `/api/version/check` | Kill switch : version minimale acceptée par l'application |
 | GET | `/api/status` | Topologie / état du serveur |
 | GET | `/api/config` | Configuration runtime (consensus, TTL, densité…) |
 | POST | `/api/alerts` | Créer un signalement |
@@ -102,12 +104,27 @@ Groupes de routes complémentaires :
 > `lib/network/server_heartbeat_service.dart`) et la configuration distribuée
 > passe par `GET /api/config` (`src/runtimeConfig.js`).
 
-> ⚠️ **Kill switch inactif** : `GET /api/version/check` — appelé par le client
-> (`lib/services/version_check_service.dart`, réponse attendue
-> `{ min_required, url }`) — **n'est pas implémenté côté serveur**. L'appel
-> renvoie donc 404 (ignoré silencieusement par l'application). Tant que cette
-> route n'existe pas, la désactivation à distance décrite dans `README.md` /
-> `SECURITY.md` n'est pas opérationnelle.
+> 🛑 **Kill switch applicatif** — `GET /api/version/check`
+> (`src/services/versionCheck.js`) : renvoie la version minimale acceptée par
+> l'application, consommée au démarrage par le client
+> (`lib/services/version_check_service.dart`).
+>
+> ```json
+> { "min_required": "0.6.2-alpha", "url": "https://github.com/Deolin/StreetPhare/releases",
+>   "message": "", "enabled": true, "server_time": "…" }
+> ```
+>
+> En dessous de `min_required`, l'application affiche un dialogue non fermable
+> et **coupe ses émissions réseau**. Pilotage :
+> - **à chaud** : `PUT /api/admin/config` → `versionCheck.enabled` /
+>   `.minRequired` / `.updateUrl` / `.message` (onglet « Kill switch » de
+>   `/admin/config.html`) ;
+> - **au démarrage** : variables `VERSION_CHECK_ENABLED`, `MIN_REQUIRED_VERSION`,
+>   `UPDATE_URL`, `VERSION_CHECK_MESSAGE` (voir `.env.example`).
+>
+> ⚠️ Par défaut `MIN_REQUIRED_VERSION=0.0.0` : dispositif **armé mais inactif**
+> (aucune version publiée n'est inférieure à `0.0.0`). `enabled=false` désarme
+> complètement le blocage.
 
 ## WebSocket
 
@@ -186,6 +203,10 @@ npm run build:all          # produit streetphare-primary.exe / -backup.exe
 | `ADMIN_HASH` | *(dev)* | Hash bcrypt du mot de passe admin (12 rounds) |
 | `CONSENSUS_THRESHOLD` | `3` | Votes requis pour valider un signalement |
 | `SYNC_INTERVAL_SECONDS` | `30` | Intervalle de synchronisation |
+| `VERSION_CHECK_ENABLED` | `true` | Kill switch : coupe-circuit général (`false` = aucun blocage) |
+| `MIN_REQUIRED_VERSION` | `0.0.0` | Kill switch : version minimale acceptée (`0.0.0` = inactif) |
+| `UPDATE_URL` | releases GitHub | Kill switch : page ouverte par « Mettre à jour » |
+| `VERSION_CHECK_MESSAGE` | *(vide)* | Kill switch : message affiché en complément |
 
 > 🔐 `MASTER_KEY`, `JWT_SECRET` et `ADMIN_HASH` ne sont **jamais** versionnés
 > (voir `.gitignore`). Seul `.env.example` sert de modèle.

@@ -18,6 +18,7 @@ const scoutService = require('../auth/scoutService');
 const eventAdminService = require('../auth/eventAdminService');
 const adminService = require('../services/adminService');
 const pendingEventService = require('../services/pendingEventService');
+const { buildVersionCheckResponse } = require('../services/versionCheck');
 const { sendMail } = require('../services/mailer');
 
 const router = express.Router();
@@ -801,6 +802,28 @@ router.get('/status', (req, res) => {
 
 router.get('/ping', (req, res) => {
   res.json({ pong: true, role: config.serverType, ts: new Date().toISOString() });
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// KILL SWITCH APPLICATIF (contrôle de version)
+// ═══════════════════════════════════════════════════════════════════════
+
+/// GET /api/version/check — Version minimale acceptée par le serveur.
+///
+/// Consommé au DÉMARRAGE par l'application Flutter
+/// (`lib/services/version_check_service.dart`, pendant le splash) :
+///
+///   → { "min_required": "0.6.2-alpha", "url": "https://…", "message": "" }
+///
+/// Si la version installée est inférieure à `min_required` (comparaison
+/// semver, pré-releases incluses : alpha < beta < rc < stable), l'application
+/// affiche un dialogue non fermable vers `url` et coupe ses émissions réseau.
+///
+/// Toujours 200, sans secret. `Cache-Control: no-store` car la valeur est
+/// modifiable à chaud via `PUT /api/admin/config` (clé `versionCheck`).
+router.get('/version/check', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(buildVersionCheckResponse());
 });
 
 // ═══════════════════════════════════════════════════════════════════════

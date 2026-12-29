@@ -4,6 +4,14 @@
 
 require('dotenv').config();
 
+/// Convertit une variable d'environnement en booléen.
+/// Toute valeur absente/vide retombe sur [dflt] ; `0`, `false`, `no`, `off`
+/// (insensible à la casse) valent `false`, tout le reste vaut `true`.
+const parseBool = (raw, dflt) => {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return dflt;
+  return !['0', 'false', 'no', 'off'].includes(String(raw).trim().toLowerCase());
+};
+
 const config = {
   // ── Identité du serveur ─────────────────────────────────────────────
   serverType: process.env.SERVER_TYPE || 'PRIMARY', // PRIMARY | BACKUP
@@ -116,6 +124,28 @@ const config = {
   // Base URL publique du serveur (utilisée pour générer les liens de
   // confirmation d'email envoyés aux administrateurs).
   publicBaseUrl: process.env.PUBLIC_BASE_URL || 'https://streetphare.ddns.net',
+
+  // ── Kill switch applicatif (contrôle de version) ─────────────────────
+  // Exposé par `GET /api/version/check` (voir src/services/versionCheck.js)
+  // et consommé AU DÉMARRAGE par le client Flutter
+  // (`lib/services/version_check_service.dart`) :
+  //   - enabled     : coupe-circuit général — `false` désarme tout blocage ;
+  //   - minRequired : version minimale acceptée (semver `X.Y.Z[-pre]`). Toute
+  //                   version installée inférieure est bloquée par un dialogue
+  //                   non fermable qui pousse vers `updateUrl` ;
+  //   - updateUrl   : page ouverte par le bouton « Mettre à jour » ;
+  //   - message     : texte libre affiché en complément du message standard.
+  //
+  // ⚠️ Par défaut `minRequired = 0.0.0` : le dispositif est ARMÉ mais ne bloque
+  // aucune version publiée. L'administrateur le déclenche à chaud (sans
+  // redémarrage) via `PUT /api/admin/config` → voir `runtimeConfig.js`.
+  versionCheck: {
+    enabled: parseBool(process.env.VERSION_CHECK_ENABLED, true),
+    minRequired: process.env.MIN_REQUIRED_VERSION || '0.0.0',
+    updateUrl:
+      process.env.UPDATE_URL || 'https://github.com/Deolin/StreetPhare/releases',
+    message: process.env.VERSION_CHECK_MESSAGE || '',
+  },
 
   // ── Rate Limiting ──────────────────────────────────────────────────
   // Fenêtre de rate limiting (ms) pour toutes les routes publiques.

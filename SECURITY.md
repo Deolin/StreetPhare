@@ -62,7 +62,7 @@ StreetPhare est conçu selon un modèle **RGPD by design**. L'application ne col
 | **Durée limitée**                      | TTL strict par type d'alerte (1min à 24h max)         |
 | **Pas de serveur central obligatoire** | Mesh P2P BLE / Wi-Fi Direct prioritaire               |
 | **Droit à l'oubli**                    | Purge automatique Hive après expiration TTL           |
-| **Kill Switch**                        | Désactivation à distance si compromission (⚠️ non implémenté — voir § 6) |
+| **Kill Switch**                        | Version minimale exigée à distance (`min_required`) — voir § 6 |
 
 ---
 
@@ -215,25 +215,47 @@ L'anonymat est préservé :
 
 ## 6. Kill Switch
 
-> ⚠️ **État réel (29/12/2026) — non opérationnel.** Le client
-> (`lib/services/version_check_service.dart`) appelle
-> `GET /api/version/check` et attend `{ "min_required": "…", "url": "…" }`
-> (comparaison `AppVersion`), mais **cette route n'existe pas côté serveur**
-> (`server/src/routes/api.js`) : l'appel renvoie 404 et est ignoré
-> silencieusement. Le schéma ci-dessous est la cible fonctionnelle **non
-> implémentée** (`min_version` / `kill_switch` ne sont lus par aucun client).
-
-Un mécanisme de désactivation à distance est prévu :
+Le mécanisme de désactivation à distance est **implémenté** (serveur + client) :
 
 ```http
 GET /api/version/check
-→ { "min_required": "0.6.2-alpha", "url": "https://github.com/Deolin/StreetPhare/releases" }
+→ { "min_required": "0.6.2-alpha",
+    "url": "https://github.com/Deolin/StreetPhare/releases",
+    "message": "", "enabled": true, "server_time": "2026-12-29T10:00:00.000Z" }
 ```
 
-Si la version de l'appareil est inférieure à `min_required`, l'application affiche
-un dialogue bloquant (kill switch applicatif) et propose la mise à jour. Le
-comportement complet (arrêt des émissions, purge Hive, rotation d'UUID) reste à
-implémenter côté client et serveur.
+| Élément | Emplacement |
+|---|---|
+| Réponse | `server/src/services/versionCheck.js` (`buildVersionCheckResponse`) |
+| Route | `GET /api/version/check` — `server/src/routes/api.js` |
+| Valeurs par défaut | `server/src/config.js` → `versionCheck.*` (env `VERSION_CHECK_ENABLED`, `MIN_REQUIRED_VERSION`, `UPDATE_URL`, `VERSION_CHECK_MESSAGE`) |
+| Pilotage à chaud | `PUT /api/admin/config` → clé `versionCheck` (onglet « Kill switch » de `/admin/config.html`) |
+| Client | `lib/services/version_check_service.dart`, appelé pendant le splash (`SplashScreen._checkVersionWhenReady`), timeout 2 s |
+
+**Déclenchement** — la version installée est comparée à `min_required`
+(semver `AppVersion`, pré-releases incluses : `alpha < beta < rc < stable`).
+Si elle est **strictement inférieure**, l'application :
+
+1. affiche un dialogue **non fermable** (« Mise à jour obligatoire ») avec
+   « Mettre à jour » (ouvre `url`) et « Quitter l'application » ;
+2. **coupe toutes ses émissions réseau** avant de rester sur cet écran :
+   coordinateur P2P/relais WebSocket, heartbeat serveur, messagerie,
+   géorepérage, validation de proximité, événements, rapports de bug,
+   connectivité (`SplashScreen._cutNetworkForKillSwitch`).
+
+**Désarmement** — `versionCheck.enabled = false` (ou `minRequired = 0.0.0`,
+valeur par défaut) : `min_required` renvoyé vaut `0.0.0`, aucune version publiée
+n'est bloquée.
+
+**Mode dégradé** — serveur injoignable, HTTP ≠ 200, réponse non JSON,
+`min_required` absent ou non semver : **aucun blocage**, l'application démarre
+normalement (le kill switch ne doit jamais empêcher l'usage hors-ligne en cas
+d'échec réseau ou d'erreur de configuration).
+
+**Non implémenté** — portée « serveur » du kill switch (invalidation des jetons
+et rejet des alertes d'un client déclaré compromis), purge Hive automatique et
+rotation d'UUID forcée : l'utilisateur bloqué peut quitter l'application, ses
+données locales ne sont pas effacées.
 
 ---
 

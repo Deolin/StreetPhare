@@ -208,9 +208,10 @@ passez par `scripts/release.ps1`).
 - **Confidentialité** : chiffrement de bout en bout AES-256-CBC + HMAC-SHA256.
 - **Intégrité** : signatures Ed25519, vérification HMAC.
 - **Durée limitée** : TTL stricts par type d'alerte (1 min → 24 h), droit à l'oubli (purge Hive).
-- **Kill switch** : désactivation à distance en cas de compromission — ⚠️ le
-  client interroge `GET /api/version/check`, route **non encore implémentée**
-  côté serveur (voir `server/README.md`).
+- **Kill switch** : `GET /api/version/check` renvoie la version minimale
+  acceptée (`min_required`) ; en dessous, l'application affiche un dialogue non
+  fermable et coupe ses émissions réseau (réglable à chaud dans l'admin, voir
+  `server/README.md`).
 - **Serveur** : `helmet`, `express-rate-limit`, JWT + RBAC, TLS/HSTS via Caddy.
 
 > 📄 Voir `SECURITY.md` pour la politique de sécurité détaillée.
