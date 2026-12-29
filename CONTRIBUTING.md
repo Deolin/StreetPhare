@@ -246,7 +246,7 @@ tout stockage de PII.
 **N'ouvrez PAS d'issue publique.** Utilisez :
 
 1. L'onglet **Security → Advisories → Report a vulnerability** du dépôt GitHub ; ou
-2. `security@streetphare.org`.
+2. `security@streetphare.be`.
 
 ---
 

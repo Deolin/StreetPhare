@@ -24,9 +24,13 @@
 // Configuration
 // ---------------------------------------------------------------------------
 
-// Adresse No-IP du serveur principal
-define('PRIMARY_HOST', 'streetphare-principal.ddns.net');
-define('PRIMARY_PORT', 3000);
+// Adresse No-IP du serveur principal StreetPhare.
+// ⚠️ Source de vérité de l'hôte : `streetphare.ddns.net` (identique au client
+//    Flutter, au Caddyfile et à api/submit_event.php).
+define('PRIMARY_HOST', 'streetphare.ddns.net');
+// HTTPS via Caddy/Cloudflare (443) : le port brut http://…:3000 est bloqué par
+// Cloudflare (cf. api/submit_event.php).
+define('PRIMARY_PORT', 443);
 
 // Dossier de stockage des rapports
 define('REPORTS_DIR', __DIR__ . '/../bug_reports/');
@@ -126,13 +130,19 @@ $forwardError = '';
 
 $ch = curl_init();
 curl_setopt_array($ch, [
-    CURLOPT_URL            => 'http://' . PRIMARY_HOST . ':' . PRIMARY_PORT . '/api/bug_report',
+    // Route réelle côté serveur Node.js : POST /api/bug-report (avec un tiret),
+    // exposée en HTTPS sur le port 443 par Caddy/Cloudflare.
+    CURLOPT_URL            => 'https://' . PRIMARY_HOST
+                              . (PRIMARY_PORT === 443 ? '' : ':' . PRIMARY_PORT)
+                              . '/api/bug-report',
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_POST           => true,
     CURLOPT_POSTFIELDS     => $raw,
     CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
     CURLOPT_CONNECTTIMEOUT => 5,
     CURLOPT_TIMEOUT        => TRANSFER_TIMEOUT,
+    CURLOPT_SSL_VERIFYPEER => true,
+    CURLOPT_SSL_VERIFYHOST => 2,
 ]);
 
 $response = curl_exec($ch);

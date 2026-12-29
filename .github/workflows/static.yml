@@ -33,11 +33,56 @@ jobs:
         uses: actions/checkout@v7
       - name: Setup Pages
         uses: actions/configure-pages@v6
+
+      # ── Publication par LISTE BLANCHE ────────────────────────────────────
+      # `web_vitrine/` contient AUSSI des fichiers qui ne doivent JAMAIS être
+      # publiés sur GitHub Pages :
+      #   - `api/*.php`          → code serveur du site streetphare.be (PHP non
+      #                            exécuté par Pages : il y serait servi en clair) ;
+      #   - `event_submissions/` → email + téléphone RÉELS des organisateurs ;
+      #   - `api/*.log`          → journaux contenant des IP.
+      # On ne copie donc dans l'artefact que les fichiers publics, puis on
+      # échoue si un fichier interdit s'y retrouve (garde-fou).
+      # ➜ Ajouter ici toute nouvelle ressource publique (dossier ou fichier).
+      - name: Préparer l'artefact Pages (liste blanche)
+        run: |
+          set -euo pipefail
+          DEST="$PWD/dist-pages"
+          rm -rf "$DEST"
+          mkdir -p "$DEST"
+
+          cd web_vitrine
+          cp -v ./*.html "$DEST/"
+          cp -v manifest.json favicon.ico favicon.png apple-touch-icon.png \
+                streetphare_icon.ico "$DEST/"
+          cp -Rv js locales assets icons "$DEST/"
+
+          # ── Garde-fou : aucun dossier serveur ni donnée personnelle ──
+          for forbidden in api event_submissions bug_reports logs; do
+            if [ -e "$DEST/$forbidden" ]; then
+              echo "::error::Dossier interdit dans l'artefact Pages : $forbidden"
+              exit 1
+            fi
+          done
+
+          # ── Garde-fou : aucune extension/code serveur dans l'artefact ──
+          BAD="$(find "$DEST" -type f \( -name '*.php' -o -name '*.log' -o -name '*.txt' \
+                    -o -name '*.jks' -o -name '*.env' -o -name '.env' \) -print)"
+          if [ -n "$BAD" ]; then
+            echo "::error::Fichier(s) interdit(s) dans l'artefact Pages :"
+            echo "$BAD"
+            exit 1
+          fi
+
+          echo "Contenu publié :"
+          find "$DEST" -type f | sort
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          # Déploie le site vitrine statique (HTML/CSS/JS vanilla, 4 langues)
-          path: "web_vitrine"
+          # Site vitrine statique (HTML/CSS/JS vanilla, 4 langues),
+          # sans `api/` ni `event_submissions/` (voir l'étape ci-dessus).
+          path: "dist-pages"
 
   # ── Job 2 : déploiement ─────────────────────────────────────────────────────
   deploy:

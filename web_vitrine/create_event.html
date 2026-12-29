@@ -148,6 +148,14 @@
 
     <script>
       (function () {
+        // ⚠️ Le site vitrine est hébergé en statique (GitHub Pages / streetphare.be) :
+        // aucun PHP n'y est exécuté. La demande est donc envoyée DIRECTEMENT à
+        // l'API du serveur StreetPhare (lequel place l'événement « en attente de
+        // validation » et notifie l'administration par SMTP authentifié).
+        //   POST https://streetphare.ddns.net/api/events/submit
+        //   Body: { email, phone, pseudo, name, startDate, city, summary }
+        var SUBMIT_URL = 'https://streetphare.ddns.net/api/events/submit';
+
         var form = document.getElementById('event-form');
         var btn = document.getElementById('submit-btn');
         var statusEl = document.getElementById('status');
@@ -179,7 +187,7 @@
           btn.disabled = true;
           btn.textContent = 'Envoi en cours…';
 
-          fetch('api/submit_event.php', {
+          fetch(SUBMIT_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),

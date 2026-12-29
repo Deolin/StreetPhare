@@ -22,12 +22,17 @@
 // Configuration
 // ---------------------------------------------------------------------------
 
-// Adresse No-IP du serveur principal StreetPhare
-define('PRIMARY_HOST', 'streetphare.ddns.be');
-define('PRIMARY_PORT', 3000);
+// Adresse No-IP du serveur principal StreetPhare.
+// ⚠️ Source de vérité de l'hôte : `streetphare.ddns.net` (identique au client
+//    Flutter, au Caddyfile et à api/submit_event.php). Ne pas utiliser un autre
+//    domaine ici.
+define('PRIMARY_HOST', 'streetphare.ddns.net');
+// HTTPS via Caddy/Cloudflare (443). Le port brut http://…:3000 est bloqué par
+// Cloudflare : il ne faut PAS le réutiliser ici (cf. api/submit_event.php).
+define('PRIMARY_PORT', 443);
 
-// Adresse du serveur secondaire / backup
-define('SECONDARY_HOST', 'streetphare.ddns.be');
+// Adresse du serveur secondaire / backup (bloc TLS Caddy `streetphare.ddns.net:3001`)
+define('SECONDARY_HOST', 'streetphare.ddns.net');
 define('SECONDARY_PORT', 3001);
 
 // Timeout de connexion en secondes
@@ -51,7 +56,11 @@ function log_request(string $message): void {
  * Retourne la réponse brute ou false en cas d'échec.
  */
 function proxy_to(string $host, int $port, string $method, string $path, ?string $body, array $headers): array|false {
-    $url = "http://$host:$port$path";
+    // Le serveur StreetPhare n'est exposé qu'en HTTPS :
+    //   - 443  → Caddy/Cloudflare (primary)
+    //   - 3001 → bloc TLS Caddy dédié au backup
+    // L'ancien http://…:3000 (port brut) est bloqué par Cloudflare.
+    $url = 'https://' . $host . ($port === 443 ? '' : ':' . $port) . $path;
 
     $ch = curl_init();
     curl_setopt_array($ch, [

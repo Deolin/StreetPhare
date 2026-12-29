@@ -245,7 +245,7 @@ any PII storage.
 **Do NOT open a public issue.** Use:
 
 1. The repository's **Security → Advisories → Report a vulnerability** tab; or
-2. `security@streetphare.org`.
+2. `security@streetphare.be`.
 
 ---
 

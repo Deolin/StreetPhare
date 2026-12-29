@@ -3,6 +3,16 @@
  * StreetPhare — Soumission d'un nouvel événement (streetphare.be)
  *
  * Point d'entrée POST pour la page vitrine « Créer un événement ».
+ *
+ * ⚠️ IMPORTANT : la page `web_vitrine/create_event.html` n'appelle PLUS ce
+ * fichier. Hébergée en statique (GitHub Pages — où PHP ne s'exécute pas), elle
+ * poste directement sur `https://streetphare.ddns.net/api/events/submit` (le
+ * serveur place la demande « en attente de validation » et notifie
+ * l'administration par SMTP authentifié). Ce point d'entrée PHP n'est conservé
+ * que pour l'hébergement PHP historique de streetphare.be ; il ne doit jamais
+ * être publié sur GitHub Pages (voir la liste blanche de
+ * `.github/workflows/static.yml`).
+ *
  *  1. Valide les champs obligatoires ;
  *  2. Consigne une copie locale (sauvegarde de secours) ;
  *  3. Transfère la soumission au serveur StreetPhare en HTTPS

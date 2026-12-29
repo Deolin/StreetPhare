@@ -37,11 +37,28 @@ package-lock.json
 server/data/
 server/logs/
 
+# ==========================================
+# SITE VITRINE — DONNÉES D'EXÉCUTION (PII) & LOGS
+# ==========================================
+
+# Soumissions de la page « Créer un événement » (web_vitrine/api/submit_event.php).
+# ⚠️ Contiennent l'EMAIL et le TÉLÉPHONE RÉELS de l'organisateur : jamais dans git.
+web_vitrine/event_submissions/
+
+# Rapports de bugs déposés par web_vitrine/api/report_bug.php.
+web_vitrine/bug_reports/
+
+# Journaux des proxys PHP (web_vitrine/api/redirect.php) : contiennent des IP.
+web_vitrine/api/*.log
+
 # Fichiers générés Flutter/IDE
 .metadata
 *.iml
 results_clientdebug.txt
 results_kdebug.txt
+
+# Artefact du workflow Pages (étape « liste blanche » de .github/workflows/static.yml)
+dist-pages/
 
 # Fichiers de cache de développement et d'IDE (VS Code / Android Studio)
 .analytics

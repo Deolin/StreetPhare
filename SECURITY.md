@@ -22,7 +22,7 @@ We only support the latest major release. We recommend all users and contributor
 If you discover a security vulnerability or a critical flaw within StreetPhare, please report it through one of the following private channels:
 
 1. **GitHub Private Vulnerability Reporting:** Go to the "Security" tab of this repository, click on "Advisories", and select "Report a vulnerability" to submit a confidential report directly to the core development team.
-2. **Secure Email:** Send a detailed report to `security@streetphare.org` (replace with your production security email address).
+2. **Secure Email:** Send a detailed report to `security@streetphare.be`.
 
 ### What to Include in Your Report
 
@@ -255,7 +255,7 @@ Si `kill_switch: true` ou si la version de l'appareil est inférieure à `min_ve
 
 Les vulnérabilités de sécurité doivent être signalées via :
 
-- Email : `security@streetphare.org` (à créer)
+- Email : `security@streetphare.be`
 - Issue GitHub avec le label `security` (données sensibles : PGP à disposition)
 
 Délai de réponse cible : 72 heures ouvrées.
