@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Browser (online versie)",
+    "web_req": "Niet publiek gehost — lokale build (flutter build web)",
     "btn_download": "⬇ Downloaden",
-    "btn_web": "🌐 Open webversie",
+    "btn_web": "📖 Buildinstructies",
     "btn_coming_soon": "🚧 Binnenkort",
     "note": "Binaire bestanden worden gecompileerd vanuit openbare broncode. U kunt de applicatie ook zelf compileren vanaf GitHub door de bouwinstructies te volgen."
   },
@@ -204,9 +204,9 @@
         "license": "MIT"
       },
       {
-        "name": "OsmAnd Core / osmand_flutter",
-        "desc": "Routeringsengine en offline OpenStreetMap-kaartgegevens. Berekening van de veilige route.",
-        "license": "GPLv3"
+        "name": "GraphHopper Core 7.0",
+        "desc": "Ingebouwde voetgangersrouteringsengine (Android, offline). Berekent de veilige route op basis van OpenStreetMap-gegevens.",
+        "license": "Apache-2.0"
       },
       {
         "name": "flutter_reactive_ble",
@@ -240,8 +240,13 @@
       },
       {
         "name": "OpenStreetMap contributors",
-        "desc": "Vrije en collaboratieve wereldwijde kaartgegevens. Tegels geleverd door CartoDB / OSM.",
+        "desc": "Vrije en collaboratieve wereldwijde kaartgegevens. Tegels geleverd door de StreetPhare-server, met terugval op OpenStreetMap-tegels.",
         "license": "ODbL 1.0"
+      },
+      {
+        "name": "OsmAnd",
+        "desc": "Open-source navigatie-app, gebruikt als ze op het toestel is geïnstalleerd (alternatieve routeringsengine). Onafhankelijk project, niet verbonden aan StreetPhare.",
+        "license": "GPLv3"
       }
     ],
     "authors": "<strong style=\"color:var(--text)\">Auteurs van het StreetPhare-project</strong><br>Ontwikkeld met ❤️ door de bijdragersgemeenschap. Project geïnitieerd in 2026 als activistische open-source tool.<br>Bijdragen welkom via <a href=\"https://github.com/Deolin/StreetPhare\" target=\"_blank\" rel=\"noopener\">GitHub</a>."

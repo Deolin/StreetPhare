@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Browser (Online-Version)",
+    "web_req": "Nicht öffentlich gehostet — lokaler Build (flutter build web)",
     "btn_download": "⬇ Herunterladen",
-    "btn_web": "🌐 Webversion öffnen",
+    "btn_web": "📖 Build-Anleitung",
     "btn_coming_soon": "🚧 Demnächst",
     "note": "Die Binärdateien werden aus öffentlichem Quellcode kompiliert. Sie können die Anwendung auch selbst von GitHub aus kompilieren, indem Sie den Build-Anweisungen folgen."
   },
@@ -204,9 +204,9 @@
         "license": "MIT"
       },
       {
-        "name": "OsmAnd Core / osmand_flutter",
-        "desc": "Routing-Engine und Offline-OpenStreetMap-Kartendaten. Berechnung der sicheren Route.",
-        "license": "GPLv3"
+        "name": "GraphHopper Core 7.0",
+        "desc": "Eingebettete Fußgänger-Routing-Engine (Android, offline). Berechnet die sichere Route aus OpenStreetMap-Daten.",
+        "license": "Apache-2.0"
       },
       {
         "name": "flutter_reactive_ble",
@@ -240,8 +240,13 @@
       },
       {
         "name": "OpenStreetMap contributors",
-        "desc": "Freie und kollaborative weltweite Kartendaten. Kacheln bereitgestellt von CartoDB / OSM.",
+        "desc": "Freie und kollaborative weltweite Kartendaten. Kacheln vom StreetPhare-Server, mit Rückfall auf OpenStreetMap-Kacheln.",
         "license": "ODbL 1.0"
+      },
+      {
+        "name": "OsmAnd",
+        "desc": "Open-Source-Navigations-App, wird genutzt, wenn sie auf dem Gerät installiert ist (alternative Routing-Engine). Unabhängiges Projekt, nicht mit StreetPhare verbunden.",
+        "license": "GPLv3"
       }
     ],
     "authors": "<strong style=\"color:var(--text)\">Autoren des StreetPhare-Projekts</strong><br>Entwickelt mit ❤️ von der Beitragsgemeinschaft. Projekt 2026 als aktivistisches Open-Source-Werkzeug initiiert.<br>Beiträge willkommen über <a href=\"https://github.com/Deolin/StreetPhare\" target=\"_blank\" rel=\"noopener\">GitHub</a>."

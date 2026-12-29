@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Navigateur (version en ligne)",
+    "web_req": "Non hébergée publiquement — compilation locale (flutter build web)",
     "btn_download": "⬇ Télécharger",
-    "btn_web": "🌐 Ouvrir la version web",
+    "btn_web": "📖 Instructions de build",
     "btn_coming_soon": "🚧 Prochainement",
     "note": "Les binaires sont compilés depuis le code source public. Vous pouvez également compiler l'application vous-même depuis GitHub en suivant les instructions d'installation."
   },
@@ -204,9 +204,9 @@
         "license": "MIT"
       },
       {
-        "name": "OsmAnd Core / osmand_flutter",
-        "desc": "Moteur de routage et données cartographiques OpenStreetMap hors-ligne. Calcul de la Route Safe.",
-        "license": "GPLv3"
+        "name": "GraphHopper Core 7.0",
+        "desc": "Moteur de routage piéton embarqué (Android, hors-ligne). Calcul de la Route Safe à partir des données OpenStreetMap.",
+        "license": "Apache-2.0"
       },
       {
         "name": "flutter_reactive_ble",
@@ -240,8 +240,13 @@
       },
       {
         "name": "OpenStreetMap contributors",
-        "desc": "Données cartographiques mondiales libres et collaboratives. Tuiles fournies par CartoDB / OSM.",
+        "desc": "Données cartographiques mondiales libres et collaboratives. Tuiles servies par le serveur StreetPhare, avec repli sur les tuiles OpenStreetMap.",
         "license": "ODbL 1.0"
+      },
+      {
+        "name": "OsmAnd",
+        "desc": "Application de navigation open source, sollicitée si elle est installée sur l'appareil (moteur de routage alternatif). Projet indépendant, non affilié à StreetPhare.",
+        "license": "GPLv3"
       }
     ],
     "authors": "<strong style=\"color:var(--text)\">Auteurs du projet StreetPhare</strong><br>Développé avec ❤️ par la communauté contributrice. Projet initié en 2026 comme outil militant open source.<br>Contributions bienvenues via <a href=\"https://github.com/Deolin/StreetPhare\" target=\"_blank\" rel=\"noopener\">GitHub</a>."

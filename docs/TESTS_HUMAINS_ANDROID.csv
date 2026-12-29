@@ -22,6 +22,11 @@ RUT-02;Routage « route safe »;Activer des filtres d'évitement;L'itinéraire c
 RUT-03;Routage « route safe »;Calculer une route hors-ligne (GraphHopper embarqué);Route calculée sans réseau;🟠 Majeur;;;;;
 RUT-04;Routage « route safe »;Tester le fallback (GraphHopper → OsmAnd → Dijkstra);Un moteur de secours prend le relais si le premier échoue;🟠 Majeur;;;;;
 RUT-05;Routage « route safe »;Cibler une « Zone Safe »;La destination prioritaire proposée est la zone safe la plus proche;🟠 Majeur;;;;;
+RUT-06;Routage « route safe »;Demander un itinéraire hors de Fleurus (ex : Charleroi, Namur);Aucune ligne droite : itinéraire routable via le fallback réseau (OSRM FOSSGIS);🔴 Bloquant;;;;;
+RUT-07;Routage « route safe »;Choisir le mode Piéton hors de Fleurus;Le tracé suit des chemins piétons (durée de marche), jamais une route voiture;🔴 Bloquant;;;;;
+RUT-08;Routage « route safe »;Long trajet (~plusieurs km) traversant Fleurus;Tracé cohérent, pas de détour « en arc » autour de la zone (sinon bascule OSRM réseau);🟠 Majeur;;;;;
+RUT-09;Routage « route safe »;Choisir le mode Transports (OTP disponible);Itinéraire multi-paliers avec détail des lignes (n°, direction, arrêts, horaires);🔴 Bloquant;;;;;
+RUT-10;Routage « route safe »;Choisir le mode Transports (OTP indisponible);Repli piéton avec bandeau « Transports en commun indisponibles »;🟠 Majeur;;;;;
 PAN-01;Alerte PANIC;Déclencher un PANIC individuel;Alerte émise + notifications aux pairs proches;🔴 Bloquant;;;;;
 PAN-02;Alerte PANIC;Configurer des contacts d'urgence;Contacts persistés et utilisés;🟠 Majeur;;;;;
 PAN-03;Alerte PANIC;Déclencher un PANIC collectif (plusieurs pings rapprochés);Agrégation détectée, diffusion collective;🔴 Bloquant;;;;;

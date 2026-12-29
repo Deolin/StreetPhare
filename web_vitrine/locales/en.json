@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Browser (online version)",
+    "web_req": "Not hosted publicly — local build (flutter build web)",
     "btn_download": "⬇ Download",
-    "btn_web": "🌐 Open web version",
+    "btn_web": "📖 Build instructions",
     "btn_coming_soon": "🚧 Coming soon",
     "note": "Binaries are compiled from public source code. You can also compile the application yourself from GitHub by following the build instructions."
   },
@@ -204,9 +204,9 @@
         "license": "MIT"
       },
       {
-        "name": "OsmAnd Core / osmand_flutter",
-        "desc": "Routing engine and offline OpenStreetMap map data. Safe Route calculation.",
-        "license": "GPLv3"
+        "name": "GraphHopper Core 7.0",
+        "desc": "Embedded pedestrian routing engine (Android, offline). Computes the Safe Route from OpenStreetMap data.",
+        "license": "Apache-2.0"
       },
       {
         "name": "flutter_reactive_ble",
@@ -240,8 +240,13 @@
       },
       {
         "name": "OpenStreetMap contributors",
-        "desc": "Free and collaborative worldwide map data. Tiles provided by CartoDB / OSM.",
+        "desc": "Free and collaborative worldwide map data. Tiles served by the StreetPhare server, with fallback to OpenStreetMap tiles.",
         "license": "ODbL 1.0"
+      },
+      {
+        "name": "OsmAnd",
+        "desc": "Open-source navigation app, used if it is installed on the device (alternative routing engine). Independent project, not affiliated with StreetPhare.",
+        "license": "GPLv3"
       }
     ],
     "authors": "<strong style=\"color:var(--text)\">StreetPhare Project Authors</strong><br>Developed with ❤️ by the contributor community. Project initiated in 2026 as an activist open-source tool.<br>Contributions welcome via <a href=\"https://github.com/Deolin/StreetPhare\" target=\"_blank\" rel=\"noopener\">GitHub</a>."

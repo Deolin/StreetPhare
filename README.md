@@ -55,7 +55,7 @@ lib/
 | **Serveur** | Node.js + Express 5 (primary/backup, JWT, rate-limiting) |
 | **Reverse proxy** | Caddy (TLS Let's Encrypt, HSTS) |
 | **Packaging serveur** | `esbuild` + Node SEA (exécutable autonome) |
-| **CI/CD** | GitHub Actions (analyse, tests, builds Android/iOS/Windows/server) |
+| **CI/CD** | GitHub Actions : `ci.yml` (analyse, format, tests), `release.yml` (builds Windows/Linux/Android + release GitHub), `static.yml` (site vitrine sur Pages), `verify-signing.yml` (secrets de signature Android) |
 
 ### Infrastructure réseau
 
@@ -133,10 +133,12 @@ Quand un tag de release `vX.Y.Z` est poussé, le workflow
 **release GitHub** (non-draft, non-prerelease).
 
 Le gestionnaire de mises à jour embarqué
-(`lib/services/github_update_service.dart`) interroge
-`GET /repos/Deolin/StreetPhare/releases/latest` au démarrage et, si une version
-plus récente existe, prévient l'utilisateur (dialogue + redirection vers la page
-de la release GitHub).
+(`lib/services/github_update_service.dart`) interroge au démarrage la **liste**
+des releases — `GET /repos/Deolin/StreetPhare/releases?per_page=100` — et non
+`/releases/latest` : cet endpoint exclut les pré-releases (alpha/beta/rc). Il
+retient la release non-draft dont le tag sémantique `vX.Y.Z[-pre]` est le plus
+élevé, et, si elle est plus récente que la version installée, prévient
+l'utilisateur (dialogue + redirection vers la page de la release GitHub).
 
 Pour déclencher une release depuis un poste de travail :
 
@@ -155,6 +157,13 @@ sur GitHub Actions :
 
 > ⚠️ Utilisez toujours des tags au format `vX.Y.Z` (ex : `v2.3.0`) : c'est le
 > format attendu par le gestionnaire de mises à jour de l'application.
+> Le suffixe pré-release reste en **minuscules** (`v0.6.1-alpha`, pas `v0.6.1-Alpha`) :
+> la comparaison de versions de l'application est sensible à la casse.
+
+> 📌 **Sources de vérité des versions** : `pubspec.yaml` (`version:`) pour le
+> client Flutter, `server/package.json` (`version`) pour le serveur Node.js.
+> Aucun autre numéro de version (ex. l'ancien libellé « v3.3.x ») ne doit être
+> utilisé dans la documentation, le `Caddyfile` ou les scripts.
 
 Les artefacts publiés suivent la nomenclature
 `streetphare-<tag>-<os>-<arch>.<ext>` (ex. `streetphare-v0.6.0-alpha-android-arm64.apk`,
@@ -199,7 +208,9 @@ passez par `scripts/release.ps1`).
 - **Confidentialité** : chiffrement de bout en bout AES-256-CBC + HMAC-SHA256.
 - **Intégrité** : signatures Ed25519, vérification HMAC.
 - **Durée limitée** : TTL stricts par type d'alerte (1 min → 24 h), droit à l'oubli (purge Hive).
-- **Kill switch** : désactivation à distance en cas de compromission.
+- **Kill switch** : désactivation à distance en cas de compromission — ⚠️ le
+  client interroge `GET /api/version/check`, route **non encore implémentée**
+  côté serveur (voir `server/README.md`).
 - **Serveur** : `helmet`, `express-rate-limit`, JWT + RBAC, TLS/HSTS via Caddy.
 
 > 📄 Voir `SECURITY.md` pour la politique de sécurité détaillée.
@@ -213,7 +224,7 @@ passez par `scripts/release.ps1`).
 | Android | ✅ (routage GraphHopper embarqué, P2P BLE) |
 | iOS | ✅ Bientôt disponible |
 | Windows / Linux / macOS | ✅ (cartographie en ligne) |
-| Web | ✅ (build Flutter web) |
+| Web | ✅ (build Flutter web — `flutter build web`, non hébergé publiquement) |
 
 ---
 

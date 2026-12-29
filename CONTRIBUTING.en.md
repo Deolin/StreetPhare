@@ -134,7 +134,8 @@ npm run dev:backup              # backup on :3001
 
 ### JavaScript / server
 
-- Format with Prettier (config `.prettierrc`).
+- Format with Prettier (`.prettierignore` is versioned; no `.prettierrc` is
+  versioned — Prettier's default settings apply).
 - Keep the existing `server/src/` structure (auth, mesh, sync…).
 - No hardcoded secrets; everything goes through `.env`.
 
@@ -165,10 +166,9 @@ The repository uses **per-platform/domain** branches:
 
 | Branch | Purpose |
 | --- | --- |
-| `main` | main branch (global CI) |
-| `admin` | administration features |
-| `android` / `ios` / `windows` | platform-specific builds |
-| `server` | Node.js server |
+| `main` | main branch — **the only branch that triggers CI** (`ci.yml`, `static.yml`) |
+| `android` / `ios` | per-platform working branches (no dedicated CI workflow) |
+| `Alpha1` | legacy lineage kept for reference |
 
 Recommended flow:
 
@@ -202,9 +202,12 @@ GitHub Actions workflows:
 | Workflow | Trigger | Role |
 | --- | --- | --- |
 | `ci.yml` | push/PR on `main` | analysis, tests, format, branding |
-| `buildAndroid.yml` / `buildIOS.yml` / `buildWindows.yml` / `buildServer.yml` | push/PR on the dedicated branch | per-platform builds |
-| `release.yml` | tag `v*` (or manual) | builds the executables **and** creates the GitHub release |
-| `static.yml` | push on `main` | deploys the showcase site to GitHub Pages |
+| `release.yml` | tag `v*` (or manual) | builds the executables **Windows / Linux / Android (APK + AAB)** and creates the GitHub release |
+| `static.yml` | push on `main` (or manual) | deploys the showcase site (`web_vitrine/`, allow-list) to GitHub Pages |
+| `verify-signing.yml` | manual (`workflow_dispatch`) | checks the 4 Android signing secrets |
+
+> There is **no** per-platform build workflow: Android, Windows and Linux builds
+> are all produced by `release.yml` (triggered by a tag).
 
 ### Publishing a version
 

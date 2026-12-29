@@ -424,7 +424,10 @@
           </tr>
           <tr>
             <td>Routage piéton</td>
-            <td>Multi-modes : GraphHopper local → OSRM → grille Dijkstra</td>
+            <td>
+              GraphHopper embarqué (hors-ligne) → serveur StreetPhare → OsmAnd
+              (si installé) → OSRM (FOSSGIS) → repli Dijkstra
+            </td>
           </tr>
           <tr>
             <td>Cartographie</td>
@@ -478,39 +481,42 @@
         </a>
       </p>
 
-      <h2>Attributions et crédits — OsmAnd BV</h2>
+      <h2>Attributions et crédits — moteurs de routage</h2>
       <div class="osmand-notice">
-        <h4>🧭 Intégration du cœur algorithmique d'OsmAnd Core</h4>
+        <h4>🧭 GraphHopper Core (Apache 2.0)</h4>
         <p>
-          StreetPhare utilise le
-          <strong>cœur algorithmique d'OsmAnd Core</strong> pour le routage
-          piéton local. Cette intégration est réalisée en respectant
-          scrupuleusement les termes de la licence GPLv3 sous laquelle OsmAnd
-          est distribué.
+          Le routage piéton <strong>embarqué</strong> de StreetPhare repose sur
+          <strong>GraphHopper Core 7.0</strong>, distribué sous
+          <strong>Apache License 2.0</strong> par GraphHopper GmbH et ses
+          contributeurs. Il est déclaré comme dépendance Maven officielle dans
+          <code>android/app/build.gradle.kts</code> : aucun code tiers n'est
+          copié ni modifié dans le dépôt StreetPhare.
         </p>
         <br />
         <p>
           <strong>IMPORTANT :</strong> StreetPhare est un projet
-          <strong>indépendant</strong>, non affilié, non sponsorisé, et non
-          approuvé par <strong>OsmAnd BV</strong>. L'utilisation du code
-          d'OsmAnd Core est conforme aux dispositions de la licence GPLv3, qui
-          autorise explicitement la réutilisation du code sous la même licence.
+          <strong>indépendant</strong>, non affilié, non sponsorisé et non
+          approuvé par <strong>GraphHopper GmbH</strong> ni par
+          <strong>OsmAnd BV</strong>.
         </p>
       </div>
       <p>
-        OsmAnd est une application de cartographie et de navigation open-source.
-        Pour en savoir plus, rendez-vous sur
-        <a href="https://osmand.net/" target="_blank" rel="noopener noreferrer"
-          >osmand.net</a
-        >.
+        Cascade de routage complète : moteur embarqué GraphHopper (hors-ligne) →
+        serveur StreetPhare (<code>/api/route</code>) → application OsmAnd si elle
+        est installée sur l'appareil → OSRM public opéré par la FOSSGIS
+        (<a
+          href="https://routing.openstreetmap.de/"
+          target="_blank"
+          rel="noopener noreferrer"
+          >routing.openstreetmap.de</a
+        >) → calcul de secours Dijkstra.
       </p>
       <p>
-        La couche de routage de StreetPhare utilise le moteur de routage OsmAnd
-        Core en tant que bibliothèque algorithmique, intégrée dans le processus
-        de build de l'application Flutter via le répertoire
-        <code>OsmAnd-master/</code>. Toute modification du code d'OsmAnd intégré
-        dans StreetPhare est publiquement visible dans le dépôt GitHub,
-        conformément aux exigences de la GPLv3.
+        Les crédits et licences détaillés (GraphHopper Core, OpenStreetMap,
+        OSRM, données ODbL) sont publics dans le dépôt :
+        <code>lib/features/routing/infrastructure/AUTHORS.md</code>. Les données
+        cartographiques proviennent d'OpenStreetMap © les contributeurs
+        OpenStreetMap (ODbL 1.0).
       </p>
 
       <h2>Stack technique</h2>
@@ -545,8 +551,8 @@
           </tr>
           <tr>
             <td>Routage piéton</td>
-            <td>OsmAnd Core + GraphHopper + OSRM</td>
-            <td>GPLv3 / Apache 2.0</td>
+            <td>GraphHopper Core 7.0 + OSRM + OsmAnd (optionnel)</td>
+            <td>Apache 2.0 / BSD-2-Clause</td>
           </tr>
           <tr>
             <td>Chiffrement</td>

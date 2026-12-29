@@ -254,7 +254,7 @@
     <div class="container">
       <h1>Politique de confidentialité</h1>
       <p class="subtitle">
-        Dernière mise à jour : 13 juin 2026 · Conforme au RGPD (Règlement UE
+        Dernière mise à jour : 29 décembre 2026 · Conforme au RGPD (Règlement UE
         2016/679)
       </p>
 
@@ -294,7 +294,9 @@
       <ul>
         <li>
           La localisation GPS de l'utilisateur (position, trajectoire,
-          historique)
+          historique) : aucune position n'est envoyée à nos serveurs ni
+          conservée dans un historique — voir le § 2.4 pour le partage
+          <em>optionnel</em> avec le groupe de confiance
         </li>
         <li>
           Des identifiants fixes (nom, email, numéro de téléphone, adresse IP)
@@ -368,6 +370,35 @@
         </li>
       </ul>
 
+      <h3>2.4 Groupe de confiance — partage de position avec consentement</h3>
+      <p>
+        StreetPhare propose un « groupe de confiance » (amis de confiance) qui
+        permet aux membres de voir mutuellement leur position pendant un
+        événement. Le partage n'est déclenché que par un
+        <strong>choix explicite</strong> de votre part (accepter une demande de
+        suivi ou activer l'interrupteur de partage) et peut être coupé à tout
+        moment :
+      </p>
+      <ul>
+        <li>
+          votre position est diffusée périodiquement sur le maillage P2P
+          (chiffrée), <strong>uniquement</strong> à destination des appareils
+          dont l'identifiant figure dans votre groupe de confiance ;
+        </li>
+        <li>
+          elle n'est <strong>jamais stockée sur nos serveurs</strong> et aucun
+          historique n'est conservé : seule la dernière position reçue est
+          gardée en mémoire sur l'appareil. Comme tout message du maillage, elle
+          peut transiter par le relais WebSocket (retransmis sans être
+          persisté) ;
+        </li>
+        <li>
+          le partage peut être désactivé à tout moment, et la fonction
+          « effacement d'urgence » purge immédiatement les identifiants et les
+          positions du groupe.
+        </li>
+      </ul>
+
       <h2>3. Base legale du traitement</h2>
       <p>
         Le traitement des données se fonde sur l'absence de collecte de données
@@ -391,9 +422,18 @@
           <strong>Durée de session</strong> (purge immédiate à la fermeture)
         </dd>
         <dt>Messages Hive P2P</dt>
-        <dd><strong>Temps réel</strong> (non stockés, diffusion en flux)</dd>
+        <dd>
+          <strong>Temps réel</strong> — diffusés en flux ; les messages non
+          encore remis sont conservés localement (outbox Hive de l'appareil)
+          puis supprimés après livraison ou au plus tard 24 h
+        </dd>
         <dt>Données de localisation</dt>
-        <dd><strong>Jamais collectées</strong> (aucun stockage)</dd>
+        <dd>
+          <strong>Jamais stockées sur nos serveurs</strong> ni conservées dans
+          un historique : la position sert localement à la carte. Elle n'est
+          diffusée aux autres participants <strong>que</strong> si vous activez
+          le partage avec votre groupe de confiance (§ 2.4)
+        </dd>
       </dl>
 
       <h2>5. Réseau P2P décentralisé et technologie</h2>

@@ -4,6 +4,11 @@
 **Auteur** : Cline (exécution automatisée)
 **Statut** : ✅ Corrections appliquées, build en cours de déploiement
 
+> 📌 **Note de version (ajoutée le 29/12/2026)** — « v3.3.3 » / « v3.3.4 » étaient
+> des libellés de révision **internes au serveur**, jamais publiés. Les sources de
+> vérité sont `pubspec.yaml` (client Flutter) et `server/package.json` (serveur
+> Node.js), cf. `README.md`. Le rapport est conservé tel quel.
+
 ---
 
 ## 1. RÉSUMÉ DES MODIFICATIONS

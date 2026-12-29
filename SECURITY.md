@@ -1,7 +1,7 @@
 # Security Policy
 
-> **Version** : 0.4.0-alpha  
-> **Date** : 22/06/2026  
+> **Version** : 0.6.1-alpha (client — source de vérité : `pubspec.yaml`)  
+> **Date** : 29/12/2026  
 > **Licence** : GPLv3  
 
 ## Supported Versions
@@ -10,10 +10,13 @@ The table below identifies the versions of StreetPhare that actively receive sec
 
 | Version | Supported |
 | ------- | --------- |
-| >= 1.0.x | :white_check_mark: Yes |
-| < 1.0.0 | :x: No |
+| 0.6.x (alpha) | :white_check_mark: Yes |
+| < 0.6.0 | :x: No |
 
-We only support the latest major release. We recommend all users and contributors update their application to the most recent version available to ensure they benefit from the latest security improvements.
+Only the latest published version (currently the `0.6.x` alpha line) receives
+security fixes. We recommend all users and contributors update their application
+to the most recent version available to ensure they benefit from the latest
+security improvements.
 
 ## Reporting a Vulnerability
 
@@ -59,7 +62,7 @@ StreetPhare est conçu selon un modèle **RGPD by design**. L'application ne col
 | **Durée limitée**                      | TTL strict par type d'alerte (1min à 24h max)         |
 | **Pas de serveur central obligatoire** | Mesh P2P BLE / Wi-Fi Direct prioritaire               |
 | **Droit à l'oubli**                    | Purge automatique Hive après expiration TTL           |
-| **Kill Switch**                        | Désactivation à distance si compromission             |
+| **Kill Switch**                        | Désactivation à distance si compromission (⚠️ non implémenté — voir § 6) |
 
 ---
 
@@ -212,19 +215,25 @@ L'anonymat est préservé :
 
 ## 6. Kill Switch
 
-Un mécanisme de désactivation à distance est intégré :
+> ⚠️ **État réel (29/12/2026) — non opérationnel.** Le client
+> (`lib/services/version_check_service.dart`) appelle
+> `GET /api/version/check` et attend `{ "min_required": "…", "url": "…" }`
+> (comparaison `AppVersion`), mais **cette route n'existe pas côté serveur**
+> (`server/src/routes/api.js`) : l'appel renvoie 404 et est ignoré
+> silencieusement. Le schéma ci-dessous est la cible fonctionnelle **non
+> implémentée** (`min_version` / `kill_switch` ne sont lus par aucun client).
+
+Un mécanisme de désactivation à distance est prévu :
 
 ```http
 GET /api/version/check
-→ { "min_version": "2.3.0", "kill_switch": false, "message": "..." }
+→ { "min_required": "0.6.2-alpha", "url": "https://github.com/Deolin/StreetPhare/releases" }
 ```
 
-Si `kill_switch: true` ou si la version de l'appareil est inférieure à `min_version`, l'application :
-
-1. Cesse toute émission d'alerte
-2. Purge la base Hive locale
-3. Régénère l'UUID éphémère
-4. Affiche un message à l'utilisateur
+Si la version de l'appareil est inférieure à `min_required`, l'application affiche
+un dialogue bloquant (kill switch applicatif) et propose la mise à jour. Le
+comportement complet (arrêt des émissions, purge Hive, rotation d'UUID) reste à
+implémenter côté client et serveur.
 
 ---
 

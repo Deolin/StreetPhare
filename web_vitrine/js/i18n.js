@@ -162,9 +162,9 @@
       android_req: "Android 7.0+ (API 24+)",
       ios_req: "iOS 13+ (iPhone & iPad)",
       windows_req: "Windows 10/11 (64-bit)",
-      web_req: "Navigateur (version en ligne)",
+      web_req: "Non hébergée publiquement — compilation locale (flutter build web)",
       btn_download: "⬇ Télécharger",
-      btn_web: "🌐 Ouvrir la version web",
+      btn_web: "📖 Instructions de build",
       btn_coming_soon: "🚧 Prochainement",
       note: "Les binaires sont compilés depuis le code source public. Vous pouvez également compiler l'application vous-même depuis GitHub en suivant les instructions d'installation.",
     },
@@ -234,9 +234,9 @@
           license: "MIT",
         },
         {
-          name: "OsmAnd Core / osmand_flutter",
-          desc: "Moteur de routage et données cartographiques OpenStreetMap hors-ligne. Calcul de la Route Safe.",
-          license: "GPLv3",
+          name: "GraphHopper Core 7.0",
+          desc: "Moteur de routage piéton embarqué (Android, hors-ligne). Calcul de la Route Safe à partir des données OpenStreetMap.",
+          license: "Apache-2.0",
         },
         {
           name: "flutter_reactive_ble",
@@ -270,8 +270,13 @@
         },
         {
           name: "OpenStreetMap contributors",
-          desc: "Données cartographiques mondiales libres et collaboratives. Tuiles fournies par CartoDB / OSM.",
+          desc: "Données cartographiques mondiales libres et collaboratives. Tuiles servies par le serveur StreetPhare, avec repli sur les tuiles OpenStreetMap.",
           license: "ODbL 1.0",
+        },
+        {
+          name: "OsmAnd",
+          desc: "Application de navigation open source, sollicitée si elle est installée sur l'appareil (moteur de routage alternatif). Projet indépendant, non affilié à StreetPhare.",
+          license: "GPLv3",
         },
       ],
       authors:
@@ -427,9 +432,9 @@
       android_req: "Android 7.0+ (API 24+)",
       ios_req: "iOS 13+ (iPhone & iPad)",
       windows_req: "Windows 10/11 (64-bit)",
-      web_req: "Browser (online version)",
+      web_req: "Not hosted publicly — local build (flutter build web)",
       btn_download: "⬇ Download",
-      btn_web: "🌐 Open web version",
+      btn_web: "📖 Build instructions",
       btn_coming_soon: "🚧 Coming soon",
       note: "Binaries are compiled from public source code. You can also compile the application yourself from GitHub by following the build instructions.",
     },
@@ -499,9 +504,9 @@
           license: "MIT",
         },
         {
-          name: "OsmAnd Core / osmand_flutter",
-          desc: "Routing engine and offline OpenStreetMap map data. Safe Route calculation.",
-          license: "GPLv3",
+          name: "GraphHopper Core 7.0",
+          desc: "Embedded pedestrian routing engine (Android, offline). Computes the Safe Route from OpenStreetMap data.",
+          license: "Apache-2.0",
         },
         {
           name: "flutter_reactive_ble",
@@ -535,8 +540,13 @@
         },
         {
           name: "OpenStreetMap contributors",
-          desc: "Free and collaborative worldwide map data. Tiles provided by CartoDB / OSM.",
+          desc: "Free and collaborative worldwide map data. Tiles served by the StreetPhare server, with fallback to OpenStreetMap tiles.",
           license: "ODbL 1.0",
+        },
+        {
+          name: "OsmAnd",
+          desc: "Open-source navigation app, used if it is installed on the device (alternative routing engine). Independent project, not affiliated with StreetPhare.",
+          license: "GPLv3",
         },
       ],
       authors:
@@ -692,9 +702,9 @@
       android_req: "Android 7.0+ (API 24+)",
       ios_req: "iOS 13+ (iPhone & iPad)",
       windows_req: "Windows 10/11 (64-bit)",
-      web_req: "Browser (online versie)",
+      web_req: "Niet publiek gehost — lokale build (flutter build web)",
       btn_download: "⬇ Downloaden",
-      btn_web: "🌐 Open webversie",
+      btn_web: "📖 Buildinstructies",
       btn_coming_soon: "🚧 Binnenkort",
       note: "Binaire bestanden worden gecompileerd vanuit openbare broncode. U kunt de applicatie ook zelf compileren vanaf GitHub door de bouwinstructies te volgen.",
     },
@@ -764,9 +774,9 @@
           license: "MIT",
         },
         {
-          name: "OsmAnd Core / osmand_flutter",
-          desc: "Routeringsengine en offline OpenStreetMap-kaartgegevens. Berekening van de veilige route.",
-          license: "GPLv3",
+          name: "GraphHopper Core 7.0",
+          desc: "Ingebouwde voetgangersrouteringsengine (Android, offline). Berekent de veilige route op basis van OpenStreetMap-gegevens.",
+          license: "Apache-2.0",
         },
         {
           name: "flutter_reactive_ble",
@@ -800,8 +810,13 @@
         },
         {
           name: "OpenStreetMap contributors",
-          desc: "Vrije en collaboratieve wereldwijde kaartgegevens. Tegels geleverd door CartoDB / OSM.",
+          desc: "Vrije en collaboratieve wereldwijde kaartgegevens. Tegels geleverd door de StreetPhare-server, met terugval op OpenStreetMap-tegels.",
           license: "ODbL 1.0",
+        },
+        {
+          name: "OsmAnd",
+          desc: "Open-source navigatie-app, gebruikt als ze op het toestel is geïnstalleerd (alternatieve routeringsengine). Onafhankelijk project, niet verbonden aan StreetPhare.",
+          license: "GPLv3",
         },
       ],
       authors:
@@ -958,9 +973,9 @@
       android_req: "Android 7.0+ (API 24+)",
       ios_req: "iOS 13+ (iPhone & iPad)",
       windows_req: "Windows 10/11 (64-bit)",
-      web_req: "Browser (Online-Version)",
+      web_req: "Nicht öffentlich gehostet — lokaler Build (flutter build web)",
       btn_download: "⬇ Herunterladen",
-      btn_web: "🌐 Webversion öffnen",
+      btn_web: "📖 Build-Anleitung",
       btn_coming_soon: "🚧 Demnächst",
       note: "Die Binärdateien werden aus öffentlichem Quellcode kompiliert. Sie können die Anwendung auch selbst von GitHub aus kompilieren, indem Sie den Build-Anweisungen folgen.",
     },
@@ -1030,9 +1045,9 @@
           license: "MIT",
         },
         {
-          name: "OsmAnd Core / osmand_flutter",
-          desc: "Routing-Engine und Offline-OpenStreetMap-Kartendaten. Berechnung der sicheren Route.",
-          license: "GPLv3",
+          name: "GraphHopper Core 7.0",
+          desc: "Eingebettete Fußgänger-Routing-Engine (Android, offline). Berechnet die sichere Route aus OpenStreetMap-Daten.",
+          license: "Apache-2.0",
         },
         {
           name: "flutter_reactive_ble",
@@ -1066,8 +1081,13 @@
         },
         {
           name: "OpenStreetMap contributors",
-          desc: "Freie und kollaborative weltweite Kartendaten. Kacheln bereitgestellt von CartoDB / OSM.",
+          desc: "Freie und kollaborative weltweite Kartendaten. Kacheln vom StreetPhare-Server, mit Rückfall auf OpenStreetMap-Kacheln.",
           license: "ODbL 1.0",
+        },
+        {
+          name: "OsmAnd",
+          desc: "Open-Source-Navigations-App, wird genutzt, wenn sie auf dem Gerät installiert ist (alternative Routing-Engine). Unabhängiges Projekt, nicht mit StreetPhare verbunden.",
+          license: "GPLv3",
         },
       ],
       authors:
@@ -1129,10 +1149,15 @@
       return Promise.resolve(INLINE[lang] || INLINE["fr"]);
     }
 
-    // Chemin relatif vers le dossier locales/
-    var path = document.location.pathname;
-    var base = path.lastIndexOf("/") > 0 ? "../" : "";
-    var url = base + "locales/" + lang + ".json";
+    // Chemin relatif vers le dossier locales/ : `locales/` est un dossier
+    // FRÈRE des pages HTML (index.html, about.html, privacy.html…) et les URLs
+    // relatives sont résolues par rapport à la page courante. Cela fonctionne
+    // aussi bien à la racine d'un domaine que dans un sous-chemin
+    // (ex. https://deolin.github.io/StreetPhare/index.html).
+    // ⚠️ L'ancien calcul (`"../"` dès que le chemin contenait un « / »)
+    // produisait `/locales/xx.json` sur un site de projet → 404 → repli
+    // systématique sur les dictionnaires inline.
+    var url = "locales/" + lang + ".json";
 
     // Cache-breaker en dev uniquement
     var cacheBuster =

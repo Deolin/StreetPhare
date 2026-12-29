@@ -134,7 +134,9 @@ npm run dev:backup              # backup sur :3001
 
 ### JavaScript / serveur
 
-- Formatage avec Prettier (config `.prettierrc`).
+- Formatage avec Prettier (`.prettierignore` versionné ; aucune config
+  `.prettierrc` n'est versionnée — les réglages par défaut de Prettier
+  s'appliquent).
 - Garder la structure `server/src/` existante (auth, mesh, sync…).
 - Aucun secret en dur ; tout passe par `.env`.
 
@@ -166,10 +168,9 @@ Le dépôt utilise des branches **par plateforme/domaine** :
 
 | Branche | Usage |
 | --- | --- |
-| `main` | branche principale (CI globale) |
-| `admin` | fonctionnalités d'administration |
-| `android` / `ios` / `windows` | builds spécifiques à la plateforme |
-| `server` | serveur Node.js |
+| `main` | branche principale — **seule branche déclenchant la CI** (`ci.yml`, `static.yml`) |
+| `android` / `ios` | branches de travail par plateforme (aucun workflow CI dédié) |
+| `Alpha1` | ancienne lignée conservée pour référence |
 
 Flux recommandé :
 
@@ -203,9 +204,12 @@ Workflows GitHub Actions :
 | Workflow | Déclencheur | Rôle |
 | --- | --- | --- |
 | `ci.yml` | push/PR sur `main` | analyse, tests, format, branding |
-| `buildAndroid.yml` / `buildIOS.yml` / `buildWindows.yml` / `buildServer.yml` | push/PR sur la branche dédiée | builds par plateforme |
-| `release.yml` | tag `v*` (ou manuel) | construit les exécutables **et** crée la release GitHub |
-| `static.yml` | push sur `main` | déploie le site vitrine sur GitHub Pages |
+| `release.yml` | tag `v*` (ou manuel) | construit les exécutables **Windows / Linux / Android (APK + AAB)** et crée la release GitHub |
+| `static.yml` | push sur `main` (ou manuel) | déploie le site vitrine (`web_vitrine/`, liste blanche) sur GitHub Pages |
+| `verify-signing.yml` | manuel (`workflow_dispatch`) | vérifie les 4 secrets de signature Android |
+
+> Il n'existe **pas** de workflow de build par plateforme : les builds Android,
+> Windows et Linux sont tous produits par `release.yml` (déclenché par un tag).
 
 ### Publier une version
 

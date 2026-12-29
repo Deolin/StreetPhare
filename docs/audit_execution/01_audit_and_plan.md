@@ -4,6 +4,12 @@
 **Auteur** : Cline (audit automatisé)
 **Périmètre** : Workspace complet (Flutter + Node.js + Caddy)
 
+> 📌 **Note de version (ajoutée le 29/12/2026)** — le libellé « v3.3.3 » de ce
+> rapport était un numéro de révision **interne au serveur**, jamais publié ni
+> utilisé dans le code. Les sources de vérité sont désormais `pubspec.yaml`
+> (client Flutter) et `server/package.json` (serveur Node.js), cf. `README.md`.
+> Le rapport est conservé tel quel : il décrit l'état du dépôt au 2 juillet 2026.
+
 ---
 
 ## 1. ÉTAT DES LIEUX

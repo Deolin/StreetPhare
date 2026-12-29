@@ -1,4 +1,6 @@
-# StreetPhare v3.3.3 — Reverse-proxy Caddy (TLS automatique Let's Encrypt)
+# StreetPhare — Reverse-proxy Caddy (TLS automatique Let's Encrypt)
+# NB : aucun numéro de version ici. Les versions de référence sont
+#      `pubspec.yaml` (client Flutter) et `server/package.json` (serveur Node.js).
 #
 # ── PRÉREQUIS RÉSEAU (Let's Encrypt / ACME) ──────────────────────────
 # Caddy a IMPÉRATIVEMENT besoin des ports 80 (challenge HTTP-01) et 443
@@ -53,14 +55,14 @@ streetphare.ddns.net {
 	# ── Chemin WebSocket /mesh ─────────────────────────────────────────
 	handle /mesh* {
 		reverse_proxy 127.0.0.1:3000 {
-			# FIX v3.3.3 : header_up Host {host} nécessaire pour que le
+			# FIX (handshake WebSocket) : header_up Host {host} nécessaire pour que le
 			# handshake WebSocket RFC 6455 aboutisse. Les clients mobiles
 			# Dart n'envoient pas toujours l'en-tête Host, Caddy le
 			# normalise via {host} avant de le transmettre à Node.js.
 			header_up Host {host}
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Real-IP {remote_host}
-			# FIX v3.3.4 : Transmettre l'Origin du client mobile pour que
+			# FIX (Origin WebSocket) : Transmettre l'Origin du client mobile pour que
 			# Node.js (CORS + WebSocket) voie l'origine réelle. Sans cela,
 			# Node.js reçoit Origin: N/A → code 1006 Abnormal Closure.
 			header_up Origin {header.origin}

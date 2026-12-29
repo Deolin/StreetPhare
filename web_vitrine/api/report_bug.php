@@ -12,7 +12,7 @@
  *
  * Corps JSON attendu :
  * {
- *   "app_version": "0.4.0-alpha",
+ *   "app_version": "0.6.1-alpha",
  *   "platform": "android",
  *   "log": "...",
  *   "description": "...",

@@ -1,6 +1,6 @@
 # Serveur StreetPhare — Node.js / Express
 
-> **Stack** : Node.js + Express 4 (v3.0.0)
+> **Stack** : Node.js + Express 5 (v3.0.0 — voir `package.json`)
 > **Rôle** : infrastructure serveur **optionnelle** (le mesh P2P BLE/Wi-Fi Direct est prioritaire).
 
 Le serveur joue trois rôles :
@@ -60,24 +60,63 @@ npm run dev:backup        # Backup   sur :3001
 
 ## Endpoints HTTP
 
+Toutes les routes de ce tableau sont montées **sous `/api`** (`src/primary.js`,
+`src/backup.js`) et définies dans **`src/routes/api.js`** — ce fichier est la
+source de vérité si une route évolue.
+
 | Méthode | Route | Description |
 |---|---|---|
-| GET | `/api/ping` | Heartbeat (utilisé par le failover client) |
-| GET | `/healthz` | Healthcheck failover |
-| GET | `/status` | Topologie complète |
-| GET | `/api/version/check` | Kill Switch version |
-| GET | `/v1/events` | Catalogue événements |
-| GET | `/v1/events/:id` | Détail événement + QR |
-| POST | `/v1/reports` | Signalement danger |
-| GET | `/v1/reports` | Liste signalements |
-| POST | `/v1/panic` | Alerte PANIC |
+| GET | `/api/ping` | Heartbeat (heartbeat client + failover) |
+| GET | `/api/status` | Topologie / état du serveur |
+| GET | `/api/config` | Configuration runtime (consensus, TTL, densité…) |
+| POST | `/api/alerts` | Créer un signalement |
+| GET | `/api/alerts/active` | Signalements actifs |
+| GET | `/api/alerts/:id` | Détail d'un signalement |
+| POST | `/api/alerts/:id/vote` | Voter (consensus) |
+| POST | `/api/alerts/:id/verify`, `/reject`, `/void` | Validation / rejet / annulation (rôles) |
+| GET | `/api/alerts/validation-requests` | Demandes de validation en attente |
+| GET | `/api/events`, `/api/events/:code` | Catalogue d'événements / détail + QR |
+| POST | `/api/events/join`, `/api/events/create` | Rejoindre / créer un événement |
+| POST | `/api/events/submit` | Soumission publique d'un événement (page vitrine) |
+| POST | `/api/panic/collective` | Alerte PANIC collective |
+| POST | `/api/bug-report` | Rapport de bug envoyé par l'application |
+| GET | `/api/bug-reports`, `/api/bug-reports/:id` | Liste / détail des rapports (admin) |
+| GET | `/api/mesh/sync` | Rattrapage des messages mesh (store-and-forward) |
+| GET | `/api/route`, `/api/route/cache` | Itinéraire piéton (graphe + tuiles OSM) / état du cache |
+| POST | `/api/auth/login`, `/api/auth/verify`, `/api/auth/change-password` | Authentification (JWT) |
+| POST | `/api/sync/alert`, `/api/sync/event`, `/api/sync/tombstone`, `/api/sync-push`, `/api/sync/check`, `/api/sync/full` | Synchronisation Primary ↔ Backup |
+| GET | `/api/sync-check` | Test de fraîcheur (failover client) |
+| GET | `/api/invite` | Validation d'une invitation |
+
+Groupes de routes complémentaires :
+
+| Préfixe | Fichier | Contenu |
+|---|---|---|
+| `/api/admin/*` | `src/routes/admin.js` | Modération, comptes, configuration (JWT + RBAC) |
+| `/api/admin/events/*` | `src/routes/adminEvents.js` | Gestion des événements + file « en attente » (Primary uniquement) |
+| `/api/admin/simulation/*` | `src/routes/simulation.js` | Outils de simulation (démo / tests de charge) |
+| `/api/streetmedic/*` | `src/routes/streetmedic.js` | Demandes, missions et suivi street-medic |
+
+> ⚠️ Il n'existe **pas de route `/healthz`** : le heartbeat et le failover
+> utilisent `GET /api/ping` (cf. `lib/network/failover_manager.dart`,
+> `lib/network/server_heartbeat_service.dart`) et la configuration distribuée
+> passe par `GET /api/config` (`src/runtimeConfig.js`).
+
+> ⚠️ **Kill switch inactif** : `GET /api/version/check` — appelé par le client
+> (`lib/services/version_check_service.dart`, réponse attendue
+> `{ min_required, url }`) — **n'est pas implémenté côté serveur**. L'appel
+> renvoie donc 404 (ignoré silencieusement par l'application). Tant que cette
+> route n'existe pas, la désactivation à distance décrite dans `README.md` /
+> `SECURITY.md` n'est pas opérationnelle.
 
 ## WebSocket
 
 | Route | Description |
 |---|---|
-| `/mesh` | Relais maillage P2P (propagation des alertes) |
-| `/admin` | Dashboard administrateur (validation des signalements) |
+| `/mesh` | Relais maillage P2P (propagation des alertes et messages) |
+| `/admin-ws` | Flux temps réel du dashboard administrateur (JWT en query) |
+
+Le dashboard admin statique est servi sur `/admin`, les assets sur `/public`.
 
 ---
 
