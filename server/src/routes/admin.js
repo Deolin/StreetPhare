@@ -13,7 +13,7 @@ const sync = require('../sync');
 const runtimeConfig = require('../runtimeConfig');
 const moderators = require('../services/moderators');
 const { broadcast, broadcastToAll } = require('../services/broadcast');
-const { authenticateToken, requirePermission } = require('../middleware/auth');
+const { authenticateToken, requirePermission, requireOwner } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -429,6 +429,38 @@ router.put('/config', authenticateToken, (req, res) => {
   broadcast('config_updated', runtimeConfig.publicConfig());
   log('CONFIG', `Configuration mise à jour : ${applied.join(', ') || 'aucune clé valide'}`);
   res.json({ success: true, applied, config: runtimeConfig.publicConfig() });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// JOURNAL D'AUDIT — consultable par le SUPERADMIN uniquement
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// GET /api/admin/audit-log — Trace de toutes les modifications d'administration.
+///
+/// Accès STRICTEMENT réservé au superadmin (`requireOwner` : l'Admin Global
+/// n'y a pas accès). Filtres (query, tous optionnels) :
+///   ?limit=100&offset=0   pagination
+///   ?actor=deolin         nom d'utilisateur (sous-chaîne, insensible à la casse)
+///   ?role=admin           rôle exact (superadmin|admin|moderator|event_admin|scout|anonyme)
+///   ?method=DELETE        méthode HTTP
+///   ?status=403           code HTTP
+///   ?q=config             recherche libre (action, route, détails, IP…)
+///   ?since=2026-12-01&until=2026-12-31   période (ISO 8601)
+router.get('/audit-log', authenticateToken, requireOwner, (req, res) => {
+  const limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
+  const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+  const result = store.getAuditLog({
+    limit,
+    offset,
+    actor: req.query.actor || null,
+    role: req.query.role || null,
+    method: req.query.method || null,
+    status: req.query.status || null,
+    q: req.query.q || null,
+    since: req.query.since || null,
+    until: req.query.until || null,
+  });
+  res.json(result);
 });
 
 module.exports = router;

@@ -31,6 +31,7 @@ const { routingEngine } = require('./services/routing');
 const { tileRouting } = require('./services/tileRouting');
 const { executeCommand } = require('./console');
 const adminDashboard = require('./services/adminDashboard');
+const { auditMiddleware } = require('./services/auditLog');
 
 const app = express();
 
@@ -64,6 +65,9 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ── Trust Proxy — Récupère la vraie IP du client via X-Forwarded-For ──
 app.set('trust proxy', 1);
+
+// Journal d'audit des actions d'administration (voir services/auditLog.js).
+app.use(auditMiddleware());
 
 // ── Logger HTTP ───────────────────────────────────────────────────────────
 app.use((req, res, next) => {

@@ -6,6 +6,7 @@
 
 const express = require('express');
 const simulation = require('../services/simulation');
+const simulationGps = require('../services/simulationGps');
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 
 const router = express.Router();
@@ -111,6 +112,90 @@ router.post('/chat', (req, res) => {
 router.post('/purge', (req, res) => {
   const removed = simulation.purge();
   res.json({ success: true, removed });
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// GPS VIRTUEL — déplacement simulé d'un appareil le long d'un trajet
+// (test de bout en bout : géorepérage, proximité, missions… sans bouger)
+// ═══════════════════════════════════════════════════════════════════════
+
+/// GET /api/admin/simulation/gps — État complet du traceur GPS virtuel.
+router.get('/gps', (req, res) => {
+  res.json(simulationGps.getState());
+});
+
+/// POST /api/admin/simulation/gps/route — Définit le trajet (polyligne).
+/// Body: { points: [[lat,lng], ...] } (ou [{lat,lng}, ...])
+router.post('/gps/route', (req, res) => {
+  const { points } = req.body || {};
+  if (!Array.isArray(points) || points.length < 2) {
+    return res.status(400).json({ error: 'points requis (au moins 2 points [lat,lng])' });
+  }
+  const state = simulationGps.setRoute(points);
+  if (state.route.length < 2) {
+    return res.status(400).json({ error: 'Trajet invalide : points identiques ou non numériques', ...state });
+  }
+  res.status(201).json({ success: true, ...state });
+});
+
+/// POST /api/admin/simulation/gps/point — Ajoute un point au trajet (clic carte).
+/// Body: { lat, lng }
+router.post('/gps/point', (req, res) => {
+  const { lat, lng } = req.body || {};
+  if (lat == null || lng == null) return res.status(400).json({ error: 'lat, lng requis' });
+  res.status(201).json({ success: true, ...simulationGps.appendPoint({ lat, lng }) });
+});
+
+/// POST /api/admin/simulation/gps/play — Démarre la lecture du trajet.
+router.post('/gps/play', (req, res) => {
+  const state = simulationGps.play();
+  if (state.route.length < 2) {
+    return res.status(400).json({ error: 'Aucun trajet : définissez au moins 2 points avant de lire' });
+  }
+  res.json({ success: true, ...state });
+});
+
+/// POST /api/admin/simulation/gps/pause — Met la lecture en pause.
+router.post('/gps/pause', (req, res) => {
+  res.json({ success: true, ...simulationGps.pause() });
+});
+
+/// POST /api/admin/simulation/gps/stop — Arrête et remet l'appareil au départ.
+router.post('/gps/stop', (req, res) => {
+  res.json({ success: true, ...simulationGps.stop() });
+});
+
+/// POST /api/admin/simulation/gps/speed — Vitesse de déplacement.
+/// Body: { kmh } (0.1 à 200)
+router.post('/gps/speed', (req, res) => {
+  const kmh = Number((req.body || {}).kmh);
+  if (!Number.isFinite(kmh)) return res.status(400).json({ error: 'kmh requis (nombre)' });
+  res.json({ success: true, ...simulationGps.setSpeed(kmh) });
+});
+
+/// POST /api/admin/simulation/gps/loop — Lecture en boucle.
+/// Body: { loop: boolean }
+router.post('/gps/loop', (req, res) => {
+  res.json({ success: true, ...simulationGps.setLoop(!!(req.body || {}).loop) });
+});
+
+/// POST /api/admin/simulation/gps/teleport — Déplace l'appareil sur-le-champ.
+/// Body: { lat, lng }
+router.post('/gps/teleport', (req, res) => {
+  const { lat, lng } = req.body || {};
+  if (lat == null || lng == null) return res.status(400).json({ error: 'lat, lng requis' });
+  res.json({ success: true, ...simulationGps.teleport(lat, lng) });
+});
+
+/// POST /api/admin/simulation/gps/step — Avance manuellement (pas-à-pas).
+/// Body: { seconds } (défaut 1)
+router.post('/gps/step', (req, res) => {
+  res.json({ success: true, ...simulationGps.step(Number((req.body || {}).seconds) || 1) });
+});
+
+/// POST /api/admin/simulation/gps/clear — Efface trajet, trace et journal.
+router.post('/gps/clear', (req, res) => {
+  res.json({ success: true, ...simulationGps.clearRoute() });
 });
 
 // ═══════════════════════════════════════════════════════════════════════

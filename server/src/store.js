@@ -36,6 +36,11 @@ const STORE_TMP_PATH = STORE_PATH + '.tmp';
 const SAVE_DEBOUNCE_MS = 2000; // throttle d'écriture disque
 const MEDIC_MISSION_TIMEOUT_MS = 30 * 1000; // délai de réponse street-medic
 const PEER_WINDOW_MS = 5 * 60 * 1000; // fenêtre glissante du compteur de pairs (5 min)
+// Plafond des rapports de bug conservés (mémoire ET fichier store.json) :
+// les rapports sont persistants, seuls les plus anciens sont évincés au-delà.
+const MAX_BUG_REPORTS = 1000;
+// Plafond du journal d'audit (actions d'administration) — même principe.
+const MAX_AUDIT_ENTRIES = 2000;
 
 class Store {
   constructor() {
@@ -43,6 +48,7 @@ class Store {
     this.events = [];
     this.panicPings = [];
     this.bugReports = [];
+    this.auditLog = [];              // Journal d'audit (actions d'administration)
     this.streetmedics = [];          // Street-medics autorisés + position temps réel
     this.medicMissions = [];         // Missions d'intervention (appel → soin)
     this.medicMissionTimers = new Map(); // Timers de réponse (30 s) par mission
@@ -142,6 +148,22 @@ class Store {
         this.medicMissions = data.medicMissions.filter(m => m && m.id);
       }
 
+      // ⚠️ Persistance des rapports de bug : sans cette restauration, un
+      // redémarrage les perdait définitivement (le fichier était relu sans
+      // `bugReports`, puis réécrit sans eux).
+      if (Array.isArray(data.bugReports)) {
+        this.bugReports = data.bugReports
+          .filter(r => r && r.id)
+          .slice(-MAX_BUG_REPORTS);
+      }
+
+      // Journal d'audit : restauré comme le reste (traçabilité après redémarrage).
+      if (Array.isArray(data.auditLog)) {
+        this.auditLog = data.auditLog
+          .filter(e => e && e.id && e.at)
+          .slice(-MAX_AUDIT_ENTRIES);
+      }
+
       if (data.syncState && typeof data.syncState === 'object') {
         this.syncState = {
           lastSyncAt: data.syncState.lastSyncAt || null,
@@ -150,7 +172,7 @@ class Store {
         };
       }
 
-      log('STORE', `État chargé : ${this.alerts.length} alertes, ${this.events.length} événements, ${this.meshMessages.length} messages mesh`);
+      log('STORE', `État chargé : ${this.alerts.length} alertes, ${this.events.length} événements, ${this.bugReports.length} rapports de bug, ${this.meshMessages.length} messages mesh`);
     } catch (err) {
       log('STORE', `⚠ Erreur chargement : ${err.message} → fallback état vide`);
       try { this._saveToDiskSync(); } catch (_) {}
@@ -197,7 +219,8 @@ class Store {
       alerts: this.alerts.map(a => ({ ...a, votes: a.votes ? [...a.votes] : [] })),
       events: this.events,
       panicPings: this.panicPings,
-      bugReports: this.bugReports.slice(-200),
+      bugReports: this.bugReports.slice(-MAX_BUG_REPORTS),
+      auditLog: this.auditLog.slice(-MAX_AUDIT_ENTRIES),
       meshMessages: this.meshMessages.slice(-1000),
       meshSeq: this.meshSeq,
       bannedUsers: [...this.bannedUsers],
@@ -800,7 +823,9 @@ class Store {
       receivedAt: new Date().toISOString(),
     };
     this.bugReports.push(entry);
-    if (this.bugReports.length > 1000) this.bugReports = this.bugReports.slice(-1000);
+    if (this.bugReports.length > MAX_BUG_REPORTS) {
+      this.bugReports = this.bugReports.slice(-MAX_BUG_REPORTS);
+    }
     this._scheduleSave();
     log('STORE', `Bug report #${entry.id} enregistré`);
     return entry;
@@ -814,7 +839,111 @@ class Store {
 
   getBugReportById(id) { return this.bugReports.find(r => r.id === id) || null; }
 
-  exportAll() { return { alerts: this.alerts.map(a => ({ ...a, votes: a.votes ? [...a.votes] : [] })), events: this.events, tombstones: this.tombstones, exportedAt: new Date().toISOString() }; }
+  /// Supprime un rapport de bug (admin). Retourne `true` s'il existait.
+  removeBugReport(id) {
+    const idx = this.bugReports.findIndex(r => r.id === id);
+    if (idx === -1) return false;
+    const [removed] = this.bugReports.splice(idx, 1);
+    this._scheduleSave();
+    log('STORE', `Bug report #${removed.id} supprimé`);
+    return true;
+  }
+
+  /// Supprime TOUS les rapports de bug (admin). Retourne le nombre supprimé.
+  clearBugReports() {
+    const count = this.bugReports.length;
+    this.bugReports = [];
+    if (count > 0) {
+      this._scheduleSave();
+      log('STORE', `${count} rapport(s) de bug supprimé(s)`);
+    }
+    return count;
+  }
+
+  countBugReports() { return this.bugReports.length; }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // JOURNAL D'AUDIT (actions d'administration)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// Ajoute une entrée au journal d'audit (persistée comme le reste).
+  addAuditEntry(entry) {
+    const saved = {
+      id: require('uuid').v4(),
+      at: new Date().toISOString(),
+      actor: entry.actor || { username: 'inconnu', role: 'inconnu' },
+      action: entry.action || `${entry.method || ''} ${entry.route || ''}`.trim(),
+      route: entry.route || null,
+      method: entry.method || null,
+      path: entry.path || null,
+      status: entry.status != null ? entry.status : null,
+      outcome: entry.outcome || (Number(entry.status) < 400 ? 'success' : 'failure'),
+      ip: entry.ip || null,
+      durationMs: entry.durationMs != null ? entry.durationMs : null,
+      details: entry.details || null,
+    };
+    this.auditLog.push(saved);
+    if (this.auditLog.length > MAX_AUDIT_ENTRIES) {
+      this.auditLog = this.auditLog.slice(-MAX_AUDIT_ENTRIES);
+    }
+    this._scheduleSave();
+    return saved;
+  }
+
+  /// Consulte le journal d'audit (filtres : acteur, rôle, méthode, statut,
+  /// texte, période). Retourne `{ items (plus récent d'abord), total, ... }`.
+  getAuditLog({
+    limit = 100, offset = 0, actor = null, role = null, method = null,
+    status = null, q = null, since = null, until = null,
+  } = {}) {
+    let items = this.auditLog;
+    if (actor) {
+      const needle = String(actor).toLowerCase();
+      items = items.filter(e => (e.actor && e.actor.username || '').toLowerCase().includes(needle));
+    }
+    if (role) items = items.filter(e => e.actor && e.actor.role === role);
+    if (method) items = items.filter(e => (e.method || '').toUpperCase() === String(method).toUpperCase());
+    if (status) items = items.filter(e => String(e.status) === String(status));
+    if (since) {
+      const t = new Date(since).getTime();
+      if (!Number.isNaN(t)) items = items.filter(e => new Date(e.at).getTime() >= t);
+    }
+    if (until) {
+      const t = new Date(until).getTime();
+      if (!Number.isNaN(t)) items = items.filter(e => new Date(e.at).getTime() <= t);
+    }
+    if (q) {
+      const needle = String(q).toLowerCase();
+      items = items.filter(e => [
+        e.action, e.route, e.path, e.details, e.ip,
+        e.actor && e.actor.username, e.actor && e.actor.role,
+      ].filter(Boolean).join(' ').toLowerCase().includes(needle));
+    }
+    const total = items.length;
+    return {
+      items: items.slice().reverse().slice(offset, offset + limit),
+      total,
+      offset,
+      limit,
+    };
+  }
+
+  countAuditEntries() { return this.auditLog.length; }
+
+  exportAll() {
+    return {
+      alerts: this.alerts.map(a => ({ ...a, votes: a.votes ? [...a.votes] : [] })),
+      events: this.events,
+      tombstones: this.tombstones,
+      // Les rapports de bug suivent la synchro Primary ↔ Backup : un rapport
+      // reçu par le Backup ne doit pas disparaître du dashboard du Primary.
+      // (copies : le dump ne doit pas partager les tableaux du store vivant)
+      bugReports: this.bugReports.slice(),
+      // Le journal d'audit suit la même synchro (traçabilité consolidée).
+      auditLog: this.auditLog.slice(),
+      exportedAt: new Date().toISOString(),
+    };
+  }
 
   importAll(data) {
     if (!data || !data.alerts) return;
@@ -823,6 +952,28 @@ class Store {
     // Réconcilier les suppressions/rejets (tombstones) du partenaire.
     if (Array.isArray(data.tombstones)) {
       for (const t of data.tombstones) { this.applyTombstone(t.id, t.reason); }
+    }
+    // Fusion idempotente des rapports de bug (aucun doublon, aucune perte).
+    if (Array.isArray(data.bugReports)) {
+      for (const report of data.bugReports) {
+        if (!report || !report.id) continue;
+        if (this.bugReports.some(r => r.id === report.id)) continue;
+        this.bugReports.push(report);
+      }
+      if (this.bugReports.length > MAX_BUG_REPORTS) {
+        this.bugReports = this.bugReports.slice(-MAX_BUG_REPORTS);
+      }
+    }
+    // Fusion idempotente du journal d'audit (même règle : par id).
+    if (Array.isArray(data.auditLog)) {
+      for (const entry of data.auditLog) {
+        if (!entry || !entry.id) continue;
+        if (this.auditLog.some(e => e.id === entry.id)) continue;
+        this.auditLog.push(entry);
+      }
+      if (this.auditLog.length > MAX_AUDIT_ENTRIES) {
+        this.auditLog = this.auditLog.slice(-MAX_AUDIT_ENTRIES);
+      }
     }
     this._scheduleSave();
   }

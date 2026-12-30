@@ -71,6 +71,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # `server/package-lock.json` DOIT être versionné (il ne l'était pas :
+      # `.gitignore` l'excluait, ce qui faisait échouer `actions/setup-node`
+      # avec « Some specified paths were not resolved » et `npm ci` ensuite).
+      # Ce garde-fou donne un message explicite si le lockfile disparaît.
+      - name: Vérifier la présence du lockfile (exigé par npm ci + cache)
+        run: |
+          set -euo pipefail
+          if [ ! -f package-lock.json ]; then
+            echo "::error::server/package-lock.json est absent du dépôt. Versionnez-le (git add server/package-lock.json) : npm ci et le cache actions/setup-node l'exigent."
+            exit 1
+          fi
+          echo "✓ server/package-lock.json présent ($(wc -c < package-lock.json) octets)"
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:

@@ -23,7 +23,13 @@ crash_report.*
 
 # Dépendances Node.js
 node_modules/
-package-lock.json
+# ⚠️ Les fichiers `package-lock.json` des paquets versionnés (`server/`,
+# `mcp-server/`) sont VOLONTAIREMENT SUIVIS — ne pas les ré-ignorer ici :
+#   - `npm ci` (CI) exige un lockfile présent ;
+#   - `actions/setup-node` (cache: npm) exige `cache-dependency-path` ;
+#   - Dependabot npm met à jour package.json ET package-lock.json.
+# Les ignorer globalement faisait échouer le job « Tests serveur Node.js »
+# (« Some specified paths were not resolved, unable to cache dependencies »).
 
 # ==========================================
 # SECRETS & DONNÉES D'EXÉCUTION — NE PAS VERSIONNER

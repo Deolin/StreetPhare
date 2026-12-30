@@ -1312,13 +1312,25 @@ router.post('/bug-report', (req, res) => {
   if (saved.appVersion !== 'unknown') console.log(`[${ts}] - [BUG] App version: ${saved.appVersion}`);
   if (saved.extraLogs) console.log(`[${ts}] - [BUG] Extra logs: ${saved.extraLogs.substring(0, 500)}`);
 
+  // Notification temps réel du dashboard admin (rechargement de la liste).
+  broadcast('bug_report_new', {
+    report: {
+      id: saved.id,
+      type: saved.type,
+      title: saved.title,
+      platform: saved.platform,
+      appVersion: saved.appVersion,
+      receivedAt: saved.receivedAt,
+    },
+  });
+
   res.status(201).json({ success: true, id: saved.id, receivedAt: saved.receivedAt });
 });
 
 /// GET /api/bug-reports — ADMIN : liste des rapports de bug.
-/// Query: ?limit=50&offset=0
+/// Query: ?limit=50&offset=0  → { items, total, offset, limit }
 router.get('/bug-reports', authenticateToken, requireRole(['admin', 'superadmin']), (req, res) => {
-  const limit = parseInt(req.query.limit, 10) || 50;
+  const limit = Math.min(parseInt(req.query.limit, 10) || 50, 500);
   const offset = parseInt(req.query.offset, 10) || 0;
   const result = store.getBugReports({ limit, offset });
   res.json(result);
@@ -1329,6 +1341,25 @@ router.get('/bug-reports/:id', authenticateToken, requireRole(['admin', 'superad
   const report = store.getBugReportById(req.params.id);
   if (!report) return res.status(404).json({ error: 'Rapport non trouvé' });
   res.json(report);
+});
+
+/// DELETE /api/bug-reports/:id — ADMIN : supprime un rapport de bug.
+router.delete('/bug-reports/:id', authenticateToken, requireRole(['admin', 'superadmin']), (req, res) => {
+  const deleted = store.removeBugReport(req.params.id);
+  if (!deleted) return res.status(404).json({ error: 'Rapport non trouvé' });
+  broadcast('bug_reports_changed', { deletedId: req.params.id, total: store.countBugReports() });
+  res.json({ success: true, deleted: req.params.id, total: store.countBugReports() });
+});
+
+/// DELETE /api/bug-reports — ADMIN : supprime TOUS les rapports de bug.
+/// Query: ?confirm=1 (garde-fou contre un appel accidentel).
+router.delete('/bug-reports', authenticateToken, requireRole(['admin', 'superadmin']), (req, res) => {
+  if (req.query.confirm !== '1' && req.query.confirm !== 'true') {
+    return res.status(400).json({ error: 'Confirmation requise : DELETE /api/bug-reports?confirm=1' });
+  }
+  const removed = store.clearBugReports();
+  broadcast('bug_reports_changed', { total: 0, removed });
+  res.json({ success: true, removed, total: 0 });
 });
 
 // ═══════════════════════════════════════════════════════════════════════

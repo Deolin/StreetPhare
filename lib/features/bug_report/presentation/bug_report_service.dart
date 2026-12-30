@@ -135,6 +135,27 @@ class BugReportService {
   static const int _kMaxAttemptsBeforeAbandon = 8;
   static const Duration _kMaxRateLimitBackoff = Duration(minutes: 15);
 
+  /// Délai avant de réessayer un rapport qui a déjà échoué
+  /// [_kMaxAttemptsBeforeAbandon] fois. Le rapport n'est **jamais supprimé** :
+  /// il reste dans la file locale (persistance) et redevient éligible après
+  /// ce délai, jusqu'à ce que le serveur l'accepte.
+  static const Duration _kAbandonedRetryDelay = Duration(hours: 6);
+
+  /// Indique si un rapport peut être (re)tenté maintenant.
+  ///
+  /// En dessous de [_kMaxAttemptsBeforeAbandon] tentatives : oui.
+  /// Au-delà : uniquement si le dernier essai date de plus de
+  /// [_kAbandonedRetryDelay] (aucune suppression, seulement un ralentissement).
+  bool _isRetryDue(BugReportEntry entry) {
+    if (entry.attempts < _kMaxAttemptsBeforeAbandon) return true;
+    final last = entry.lastAttemptAt;
+    if (last == null) return true;
+    final when = DateTime.tryParse(last);
+    if (when == null) return true;
+    return DateTime.now().toUtc().difference(when.toUtc()) >=
+        _kAbandonedRetryDelay;
+  }
+
   /// Démarre le service de bug report.
   ///
   /// - Initialise la file d'attente locale.
@@ -159,8 +180,10 @@ class BugReportService {
     // Flush périodique toutes les 5 minutes.
     _flushTimer = Timer.periodic(_kFlushInterval, (_) => _flushQueue());
 
-    // Nettoyage des rapports abandonnés (> 8 tentatives).
-    await _db.purgeAbandoned(maxAttempts: _kMaxAttemptsBeforeAbandon);
+    // ⚠️ Aucune purge des rapports « abandonnés » : un rapport de bug n'est
+    // JAMAIS supprimé localement sans avoir été reçu par le serveur (HTTP 2xx).
+    // Au-delà de `_kMaxAttemptsBeforeAbandon` échecs, il reste dans la file et
+    // n'est réessayé qu'après `_kAbandonedRetryDelay` (cf. `_isRetryDue`).
   }
 
   /// Arrête proprement le service.
@@ -290,6 +313,16 @@ class BugReportService {
       bool anySuccess = false;
 
       for (final entry in pending) {
+        // Rapport en échec répété : conservé localement (jamais supprimé), il
+        // n'est réessayé qu'après `_kAbandonedRetryDelay`.
+        if (!_isRetryDue(entry)) {
+          if (kDebugMode) {
+            debugPrint('[BugReport] ⏳ Rapport "${entry.title}" en attente '
+                '(${entry.attempts} échecs) — nouvel essai différé');
+          }
+          continue;
+        }
+
         // Double-check après chaque envoi : le 429 peut arriver en cours de flush.
         if (_isRateLimited()) {
           if (kDebugMode) {
@@ -353,11 +386,9 @@ class BugReportService {
         }
       }
 
-      // Nettoie les rapports abandonnés (> 8 tentatives).
-      if (anySuccess ||
-          pending.any((e) => e.attempts >= _kMaxAttemptsBeforeAbandon)) {
-        await _db.purgeAbandoned(maxAttempts: _kMaxAttemptsBeforeAbandon);
-      }
+      // ⚠️ Pas de purge : un rapport n'est retiré de la file locale que s'il a
+      // été reçu par le serveur (cf. `_db.remove(entry.id)` en cas de 2xx). Un
+      // rapport qui échoue reste donc PERSISTANT, même après plusieurs échecs.
 
       // Ajuste le backoff exponentiel du flush périodique.
       if (anySuccess) {

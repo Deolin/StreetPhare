@@ -46,11 +46,13 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../core/models/alert_model.dart';
 import '../core/network/peer_counter_service.dart';
 import '../database/alert_ttl_policy.dart';
 import '../database/hive_alert_database.dart';
+import '../features/geofencing/presentation/geofencing_service.dart';
 import 'mesh_outbox.dart';
 
 /// Représente un pair (autre appareil) découvert sur le maillage.
@@ -523,11 +525,56 @@ class P2PMeshService {
     scheduleMicrotask(_processQueue);
   }
 
+  /// Injecte dans le [GeofencingService] une position GPS simulée par le
+  /// dashboard d'administration (onglet Simulation → « GPS virtuel »).
+  ///
+  /// **Debug uniquement** : sans effet en release (garde `kDebugMode`), afin
+  /// qu'aucune position fictive ne puisse être injectée en production.
+  void _applySimulatedGps(Map<String, dynamic> json) {
+    if (!kDebugMode) return;
+    final lat = (json['lat'] as num).toDouble();
+    final lng = (json['lng'] as num).toDouble();
+    GeofencingService.instance.injectPosition(
+      Position(
+        latitude: lat,
+        longitude: lng,
+        timestamp: DateTime.now().toUtc(),
+        accuracy: (json['accuracy'] as num?)?.toDouble() ?? 8,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: (json['heading'] as num?)?.toDouble() ?? 0,
+        headingAccuracy: 0,
+        speed: (json['speedMps'] as num?)?.toDouble() ?? 0,
+        speedAccuracy: 0,
+      ),
+    );
+    debugPrint(
+      '[P2PMeshService] 🛰 GPS simulé (dashboard admin) → '
+      '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+    );
+  }
+
   /// Traitement effectif d'un message entrant, exécuté dans un microtask.
   void _processIncomingMessage(String raw, String source) {
     try {
       final json = jsonDecode(raw);
       if (json is! Map<String, dynamic>) return;
+
+      // ── GPS virtuel du dashboard admin (mode debug uniquement) ─────────
+      // L'onglet « Simulation → GPS virtuel » de `/admin` diffuse la position
+      // d'un appareil fictif sur le WebSocket mesh (`kind: 'sim_gps'`). En
+      // debug, on l'injecte dans le GeofencingService : l'application se
+      // comporte exactement comme si l'utilisateur se déplaçait réellement
+      // (géorepérage, validations de proximité, zones sûres…) — sans avoir à
+      // parcourir le pays pour tester. En release, `kDebugMode` est faux :
+      // aucune position fictive ne peut être injectée.
+      if (kDebugMode &&
+          json['kind'] == 'sim_gps' &&
+          json['lat'] is num &&
+          json['lng'] is num) {
+        _applySimulatedGps(json);
+        return;
+      }
 
       // Cas ACK : acquittement applicatif d'un message fiable délivré.
       // L'identifiant `mid` permet de retirer l'entrée correspondante de

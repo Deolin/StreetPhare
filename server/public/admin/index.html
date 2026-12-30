@@ -58,6 +58,21 @@
     .pt-actions button { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
     .pt-actions button.danger { background: #da3633; border-color: #da3633; }
     .pt-actions button.ok { background: #238636; border-color: #238636; }
+    /* ── Simulation : grilles de boutons, GPS virtuel, journal ── */
+    .sim-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+    .sim-grid button { flex: 0 0 auto; }
+    .hint { font-size: 10px; color: #8b949e; line-height: 1.5; margin-top: 4px; }
+    .card button.ok { background: #1f6feb; }
+    .card button.ok:hover { background: #388bfd; }
+    .card button.ghost { background: #21262d; border: 1px solid #30363d; }
+    .card input[type="range"] { padding: 0; height: 18px; }
+    .card input[type="checkbox"] { width: auto; margin: 0; }
+    .gps-readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 11px; margin-top: 8px; }
+    .gps-readout span { color: #8b949e; }
+    .gps-dot { font-size: 18px; line-height: 18px; text-align: center; color: #3fb950; text-shadow: 0 0 4px #000; }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+    .chip { cursor: pointer; font-size: 11px; padding: 3px 8px; border-radius: 10px; border: 1px solid #30363d; background: #21262d; color: #c9d1d9; }
+    .chip.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
   </style>
 </head>
 <body>
@@ -89,6 +104,7 @@
       <button class="tab" id="tab-btn-console" onclick="switchTab('console')">⌨️ Console</button>
       <button class="tab" id="tab-btn-simulation" onclick="switchTab('simulation')">🧪 Simulation</button>
       <button class="tab" id="tab-btn-bugs" onclick="switchTab('bugs')">🐞 Bugs</button>
+      <button class="tab" id="tab-btn-audit" onclick="switchTab('audit')" style="display:none" title="Journal d'audit — réservé au superadmin">📜 Audit</button>
     </div>
 
     <!-- ── SURVEILLANCE ── -->
@@ -264,46 +280,114 @@
 
     <!-- ── SIMULATION ── -->
     <div id="tab-simulation" class="tab-content" style="display:none">
+
       <div class="card">
-        <h3>🖱 Générateur "Point &amp; Click"</h3>
-        <label>Type d'entité (puis cliquez sur la carte)</label>
-        <select id="sim-entity-type" onchange="onSimTypeChange(this.value)"></select>
-        <div id="sim-mode-indicator" style="font-size:11px;color:#8b949e;margin-top:4px">Mode : inactif — choisissez un type puis cliquez sur la carte.</div>
+        <h3>🚀 Démarrage rapide — scénarios 1 clic</h3>
+        <div class="sim-grid" id="scenario-buttons"></div>
+        <div class="hint">Injecte un scénario complet (alertes + PANIC + bots) autour du centre de la carte.</div>
+      </div>
+
+      <!-- ── GPS virtuel : déplacement simulé d'un appareil ── -->
+      <div class="card" id="gps-card">
+        <h3>🛰 GPS virtuel — déplacement simulé</h3>
+        <div class="hint">
+          Un appareil virtuel se déplace le long d'un trajet à la vitesse choisie.
+          Sa position est diffusée à la carte <b>et</b> aux applications en mode debug :
+          le géorepérage, les validations de proximité et les missions se déclenchent
+          comme si vous marchiez — sans quitter votre chaise.
+        </div>
+        <div class="sim-grid" style="margin-top:6px">
+          <button class="ghost" id="gps-btn-track" onclick="gpsTogglePick('track')">📍 Tracer au clic</button>
+          <button class="ghost" id="gps-btn-route" onclick="gpsTogglePick('route')">🛣 Itinéraire A→B</button>
+          <button class="ghost" onclick="gpsClearRoute()">🗑 Effacer le trajet</button>
+        </div>
+        <label>Profil de l'itinéraire routier</label>
+        <select id="gps-profile">
+          <option value="foot">🚶 Piéton</option>
+          <option value="car">🚗 Voiture</option>
+        </select>
+        <div id="gps-mode-indicator" class="hint">Trajet : aucun — cliquez « Tracer au clic » pour ajouter des points.</div>
+
+        <label style="margin-top:8px">Vitesse : <span id="gps-speed-label">5 km/h</span></label>
+        <input id="gps-speed" type="range" min="1" max="130" step="1" value="5" oninput="gpsSpeedInput(this.value)">
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px">
+          <input id="gps-loop" type="checkbox" onchange="gpsSetLoop(this.checked)"> Lecture en boucle
+        </label>
+
+        <div class="sim-grid" style="margin-top:6px">
+          <button class="ok" onclick="gpsPlay()">▶ Lire</button>
+          <button onclick="gpsPause()">⏸ Pause</button>
+          <button class="danger" onclick="gpsStop()">⏹ Stop</button>
+          <button class="small ghost" onclick="gpsStep(5)">⏭ +5 s</button>
+          <button class="small ghost" onclick="gpsStep(30)">⏭ +30 s</button>
+          <button class="small ghost" onclick="gpsTeleportToCenter()">🚀 Téléporter au centre</button>
+        </div>
+
+        <div id="gps-readout" class="gps-readout">—</div>
+
+        <div class="hint" style="margin-top:8px">Journal du trajet (zones traversées, boucles, arrivée…) :</div>
+        <div id="gps-events" class="list" style="max-height:110px"></div>
+      </div>
+
+      <!-- ── Générateur point & click ── -->
+      <div class="card">
+        <h3>🖱 Générateur « Point &amp; Click »</h3>
+        <label>Type d'entité à poser sur la carte</label>
+        <div class="chip-row" id="sim-type-chips"></div>
+        <select id="sim-entity-type" onchange="onSimTypeChange(this.value)" style="display:none"></select>
+        <label>Rayon des zones créées (m)</label>
+        <input id="sim-zone-radius" type="number" value="120" min="10" max="2000" step="10">
+        <div id="sim-mode-indicator" class="hint">Mode : inactif — choisissez un type puis cliquez sur la carte.</div>
       </div>
 
       <div class="card">
-        <h3>⚡ Injecteur de scénarios (Batch)</h3>
-        <div id="scenario-buttons"></div>
-      </div>
-
-      <div class="card">
-        <h3>🤖 Bots &amp; Déplacements</h3>
+        <h3>🤖 Bots &amp; déplacements aléatoires</h3>
         <label>Nombre de bots</label>
         <input id="sim-bot-count" type="number" value="5" min="1" max="100">
-        <button onclick="simBots('start')">▶ Démarrer</button>
-        <button class="danger" onclick="simBots('stop')">■ Arrêter</button>
+        <div class="sim-grid">
+          <button onclick="simBots('start')">▶ Démarrer</button>
+          <button class="danger" onclick="simBots('stop')">■ Arrêter</button>
+        </div>
+        <div class="hint">Bots = utilisateurs virtuels qui errent autour du centre (positions diffusées en direct).</div>
       </div>
 
       <div class="card">
-        <h3>🗳 Simulation du consensus</h3>
-        <button onclick="autoVoteAll()">Vote auto (consensus +3)</button>
-        <label>Ou ciblé :</label>
+        <h3>🗳 Simulation du consensus (votes)</h3>
+        <div class="sim-grid">
+          <button class="ghost" onclick="autoVoteAll()">Vote auto sur toutes les alertes SIM (+3)</button>
+        </div>
+        <label style="margin-top:6px">Ou ciblé sur une alerte (cliquez une alerte dans la liste pour remplir l'ID)</label>
         <input id="sim-vote-id" placeholder="alertId (cliquez une alerte pour remplir)">
-        <input id="sim-vote-up" type="number" value="3" title="upvotes">
-        <input id="sim-vote-down" type="number" value="0" title="downvotes">
-        <button onclick="simVotes()">Simuler votes</button>
+        <div class="sim-grid">
+          <input id="sim-vote-up" type="number" value="3" title="upvotes" style="flex:1;min-width:70px">
+          <input id="sim-vote-down" type="number" value="0" title="downvotes" style="flex:1;min-width:70px">
+          <button onclick="simVotes()">Simuler votes</button>
+        </div>
       </div>
 
       <div class="card">
         <h3>💬 Injecteur tchat P2P</h3>
-        <input id="sim-chat-count" type="number" value="10" min="1" max="200">
-        <button onclick="simChat()">Injecter messages</button>
+        <div class="sim-grid">
+          <input id="sim-chat-count" type="number" value="10" min="1" max="200" style="flex:1;min-width:80px">
+          <button onclick="simChat()">Injecter messages</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>🧾 Journal des actions</h3>
+        <div id="sim-log" class="list" style="max-height:150px"></div>
+        <div class="sim-grid" style="margin-top:6px">
+          <button class="small ghost" onclick="simLogClear()">Effacer le journal</button>
+        </div>
       </div>
 
       <div class="card">
         <h3>🧹 Nettoyage &amp; sécurité</h3>
         <button class="danger" onclick="simPurge()">🧹 Purger la simulation</button>
-        <div style="font-size:10px;color:#8b949e;margin-top:4px">Supprime toutes les entités fictives sans toucher aux données réelles.</div>
+        <div class="hint">
+          Supprime toutes les entités fictives (alertes, zones, events, messages, medics,
+          <b>trajet GPS virtuel</b>) sans toucher aux données réelles.
+        </div>
       </div>
 
       <div class="card">
@@ -327,14 +411,76 @@
     <!-- ── BUG REPORTS ── -->
     <div id="tab-bugs" class="tab-content" style="display:none">
       <div class="card">
-        <h3>🐞 Rapports de bug</h3>
-        <button onclick="loadBugReports()">🔄 Actualiser</button>
+        <h3>🐞 Rapports de bug <span id="bugs-count" class="meta" style="font-weight:normal"></span></h3>
+        <div class="sim-grid">
+          <button onclick="loadBugReports()">🔄 Actualiser</button>
+          <button class="danger" onclick="deleteAllBugReports()">🧹 Tout supprimer</button>
+        </div>
+        <input id="bugs-filter" placeholder="Filtrer (type, titre, message, version, plateforme…)" oninput="renderBugReports()" style="margin-top:6px">
         <div class="list" id="bugs-list" style="max-height:420px;overflow-y:auto">Chargement…</div>
+        <div class="hint">
+          Les rapports sont <b>persistés</b> sur le serveur (<code>store.json</code>) et
+          synchronisés Primary ↔ Backup : ils survivent aux redémarrages.
+          Cliquez un rapport pour voir son détail, 🗑 pour le supprimer.
+        </div>
       </div>
       <div class="card" id="bug-detail-card" style="display:none">
         <h3>🔍 Détail</h3>
-        <button onclick="closeBugDetail()">✕ Fermer</button>
+        <div class="sim-grid" style="margin-bottom:6px">
+          <button onclick="closeBugDetail()">✕ Fermer</button>
+          <button class="danger" onclick="deleteSelectedBugReport()">🗑 Supprimer ce rapport</button>
+        </div>
         <pre id="bug-detail" style="font-size:11px;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow-y:auto"></pre>
+      </div>
+    </div>
+
+    <!-- ── JOURNAL D'AUDIT (superadmin uniquement) ── -->
+    <div id="tab-audit" class="tab-content" style="display:none">
+      <div class="card">
+        <h3>📜 Journal d'audit <span id="audit-count" class="meta" style="font-weight:normal"></span></h3>
+        <div class="hint">
+          Trace de <b>toutes les modifications</b> effectuées dans l'administration
+          (validations/rejets, bannissements, comptes, configuration, kill switch,
+          événements, rapports de bug, simulation…) avec leur <b>auteur</b>, leur
+          <b>rôle</b>, le résultat et le corps de requête expurgé des secrets.
+        </div>
+        <div class="sim-grid" style="margin-top:6px">
+          <input id="audit-filter-actor" placeholder="Auteur (ex. deolin)" style="flex:1;min-width:110px"
+                 onkeydown="if(event.key==='Enter')loadAuditLog()" onchange="loadAuditLog()">
+          <select id="audit-filter-role" style="flex:1;min-width:110px" onchange="loadAuditLog()">
+            <option value="">Tous les rôles</option>
+            <option value="superadmin">superadmin</option>
+            <option value="admin">admin</option>
+            <option value="moderator">moderator</option>
+            <option value="event_admin">event_admin</option>
+            <option value="scout">scout</option>
+            <option value="anonyme">anonyme</option>
+          </select>
+        </div>
+        <div class="sim-grid">
+          <select id="audit-filter-method" style="flex:1;min-width:90px" onchange="loadAuditLog()">
+            <option value="">Toutes méthodes</option>
+            <option value="POST">POST</option>
+            <option value="PUT">PUT</option>
+            <option value="PATCH">PATCH</option>
+            <option value="DELETE">DELETE</option>
+          </select>
+          <input id="audit-filter-q" placeholder="Recherche (action, route, détails, IP…)" style="flex:2;min-width:140px"
+                 onkeydown="if(event.key==='Enter')loadAuditLog()" onchange="loadAuditLog()">
+        </div>
+        <div class="sim-grid">
+          <button onclick="loadAuditLog()">🔄 Actualiser</button>
+          <button class="ghost" onclick="auditResetFilters()">✖ Réinitialiser les filtres</button>
+          <button class="ghost" onclick="auditExport()">⬇ Exporter (JSON)</button>
+        </div>
+        <div class="list" id="audit-list" style="max-height:420px;overflow-y:auto;margin-top:6px">Chargement…</div>
+      </div>
+      <div class="card" id="audit-detail-card" style="display:none">
+        <h3>🔍 Détail de l'entrée</h3>
+        <div class="sim-grid" style="margin-bottom:6px">
+          <button onclick="document.getElementById('audit-detail-card').style.display='none'">✕ Fermer</button>
+        </div>
+        <pre id="audit-detail" style="font-size:11px;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow-y:auto"></pre>
       </div>
     </div>
   </div>
@@ -412,6 +558,12 @@
     function renderUserInfo() {
       const el = document.getElementById('user-info');
       const btn = document.getElementById('logout-btn');
+      // Onglet « 📜 Audit » : réservé au superadmin (le serveur renvoie 403
+      // pour l'Admin Global ; l'onglet est masqué pour tous les autres rôles).
+      const auditBtn = document.getElementById('tab-btn-audit');
+      if (auditBtn) {
+        auditBtn.style.display = (adminToken && currentRole === 'superadmin') ? '' : 'none';
+      }
       if (!el || !btn) return;
       if (adminToken) {
         el.style.display = '';
@@ -632,6 +784,13 @@
           if (d.text) notify('💬 ' + d.text);
         } else if (d.type === 'simulation_changed') {
           refreshSnapshot(); loadZones();
+        } else if (d.type === 'sim_gps_update') {
+          gpsApplyState(d);
+        } else if (d.type === 'sim_gps_event') {
+          if (d.event) {
+            gpsState.events = (gpsState.events || []).concat([d.event]).slice(-120);
+            gpsRenderEvents();
+          }
         } else if (d.type === 'panic') {
           notify('🚨 PANIC ' + (d.collective ? 'collectif' : 'individuel') + ' (' + d.count + ' ping)');
         } else if (d.type === 'streetmedic_request') {
@@ -648,6 +807,17 @@
           const em = d.mission || {};
           notify('🚨 URGENCE 112 — victime non soignable (' +
             Number(em.injuredLat).toFixed(4) + ', ' + Number(em.injuredLng).toFixed(4) + ')');
+        } else if (d.type === 'bug_report_new') {
+          notify('🐞 Nouveau rapport de bug' + (d.report && d.report.title ? ' — ' + d.report.title : ''));
+          loadBugReports();
+        } else if (d.type === 'audit_log') {
+          // Nouvelle action d'administration : rafraîchit l'onglet si affiché.
+          const auditTab = document.getElementById('tab-audit');
+          if (currentRole === 'superadmin' && auditTab && auditTab.style.display !== 'none') {
+            loadAuditLog();
+          }
+        } else if (d.type === 'bug_reports_changed') {
+          loadBugReports();
         } else if (d.type === 'metrics') {
           updateLoadChart(d);
         }
@@ -681,12 +851,15 @@
 
     /* ── ONGLETS ─────────────────────────────────────────────────────── */
     function switchTab(name) {
-      ['surveillance', 'edition', 'controle', 'console', 'simulation', 'bugs'].forEach(t => {
-        document.getElementById('tab-' + t).style.display = (t === name) ? 'flex' : 'none';
-        document.getElementById('tab-btn-' + t).classList.toggle('active', t === name);
+      ['surveillance', 'edition', 'controle', 'console', 'simulation', 'bugs', 'audit'].forEach(t => {
+        const tabEl = document.getElementById('tab-' + t);
+        if (tabEl) tabEl.style.display = (t === name) ? 'flex' : 'none';
+        const btnEl = document.getElementById('tab-btn-' + t);
+        if (btnEl) btnEl.classList.toggle('active', t === name);
       });
-      if (name === 'simulation') loadSimTypes();
+      if (name === 'simulation') { loadSimTypes(); gpsLoad(); }
       if (name === 'bugs') loadBugReports();
+      if (name === 'audit') loadAuditLog();
       // En mode édition d'événement, on masque les points des autres événements
       // (couche de surveillance) pour ne voir que ceux de l'événement sélectionné.
       editionTabActive = (name === 'edition');
@@ -1277,45 +1450,71 @@
       document.getElementById('sim-vote-id').value = '';
       document.querySelectorAll('#alerts-list .item.selected').forEach(el => el.classList.remove('selected'));
     }
+    let simTypesCache = null;
     async function loadSimTypes() {
       try {
         const r = await fetch('/api/admin/simulation/entity-types', { headers: { 'Authorization': `Bearer ${adminToken}` } });
         if (!r.ok) return;
         const d = await r.json();
+        simTypesCache = d;
         const sel = document.getElementById('sim-entity-type');
         if (sel.options.length <= 1) {
           sel.innerHTML = '<option value="">— Choisir un type —</option>' +
             d.types.map(t => `<option value="${t.id}">${t.label}</option>`).join('');
+        }
+        // Chips cliquables (accès direct sans menu déroulant).
+        const chips = document.getElementById('sim-type-chips');
+        if (chips) {
+          chips.innerHTML = d.types.map(t =>
+            `<span class="chip${simMode === t.id ? ' active' : ''}" data-sim-type="${t.id}" onclick="onSimTypeChange('${t.id}')">${escapeHtml(t.label)}</span>`
+          ).join('');
         }
         document.getElementById('scenario-buttons').innerHTML =
           Object.entries(d.scenarios).map(([k, v]) => `<button onclick="injectScenario('${k}')" title="${escapeHtml(v.description)}">${escapeHtml(v.label)}</button>`).join('');
       } catch (_) {}
     }
     function onSimTypeChange(value) {
+      // Un clic sur la puce déjà active désactive le mode.
+      if (value && simMode === value) value = '';
       simMode = value || null;
+      const sel = document.getElementById('sim-entity-type');
+      if (sel && sel.value !== (simMode || '')) sel.value = simMode || '';
+      document.querySelectorAll('#sim-type-chips .chip').forEach(c => {
+        c.classList.toggle('active', c.getAttribute('data-sim-type') === simMode);
+      });
       const ind = document.getElementById('sim-mode-indicator');
       if (simMode) {
         map.getContainer().style.cursor = 'crosshair';
-        ind.textContent = '🎯 Mode actif : ' + value + ' — cliquez sur la carte (Échap pour désactiver).';
+        const t = ((simTypesCache && simTypesCache.types) || []).find(x => x.id === simMode);
+        ind.textContent = '🎯 Mode actif : ' + (t ? t.label : simMode) + ' — cliquez sur la carte (Échap pour désactiver).';
       } else {
-        map.getContainer().style.cursor = '';
+        if (!gpsPickMode) map.getContainer().style.cursor = '';
         ind.textContent = 'Mode : inactif — choisissez un type puis cliquez sur la carte.';
       }
     }
     async function generateAt(typeId, lat, lng) {
       let endpoint = '/api/admin/simulation/alert', body = { type: typeId, lat, lng };
       if (typeId === 'panic' || typeId === 'panic_collective') { endpoint = '/api/admin/simulation/panic'; body = { lat, lng, collective: typeId === 'panic_collective' }; }
-      else if (typeId === 'safe_zone' || typeId === 'zone') { endpoint = '/api/admin/simulation/zone'; body = { lat, lng, type: typeId === 'safe_zone' ? 'safe' : 'custom', name: typeId === 'safe_zone' ? 'Safe Zone SIM' : 'Zone SIM', radiusMeters: 120 }; }
+      else if (typeId === 'safe_zone' || typeId === 'zone') {
+        const radius = parseInt((document.getElementById('sim-zone-radius') || {}).value, 10) || 120;
+        endpoint = '/api/admin/simulation/zone';
+        body = { lat, lng, type: typeId === 'safe_zone' ? 'safe' : 'custom', name: typeId === 'safe_zone' ? 'Safe Zone SIM' : 'Zone SIM', radiusMeters: radius };
+      }
       else if (typeId === 'waypoint') { endpoint = '/api/admin/simulation/waypoint'; body = { lat, lng, name: 'Point SIM' }; }
       else if (typeId === 'streetmedic') { endpoint = '/api/admin/simulation/streetmedics'; body = { lat, lng, sharing: true }; }
-      try { await fetch(endpoint, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) }); } catch (_) {}
+      try {
+        await fetch(endpoint, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) });
+        simLog('🎯', `Généré : ${typeId} en ${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`);
+      } catch (_) {}
     }
     async function injectScenario(name) {
       await fetch('/api/admin/simulation/scenario', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ name }) });
+      simLog('⚡', 'Scénario injecté : ' + name);
     }
     async function simBots(action) {
       const count = parseInt(document.getElementById('sim-bot-count').value, 10) || 5;
       await fetch('/api/admin/simulation/bots', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ action, count }) });
+      simLog('🤖', action === 'stop' ? 'Bots arrêtés' : `${count} bot(s) démarrés`);
     }
     async function simVotes() {
       const alertId = document.getElementById('sim-vote-id').value.trim();
@@ -1323,19 +1522,333 @@
       const upvotes = parseInt(document.getElementById('sim-vote-up').value, 10) || 0;
       const downvotes = parseInt(document.getElementById('sim-vote-down').value, 10) || 0;
       await fetch('/api/admin/simulation/votes', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ alertId, upvotes, downvotes }) });
+      simLog('🗳', `Votes simulés sur ${alertId.slice(0, 8)}… (+${upvotes}/-${downvotes})`);
     }
     async function autoVoteAll() {
-      await fetch('/api/admin/simulation/auto-vote', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ upvotesPerAlert: 3 }) });
+      const r = await fetch('/api/admin/simulation/auto-vote', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ upvotesPerAlert: 3 }) });
+      const d = await r.json().catch(() => ({}));
+      simLog('🗳', `Vote auto : ${d.total ?? 0} vote(s) sur ${d.touched ?? 0} alerte(s)`);
     }
     async function simChat() {
       const count = parseInt(document.getElementById('sim-chat-count').value, 10) || 10;
       await fetch('/api/admin/simulation/chat', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ count }) });
+      simLog('💬', `${count} message(s) de tchat injecté(s)`);
     }
     async function simPurge() {
       const r = await fetch('/api/admin/simulation/purge', { method: 'POST', headers: authHeaders() });
       const d = await r.json().catch(() => ({}));
       notify('🧹 Simulation purgée : ' + JSON.stringify(d.removed || {}));
+      simLog('🧹', 'Simulation purgée (entités + GPS virtuel)');
+      gpsState = gpsEmptyState();
+      gpsRenderAll();
+      clearSelection();
       refreshSnapshot(); loadZones();
+    }
+
+    /* ── JOURNAL DES ACTIONS DE SIMULATION ──────────────────────────── */
+    const simLogEntries = [];
+    function simLog(icon, msg) {
+      simLogEntries.push({ at: new Date().toISOString(), icon, msg });
+      if (simLogEntries.length > 80) simLogEntries.shift();
+      simLogRender();
+    }
+    function simLogClear() { simLogEntries.length = 0; simLogRender(); }
+    function simLogRender() {
+      const el = document.getElementById('sim-log');
+      if (!el) return;
+      el.innerHTML = simLogEntries.length
+        ? simLogEntries.slice().reverse().map(e =>
+            `<div class="item" style="cursor:default"><span class="meta">${new Date(e.at).toLocaleTimeString()}</span> ${escapeHtml(e.icon)} ${escapeHtml(e.msg)}</div>`
+          ).join('')
+        : '<div class="item" style="cursor:default"><span class="meta">Aucune action de simulation pour l\'instant.</span></div>';
+    }
+
+    /* ── GPS VIRTUEL (déplacement simulé d'un appareil) ───────────────── */
+    // L'appareil virtuel est piloté côté serveur (`/api/admin/simulation/gps/*`).
+    // Il se déplace le long d'un trajet à la vitesse choisie et sa position est
+    // diffusée en temps réel (WS admin `sim_gps_update` + WS mesh `sim_gps`).
+    const gpsLayer = L.layerGroup().addTo(map);
+    const gpsRouteMarkers = L.layerGroup().addTo(map);
+    const gpsLayers = { routeLine: null, trailLine: null, marker: null, accuracy: null };
+    let gpsRouteKey = '';
+    let gpsPickMode = null;    // 'track' | 'route' | null
+    let gpsRouteStart = null;  // premier point d'un itinéraire A→B
+    let gpsStartMarker = null;
+    let gpsSpeedTimer = null;
+
+    function gpsEmptyState() {
+      return {
+        route: [], trail: [], events: [], position: null, headingDeg: 0,
+        speedKmh: 5, loop: false, playing: false, finished: false,
+        totalMeters: 0, traveledMeters: 0, remainingMeters: 0, progressPct: 0, etaSeconds: null,
+      };
+    }
+    let gpsState = gpsEmptyState();
+
+    async function gpsFetch(path, body) {
+      try {
+        const r = await fetch('/api/admin/simulation/gps' + path, {
+          method: body ? 'POST' : 'GET',
+          headers: authHeaders(),
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          simLog('⚠', 'GPS : ' + (d.error || ('erreur ' + r.status)));
+          return null;
+        }
+        gpsApplyState(d);
+        return d;
+      } catch (e) {
+        simLog('⚠', 'GPS : erreur réseau');
+        return null;
+      }
+    }
+
+    function gpsApplyState(partial) {
+      if (!partial) return;
+      gpsState = Object.assign({}, gpsState, partial);
+      gpsRenderAll();
+    }
+
+    function gpsRenderAll() {
+      gpsRenderReadout();
+      gpsRenderEvents();
+      gpsRenderMap();
+    }
+
+    function gpsRenderReadout() {
+      const el = document.getElementById('gps-readout');
+      if (!el) return;
+      const s = gpsState;
+      const pos = s.position ? `${Number(s.position.lat).toFixed(5)}, ${Number(s.position.lng).toFixed(5)}` : '—';
+      const eta = s.etaSeconds != null
+        ? `${Math.floor(s.etaSeconds / 60)}′${String(s.etaSeconds % 60).padStart(2, '0')}″`
+        : '—';
+      const speed = Number(s.speedKmh || 0);
+      el.innerHTML = `
+        <span>Position</span><b>${pos}</b>
+        <span>Cap · vitesse</span><b>${Math.round(s.headingDeg || 0)}° · ${speed} km/h (${(speed / 3.6).toFixed(1)} m/s)</b>
+        <span>Progression</span><b>${s.traveledMeters ?? 0} / ${s.totalMeters ?? 0} m — ${s.progressPct ?? 0} %</b>
+        <span>Restant · ETA</span><b>${s.remainingMeters ?? 0} m · ${eta}</b>
+        <span>État</span><b>${s.playing ? '▶ lecture' : (s.finished ? '🏁 terminé' : '⏸ arrêté')}${s.loop ? ' · boucle' : ''}</b>
+        <span>Trajet</span><b>${(s.route || []).length} point(s)</b>`;
+      const label = document.getElementById('gps-speed-label');
+      if (label) label.textContent = speed + ' km/h';
+      const slider = document.getElementById('gps-speed');
+      if (slider && document.activeElement !== slider) slider.value = Math.min(130, Math.max(1, Math.round(speed)));
+      const loopCb = document.getElementById('gps-loop');
+      if (loopCb) loopCb.checked = !!s.loop;
+    }
+
+    function gpsEventIcon(type) {
+      switch (type) {
+        case 'route': return '🛣';
+        case 'play': return '▶';
+        case 'pause': return '⏸';
+        case 'stop': return '⏹';
+        case 'loop': return '🔁';
+        case 'finished': return '🏁';
+        case 'teleport': return '🚀';
+        case 'zone_enter': return '🟢';
+        case 'zone_exit': return '🔴';
+        default: return '•';
+      }
+    }
+
+    function gpsRenderEvents() {
+      const el = document.getElementById('gps-events');
+      if (!el) return;
+      const evts = (gpsState.events || []).slice(-12).reverse();
+      el.innerHTML = evts.length
+        ? evts.map(e => `<div class="item" style="cursor:default">${gpsEventIcon(e.type)} <b>${escapeHtml(e.type)}</b> <span class="meta">${new Date(e.at).toLocaleTimeString()}</span><br><span class="meta">${escapeHtml(e.message || '')}</span></div>`).join('')
+        : '<div class="item" style="cursor:default"><span class="meta">Aucun événement</span></div>';
+    }
+
+    function gpsIcon(heading) {
+      return L.divIcon({
+        className: '',
+        html: `<div class="gps-dot" style="transform: rotate(${Math.round(heading || 0)}deg)">➤</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11],
+      });
+    }
+
+    function gpsRenderMap() {
+      const s = gpsState;
+      const route = s.route || [];
+      const trail = s.trail || [];
+
+      // ── Trajet (polyligne bleue pointillée) ──
+      if (route.length > 1) {
+        const pts = route.map(p => [Number(p.lat), Number(p.lng)]);
+        if (!gpsLayers.routeLine) {
+          gpsLayers.routeLine = L.polyline(pts, { color: '#1f6feb', weight: 4, opacity: 0.75, dashArray: '8 6' }).addTo(gpsLayer);
+        } else {
+          gpsLayers.routeLine.setLatLngs(pts);
+        }
+      } else if (gpsLayers.routeLine) {
+        gpsLayer.removeLayer(gpsLayers.routeLine);
+        gpsLayers.routeLine = null;
+      }
+
+      // ── Marqueurs départ / arrivée (redessinés seulement si le trajet change) ──
+      const key = JSON.stringify(route);
+      if (key !== gpsRouteKey) {
+        gpsRouteKey = key;
+        gpsRouteMarkers.clearLayers();
+        if (route.length >= 2) {
+          const first = route[0];
+          const last = route[route.length - 1];
+          L.circleMarker([Number(first.lat), Number(first.lng)], { radius: 7, color: '#3fb950', fillOpacity: 0.95 })
+            .bindTooltip('Départ').addTo(gpsRouteMarkers);
+          L.circleMarker([Number(last.lat), Number(last.lng)], { radius: 7, color: '#f85149', fillOpacity: 0.95 })
+            .bindTooltip('Arrivée').addTo(gpsRouteMarkers);
+        }
+      }
+
+      // ── Trace parcourue (vert) ──
+      if (trail.length > 1) {
+        const pts = trail.map(p => [Number(p[0]), Number(p[1])]);
+        if (!gpsLayers.trailLine) {
+          gpsLayers.trailLine = L.polyline(pts, { color: '#3fb950', weight: 3, opacity: 0.9 }).addTo(gpsLayer);
+        } else {
+          gpsLayers.trailLine.setLatLngs(pts);
+        }
+      } else if (gpsLayers.trailLine) {
+        gpsLayer.removeLayer(gpsLayers.trailLine);
+        gpsLayers.trailLine = null;
+      }
+
+      // ── Appareil virtuel (flèche orientée + cercle de précision) ──
+      if (s.position) {
+        const p = [Number(s.position.lat), Number(s.position.lng)];
+        if (!gpsLayers.marker) {
+          gpsLayers.marker = L.marker(p, { icon: gpsIcon(s.headingDeg), zIndexOffset: 1000 }).addTo(gpsLayer);
+          gpsLayers.accuracy = L.circle(p, { radius: 8, color: '#3fb950', weight: 0, fillOpacity: 0.25 }).addTo(gpsLayer);
+        }
+        gpsLayers.marker.setLatLng(p);
+        gpsLayers.marker.setIcon(gpsIcon(s.headingDeg));
+        gpsLayers.accuracy.setLatLng(p);
+        gpsLayers.marker.bindPopup(
+          `<b>🛰 Appareil virtuel</b><br><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small>`
+          + `<br><small>cap ${Math.round(s.headingDeg || 0)}° · ${Number(s.speedKmh || 0)} km/h</small>`
+        );
+        // Cercle rouge si l'appareil est dans une zone de géorepérage.
+        gpsLayers.accuracy.setStyle(
+          (s.zoneInside && s.zoneInside.length)
+            ? { color: '#f85149', fillOpacity: 0.3 }
+            : { color: '#3fb950', fillOpacity: 0.25 }
+        );
+      } else if (gpsLayers.marker) {
+        gpsLayer.removeLayer(gpsLayers.marker);
+        gpsLayers.marker = null;
+        if (gpsLayers.accuracy) { gpsLayer.removeLayer(gpsLayers.accuracy); gpsLayers.accuracy = null; }
+      }
+    }
+
+    /* ── GPS : construction du trajet ─────────────────────────────────── */
+    function gpsTogglePick(mode) {
+      if (gpsPickMode === mode) { gpsSetPickMode(null); return; }
+      gpsSetPickMode(mode);
+    }
+
+    function gpsSetPickMode(mode) {
+      gpsPickMode = mode || null;
+      gpsRouteStart = null;
+      if (gpsStartMarker) { gpsLayer.removeLayer(gpsStartMarker); gpsStartMarker = null; }
+      const ind = document.getElementById('gps-mode-indicator');
+      const btnTrack = document.getElementById('gps-btn-track');
+      const btnRoute = document.getElementById('gps-btn-route');
+      if (btnTrack) btnTrack.classList.toggle('ok', gpsPickMode === 'track');
+      if (btnRoute) btnRoute.classList.toggle('ok', gpsPickMode === 'route');
+      if (gpsPickMode === 'track') {
+        map.getContainer().style.cursor = 'crosshair';
+        ind.textContent = '📍 Tracé : cliquez sur la carte pour ajouter des points (Échap pour terminer).';
+      } else if (gpsPickMode === 'route') {
+        map.getContainer().style.cursor = 'crosshair';
+        ind.textContent = '🛣 Itinéraire : cliquez le DÉPART puis l\'ARRIVÉE (calcul routier serveur, Échap pour annuler).';
+      } else {
+        if (!simMode) map.getContainer().style.cursor = '';
+        const n = (gpsState.route || []).length;
+        ind.textContent = n > 0
+          ? `Trajet : ${n} point(s), ${gpsState.totalMeters} m — « ▶ Lire » pour démarrer.`
+          : 'Trajet : aucun — cliquez « Tracer au clic » pour ajouter des points.';
+      }
+    }
+
+    async function gpsHandleMapClick(lat, lng) {
+      if (gpsPickMode === 'track') {
+        await gpsFetch('/point', { lat, lng });
+        return;
+      }
+      if (gpsPickMode === 'route') {
+        if (!gpsRouteStart) {
+          gpsRouteStart = { lat, lng };
+          gpsStartMarker = L.circleMarker([lat, lng], { radius: 7, color: '#1f6feb', fillOpacity: 0.95 })
+            .bindTooltip('Départ').addTo(gpsLayer);
+          document.getElementById('gps-mode-indicator').textContent =
+            '🛣 Départ posé (' + Number(lat).toFixed(5) + ', ' + Number(lng).toFixed(5) + ') — cliquez maintenant l\'ARRIVÉE.';
+          return;
+        }
+        const from = gpsRouteStart;
+        gpsRouteStart = null;
+        if (gpsStartMarker) { gpsLayer.removeLayer(gpsStartMarker); gpsStartMarker = null; }
+        await gpsComputeRoadRoute(from, { lat, lng });
+      }
+    }
+
+    async function gpsComputeRoadRoute(from, to) {
+      const ind = document.getElementById('gps-mode-indicator');
+      const profile = (document.getElementById('gps-profile') || {}).value || 'foot';
+      ind.textContent = '🛣 Calcul de l\'itinéraire routier…';
+      try {
+        const url = `/api/route?fromLat=${from.lat}&fromLon=${from.lng}&toLat=${to.lat}&toLon=${to.lng}&profile=${profile}`;
+        const r = await fetch(url);
+        const d = await r.json().catch(() => ({}));
+        const route = (d.routes && d.routes[0]) || null;
+        const pts = (route && route.points) || [];
+        if (pts.length < 2) {
+          ind.textContent = '⚠ Aucun itinéraire trouvé ici — tracez le trajet à la main (« 📍 Tracer au clic »).';
+          return;
+        }
+        await gpsFetch('/route', { points: pts });
+        simLog('🛣', `Itinéraire ${profile === 'car' ? 'voiture' : 'piéton'} posé : ${pts.length} points, ${Math.round(route.distanceMeters)} m`);
+        gpsSetPickMode(null);
+        document.getElementById('gps-mode-indicator').textContent =
+          `🛣 Itinéraire prêt : ${pts.length} points, ${Math.round(route.distanceMeters)} m (${Math.round(route.durationSeconds)} s) — « ▶ Lire » pour démarrer.`;
+      } catch (e) {
+        ind.textContent = '⚠ Erreur réseau lors du calcul de l\'itinéraire.';
+      }
+    }
+
+    /* ── GPS : commandes de lecture ───────────────────────────────────── */
+    async function gpsLoad() { await gpsFetch('', null); }
+    async function gpsPlay() {
+      const d = await gpsFetch('/play', {});
+      if (d) simLog('▶', 'Lecture du trajet GPS démarrée');
+    }
+    async function gpsPause() { await gpsFetch('/pause', {}); }
+    async function gpsStop() { await gpsFetch('/stop', {}); }
+    async function gpsStep(seconds) { await gpsFetch('/step', { seconds: Number(seconds) || 5 }); }
+    async function gpsSetLoop(loop) { await gpsFetch('/loop', { loop: !!loop }); }
+    async function gpsClearRoute() {
+      await gpsFetch('/clear', {});
+      gpsSetPickMode(null);
+      gpsRouteKey = '';
+      simLog('🗑', 'Trajet GPS effacé');
+    }
+    function gpsSpeedInput(value) {
+      const v = Number(value) || 5;
+      const label = document.getElementById('gps-speed-label');
+      if (label) label.textContent = v + ' km/h';
+      clearTimeout(gpsSpeedTimer);
+      gpsSpeedTimer = setTimeout(() => { gpsFetch('/speed', { kmh: v }); }, 150);
+    }
+    async function gpsTeleportToCenter() {
+      const c = map.getCenter();
+      await gpsFetch('/teleport', { lat: c.lat, lng: c.lng });
+      simLog('🚀', 'Téléportation de l\'appareil virtuel au centre de la carte');
     }
     function renderBots(bots) {
       botsLayer.clearLayers();
@@ -1353,6 +1866,11 @@
         handleEditorMapClick(e.latlng.lat, e.latlng.lng);
         return;
       }
+      // GPS virtuel : tracé du trajet ou choix départ/arrivée de l'itinéraire.
+      if (gpsPickMode) {
+        gpsHandleMapClick(e.latlng.lat, e.latlng.lng);
+        return;
+      }
       if (!simMode) return;
       generateAt(simMode, e.latlng.lat, e.latlng.lng);
     });
@@ -1366,7 +1884,8 @@
       } else if (e.key === 'v' || e.key === 'V') {
         if (selectedAlertId) validateReport(selectedAlertId);
       } else if (e.key === 'Escape') {
-        if (simMode) { simMode = null; onSimTypeChange(''); document.getElementById('sim-entity-type').value = ''; }
+        if (gpsPickMode) { gpsSetPickMode(null); }
+        else if (simMode) { simMode = null; onSimTypeChange(''); document.getElementById('sim-entity-type').value = ''; }
         else clearSelection();
       } else if (e.key === 'c' || e.key === 'C') {
         if (selectedAlertId) copyText(selectedAlertId);
@@ -1375,6 +1894,10 @@
         if (key) { filters[key] = !filters[key]; toggleLayers(); }
       }
     });
+
+    /* ── SIMULATION : rendu initial (journal + GPS) ──────────────────── */
+    simLogRender();
+    gpsRenderAll();
 
     /* ── GRAPHIQUE DE CHARGE ─────────────────────────────────────────── */
     function updateLoadChart(metrics) {
@@ -1420,40 +1943,239 @@
 
     function escapeHtml(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 
-    /* ── BUG REPORTS ─────────────────────────────────────────────────── */
+    /* ── BUG REPORTS (persistants, consultables et supprimables) ──────── */
+    let bugReportsCache = [];
+    let bugReportsTotal = 0;
+    let selectedBugReportId = null;
+
     function loadBugReports() {
       const list = document.getElementById('bugs-list');
-      list.innerHTML = 'Chargement…';
-      fetch('/api/bug-reports?limit=100', { headers: { 'Authorization': `Bearer ${adminToken}` } })
+      if (list) list.innerHTML = 'Chargement…';
+      fetch('/api/bug-reports?limit=200', { headers: { 'Authorization': `Bearer ${adminToken}` } })
         .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(d => renderBugReports(d.items || []))
-        .catch(e => { list.innerHTML = 'Erreur chargement : ' + escapeHtml(e.message); });
+        .then(d => {
+          bugReportsCache = d.items || [];
+          bugReportsTotal = (d.total != null) ? d.total : bugReportsCache.length;
+          renderBugReports();
+        })
+        .catch(e => { if (list) list.innerHTML = 'Erreur chargement : ' + escapeHtml(e.message); });
     }
-    function renderBugReports(items) {
+
+    function bugReportMatches(b, q) {
+      if (!q) return true;
+      const hay = [b.type, b.title, b.message, b.appVersion, b.platform, b.id]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    }
+
+    function renderBugReports() {
       const list = document.getElementById('bugs-list');
-      if (!items.length) { list.innerHTML = 'Aucun rapport de bug'; return; }
+      if (!list) return;
+      const filterEl = document.getElementById('bugs-filter');
+      const q = (filterEl ? filterEl.value : '').trim().toLowerCase();
+      const items = bugReportsCache.filter(b => bugReportMatches(b, q));
+
+      const count = document.getElementById('bugs-count');
+      if (count) {
+        count.textContent = `— ${items.length} affiché(s) / ${bugReportsTotal} au total`;
+      }
+      if (!items.length) {
+        list.innerHTML = q ? 'Aucun rapport ne correspond au filtre' : 'Aucun rapport de bug';
+        return;
+      }
       list.innerHTML = items.map(b => `
-        <div class="item" onclick="showBugReport('${b.id}')" style="cursor:pointer">
-          <b>${escapeHtml(b.type || 'report')}</b>${b.title ? ' — ' + escapeHtml(b.title) : ''}
-          <span class="meta"> · ${escapeHtml(b.appVersion || '')} · ${escapeHtml(b.platform || '')}</span><br>
-          <span class="meta">${escapeHtml((b.message || '').slice(0, 140))}</span><br>
-          <span class="meta">${escapeHtml(formatDate(b.receivedAt))}</span>
+        <div class="item ${selectedBugReportId === b.id ? 'selected' : ''}" data-bug="${b.id}">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+            <div style="flex:1;cursor:pointer" onclick="showBugReport('${b.id}')">
+              <b>${escapeHtml(b.type || 'report')}</b>${b.title ? ' — ' + escapeHtml(b.title) : ''}
+              <span class="meta"> · ${escapeHtml(b.appVersion || '')} · ${escapeHtml(b.platform || '')}</span><br>
+              <span class="meta">${escapeHtml((b.message || '').slice(0, 140))}</span><br>
+              <span class="meta">${escapeHtml(formatDate(b.receivedAt))}</span>
+            </div>
+            <button class="danger" title="Supprimer ce rapport" onclick="event.stopPropagation();deleteBugReport('${b.id}')">🗑</button>
+          </div>
         </div>`).join('');
     }
+
     function showBugReport(id) {
+      selectedBugReportId = id;
       fetch('/api/bug-reports/' + encodeURIComponent(id), { headers: { 'Authorization': `Bearer ${adminToken}` } })
         .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(b => {
           if (!b || !b.id) throw new Error('introuvable');
           document.getElementById('bug-detail-card').style.display = 'block';
           document.getElementById('bug-detail').textContent = formatBugDetail(b);
+          renderBugReports();
         })
         .catch(e => {
           document.getElementById('bug-detail-card').style.display = 'block';
           document.getElementById('bug-detail').textContent = 'Erreur : ' + e.message;
         });
     }
-    function closeBugDetail() { document.getElementById('bug-detail-card').style.display = 'none'; }
+
+    function closeBugDetail() {
+      selectedBugReportId = null;
+      document.getElementById('bug-detail-card').style.display = 'none';
+      renderBugReports();
+    }
+
+    async function deleteBugReport(id) {
+      if (!confirm('Supprimer définitivement ce rapport de bug ?')) return;
+      try {
+        const r = await fetch('/api/bug-reports/' + encodeURIComponent(id), {
+          method: 'DELETE', headers: authHeaders(),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { notify('⚠ Suppression impossible : ' + (d.error || r.status)); return; }
+        notify('🗑 Rapport de bug supprimé');
+        if (selectedBugReportId === id) {
+          selectedBugReportId = null;
+          document.getElementById('bug-detail-card').style.display = 'none';
+        }
+        loadBugReports();
+      } catch (_) {
+        notify('⚠ Erreur réseau lors de la suppression');
+      }
+    }
+
+    function deleteSelectedBugReport() {
+      if (!selectedBugReportId) { notify('⚠ Aucun rapport sélectionné'); return; }
+      deleteBugReport(selectedBugReportId);
+    }
+
+    async function deleteAllBugReports() {
+      if (!confirm('Supprimer TOUS les rapports de bug ? Cette action est irréversible.')) return;
+      try {
+        const r = await fetch('/api/bug-reports?confirm=1', { method: 'DELETE', headers: authHeaders() });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { notify('⚠ Purge impossible : ' + (d.error || r.status)); return; }
+        notify(`🧹 ${d.removed ?? 0} rapport(s) de bug supprimé(s)`);
+        selectedBugReportId = null;
+        document.getElementById('bug-detail-card').style.display = 'none';
+        loadBugReports();
+      } catch (_) {
+        notify('⚠ Erreur réseau lors de la purge');
+      }
+    }
+
+    /* ── JOURNAL D'AUDIT (superadmin uniquement) ─────────────────────── */
+    let auditCache = [];
+    let auditTotal = 0;
+
+    function auditRoleBadge(role) {
+      const colors = {
+        superadmin: '#bc8cff', admin: '#79c0ff', moderator: '#d29922',
+        event_admin: '#ffa657', scout: '#3fb950', anonyme: '#8b949e',
+      };
+      const color = colors[role] || '#8b949e';
+      return `<span class="meta" style="color:${color};font-weight:600">${escapeHtml(role || '?')}</span>`;
+    }
+
+    function auditQueryString(limit, offset) {
+      const params = new URLSearchParams();
+      params.set('limit', String(limit));
+      params.set('offset', String(offset || 0));
+      const val = (id) => {
+        const el = document.getElementById(id);
+        return el && el.value ? el.value.trim() : '';
+      };
+      const actor = val('audit-filter-actor');
+      const role = val('audit-filter-role');
+      const method = val('audit-filter-method');
+      const q = val('audit-filter-q');
+      if (actor) params.set('actor', actor);
+      if (role) params.set('role', role);
+      if (method) params.set('method', method);
+      if (q) params.set('q', q);
+      return params.toString();
+    }
+
+    function loadAuditLog(append = false) {
+      const list = document.getElementById('audit-list');
+      if (!append && list) list.innerHTML = 'Chargement…';
+      const offset = append ? auditCache.length : 0;
+      fetch('/api/admin/audit-log?' + auditQueryString(100, offset), {
+        headers: { 'Authorization': `Bearer ${adminToken}` },
+      })
+        .then(r => {
+          if (r.status === 403) throw new Error('réservé au superadmin');
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
+        .then(d => {
+          const items = d.items || [];
+          auditTotal = (d.total != null) ? d.total : items.length;
+          auditCache = append ? auditCache.concat(items) : items;
+          renderAuditLog();
+        })
+        .catch(e => { if (list) list.innerHTML = 'Erreur : ' + escapeHtml(e.message); });
+    }
+
+    function renderAuditLog() {
+      const list = document.getElementById('audit-list');
+      if (!list) return;
+      const count = document.getElementById('audit-count');
+      if (count) count.textContent = `— ${auditCache.length} / ${auditTotal} entrée(s)`;
+      if (!auditCache.length) {
+        list.innerHTML = '<div class="item" style="cursor:default"><span class="meta">Aucune action enregistrée</span></div>';
+        return;
+      }
+      list.innerHTML = auditCache.map((e, i) => `
+        <div class="item" onclick="showAuditEntry(${i})" style="cursor:pointer">
+          <b>${escapeHtml(e.action || '')}</b>
+          ${e.outcome === 'success'
+            ? '<span class="meta" style="color:#3fb950">✔</span>'
+            : '<span class="meta" style="color:#f85149">✖</span>'}
+          <span class="meta"> ${e.status != null ? e.status : ''}</span><br>
+          <span class="meta">👤 ${escapeHtml((e.actor && e.actor.username) || '?')} · ${auditRoleBadge(e.actor && e.actor.role)} · ${escapeHtml(formatDate(e.at))}</span><br>
+          <span class="meta">${escapeHtml(e.method || '')} ${escapeHtml(e.route || '')}</span>
+        </div>`).join('')
+        + (auditCache.length < auditTotal
+          ? `<div style="padding:8px 0"><button class="ghost" onclick="loadAuditLog(true)">Charger plus (${auditTotal - auditCache.length} restantes)</button></div>`
+          : '');
+    }
+
+    function showAuditEntry(index) {
+      const e = auditCache[index];
+      if (!e) return;
+      document.getElementById('audit-detail-card').style.display = 'block';
+      let details = e.details || '';
+      try { if (details) details = JSON.stringify(JSON.parse(details), null, 2); } catch (_) {}
+      document.getElementById('audit-detail').textContent = [
+        'Date        : ' + (e.at || ''),
+        'Acteur      : ' + ((e.actor && e.actor.username) || '?') + ' (' + ((e.actor && e.actor.role) || '?') + ')',
+        'Action      : ' + (e.action || ''),
+        'Requête     : ' + (e.method || '') + ' ' + (e.path || ''),
+        'Route       : ' + (e.route || ''),
+        'Résultat    : ' + (e.status != null ? e.status : '?') + ' (' + (e.outcome || '?') + ')'
+          + (e.durationMs != null ? ' en ' + e.durationMs + ' ms' : ''),
+        'IP          : ' + (e.ip || '—'),
+        'ID          : ' + (e.id || ''),
+        '',
+        '── DÉTAILS (corps de requête expurgé des secrets) ──',
+        details || '(aucun)',
+      ].join('\n');
+    }
+
+    function auditResetFilters() {
+      ['audit-filter-actor', 'audit-filter-role', 'audit-filter-method', 'audit-filter-q'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      loadAuditLog();
+    }
+
+    function auditExport() {
+      const blob = new Blob(
+        [JSON.stringify({ exportedAt: new Date().toISOString(), total: auditTotal, items: auditCache }, null, 2)],
+        { type: 'application/json' },
+      );
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `streetphare-audit-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
     function formatDate(iso) {
       if (!iso) return '';
       const d = new Date(iso);

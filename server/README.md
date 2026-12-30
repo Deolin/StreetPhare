@@ -81,8 +81,10 @@ source de vérité si une route évolue.
 | POST | `/api/events/join`, `/api/events/create` | Rejoindre / créer un événement |
 | POST | `/api/events/submit` | Soumission publique d'un événement (page vitrine) |
 | POST | `/api/panic/collective` | Alerte PANIC collective |
-| POST | `/api/bug-report` | Rapport de bug envoyé par l'application |
-| GET | `/api/bug-reports`, `/api/bug-reports/:id` | Liste / détail des rapports (admin) |
+| POST | `/api/bug-report` | Rapport de bug envoyé par l'application (**persisté** dans `store.json`) |
+| GET | `/api/bug-reports`, `/api/bug-reports/:id` | Liste (`?limit=&offset=`) / détail des rapports (admin) |
+| DELETE | `/api/bug-reports/:id` | Supprime un rapport (admin) |
+| DELETE | `/api/bug-reports?confirm=1` | Supprime **tous** les rapports (admin, confirmation obligatoire) |
 | GET | `/api/mesh/sync` | Rattrapage des messages mesh (store-and-forward) |
 | GET | `/api/route`, `/api/route/cache` | Itinéraire piéton (graphe + tuiles OSM) / état du cache |
 | POST | `/api/auth/login`, `/api/auth/verify`, `/api/auth/change-password` | Authentification (JWT) |
@@ -126,6 +128,48 @@ Groupes de routes complémentaires :
 > (aucune version publiée n'est inférieure à `0.0.0`). `enabled=false` désarme
 > complètement le blocage.
 
+### Rapports de bug — persistance, consultation, suppression
+
+- **Envoi (application)** : `POST /api/bug-report` → enregistré dans le store et
+  **écrit sur disque** (`data/store.json`, clé `bugReports`, 1 000 rapports max ;
+  au-delà, les plus anciens sont évincés). Le fichier est relu au démarrage : les
+  rapports **survivent aux redémarrages**.
+- **Synchro Primary ↔ Backup** : `exportAll()` / `importAll()` transportent les
+  rapports (fusion par `id`, ni doublon ni perte) → un rapport reçu par le Backup
+  reste visible depuis le dashboard du Primary.
+- **Côté application** (`lib/features/bug_report/`) : chaque rapport est stocké
+  localement (Hive) **avant** tout envoi (store-then-delete). Un rapport qui
+  échoue n'est **jamais supprimé** : il reste en file et est réessayé (après 8
+  échecs, une tentative toutes les 6 h).
+- **Dashboard** (`/admin` → onglet « 🐞 Bugs ») : liste filtrable + compteur,
+  détail complet (message, stack, logs, device), bouton 🗑 par rapport,
+  « 🧹 Tout supprimer », et mise à jour temps réel (`bug_report_new`,
+  `bug_reports_changed` sur le WebSocket admin).
+
+### Journal d'audit — traçabilité des actions d'administration
+
+- Le middleware `services/auditLog.js` enregistre **toute requête mutante**
+  (POST / PUT / PATCH / DELETE) sur `/api/admin/*`, `/api/auth/*`,
+  `/api/streetmedic/*` et `/api/bug-reports*` dans `store.auditLog`
+  (persisté dans `data/store.json`, 2 000 entrées max, synchronisé
+  Primary ↔ Backup) avec :
+  - **acteur** : nom + rôle (`superadmin`, `admin`, `moderator`,
+    `event_admin`, `scout`, ou `anonyme` pour une tentative non authentifiée) ;
+  - **action** lisible (« Validation d'un signalement », « Suppression d'une
+    zone de géorepérage », « Modification de la configuration (dont kill
+    switch) », « Connexion administrateur »…) + route normalisée ;
+  - **résultat** (code HTTP, succès/échec, durée), **IP** ;
+  - **corps de requête expurgé** : mots de passe, jetons et clés sont remplacés
+    par `***` avant stockage.
+- Les lectures (`GET`) ne sont pas journalisées ; les connexions (réussies ou
+  non) le sont.
+- **Consultation** : `GET /api/admin/audit-log` — **superadmin uniquement**
+  (`requireOwner` : l'Admin Global reçoit `403`). Filtres : `actor`, `role`,
+  `method`, `status`, `q`, `since`, `until`, `limit`, `offset`.
+- **Dashboard** (`/admin` → onglet « 📜 Audit », visible du seul superadmin) :
+  liste filtrable, détail d'une entrée, pagination, export JSON, mise à jour
+  temps réel (`audit_log` sur le WebSocket admin).
+
 ## WebSocket
 
 | Route | Description |
@@ -134,6 +178,63 @@ Groupes de routes complémentaires :
 | `/admin-ws` | Flux temps réel du dashboard administrateur (JWT en query) |
 
 Le dashboard admin statique est servi sur `/admin`, les assets sur `/public`.
+
+### Panneau de simulation (`/admin` → onglet « 🧪 Simulation »)
+
+Désactivé en production (`NODE_ENV=production` → `404` sur
+`/api/admin/simulation/*`, onglet masqué). Il permet de tester l'application de
+bout en bout **sans se déplacer** :
+
+| Outil | Rôle |
+|---|---|
+| 🚀 Scénarios 1 clic | `manifestation`, `festival`, `barrage` : alertes + PANIC + bots |
+| 🛰 **GPS virtuel** | déplace un appareil fictif le long d'un trajet (vitesse, boucle, pas-à-pas, téléportation) |
+| 🖱 Générateur point & clic | pose une entité sur la carte (police, danger, PANIC, safe zone, zone, point de passage, street-medic) |
+| 🤖 Bots | utilisateurs virtuels qui errent autour du centre de la carte |
+| 🗳 Consensus | votes simulés sur une alerte (ou toutes les alertes `simulated`) |
+| 💬 Tchat P2P | injection de messages de tchat |
+| 🧾 Journal | historique des actions déclenchées depuis le panneau |
+| 🧹 Purge | supprime toutes les entités `simulated: true` (+ arrête le GPS virtuel) |
+
+#### GPS virtuel — routes (`/api/admin/simulation/gps/*`)
+
+| Méthode | Route | Corps / effet |
+|---|---|---|
+| GET | `/gps` | état complet : trajet, position, cap, trace, progression, ETA, événements |
+| POST | `/gps/route` | `{ points: [[lat,lng], …] }` — polyligne (ex. `routes[0].points` de `GET /api/route`) |
+| POST | `/gps/point` | `{ lat, lng }` — ajoute un point au trajet (tracé au clic) |
+| POST | `/gps/play` · `/gps/pause` · `/gps/stop` | lecture temps réel (1 tick/s) · pause · retour au départ |
+| POST | `/gps/step` | `{ seconds }` — avance manuelle (pas-à-pas, sans lecture) |
+| POST | `/gps/speed` | `{ kmh }` — 0,1 à 200 (défaut 5 km/h) |
+| POST | `/gps/loop` | `{ loop: true }` — lecture en boucle |
+| POST | `/gps/teleport` | `{ lat, lng }` — déplace l'appareil (recalé sur le point du trajet le plus proche) |
+| POST | `/gps/clear` | efface trajet, trace et journal d'événements |
+
+Chaque tick diffuse :
+
+- aux **admins** : `sim_gps_update` (position, cap, vitesse, progression, ETA,
+  trace, zones couvertes) et `sim_gps_event` (entrée/sortie de zone de
+  géorepérage, boucle, arrivée, téléportation…) ;
+- aux **clients mesh/mobiles** : `{ kind: 'sim_gps', lat, lng, heading,
+  speedMps, accuracy }`.
+
+> 📱 **Boucle de bout en bout** : l'application Flutter en **mode debug**
+> consomme `kind: 'sim_gps'` et l'injecte dans `GeofencingService`
+> (`lib/network/p2p_mesh_service.dart` → `_applySimulatedGps`) : le téléphone
+> ou le poste desktop se croit réellement en mouvement (géorepérage, demandes
+> de validation de proximité, zones sûres…). En release, l'injection est
+> inactive (`kDebugMode`).
+
+**Recette type, sans quitter son bureau** :
+
+1. `/admin` → onglet **Simulation** → « 🛣 Itinéraire A→B » : cliquer le départ
+   puis l'arrivée (calcul routier serveur, profil piéton ou voiture) ;
+2. poser une **Safe Zone** et une **alerte** sur le trajet (générateur ou scénario) ;
+3. « ▶ Lire » (vitesse réglable, boucle possible) : le marqueur se déplace, la
+   trace se dessine, le journal du trajet affiche les entrées/sorties de zone ;
+4. sur l'appareil (build **debug** connecté au même serveur), vérifier la
+   réception : alerte de proximité, question « le danger est-il toujours là ? »,
+   missions street-medic…
 
 ---
 

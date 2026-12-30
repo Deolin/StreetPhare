@@ -9,6 +9,7 @@
 const { v4: uuidv4 } = require('uuid');
 const store = require('../store');
 const { broadcast } = require('./broadcast');
+const simulationGps = require('./simulationGps');
 
 const log = (category, message) => console.log(`[SIM] [${category}] ${message}`);
 
@@ -416,6 +417,7 @@ function injectChat(count = 10) {
 
 function purge() {
   stopBots();
+  simulationGps.purge();
   const removed = store.removeSimulatedEntities();
   state.totalInjected = 0;
   broadcast('simulation_changed', { purged: true, ...removed });
@@ -428,6 +430,7 @@ function purge() {
 // ═══════════════════════════════════════════════════════════════════════
 
 function getStats() {
+  const gps = simulationGps.getState();
   return {
     bots: state.bots.size,
     simulatedAlerts: store.alerts.filter(a => a.simulated).length,
@@ -437,6 +440,13 @@ function getStats() {
     simulatedStreetMedics: store.streetmedics.filter(s => s && s.simulated).length,
     simulatedMedicMissions: store.medicMissions.filter(m => m && m.simulated).length,
     totalInjected: state.totalInjected,
+    gps: {
+      playing: gps.playing,
+      finished: gps.finished,
+      routePoints: gps.route.length,
+      traveledMeters: gps.traveledMeters,
+      totalMeters: gps.totalMeters,
+    },
     metrics: store.getMetrics(),
   };
 }

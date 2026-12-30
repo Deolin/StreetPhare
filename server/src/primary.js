@@ -42,6 +42,7 @@ const { routingEngine } = require('./services/routing');
 const { tileRouting } = require('./services/tileRouting');
 const { executeCommand } = require('./console');
 const adminDashboard = require('./services/adminDashboard');
+const { auditMiddleware } = require('./services/auditLog');
 
 const app = express();
 
@@ -90,6 +91,12 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Les limiters utilisent `keyGenerator: (req) => ipKeyGenerator(req.ip)` qui,
 // via `trust proxy`, retourne l'IP distante réelle normalisée (IPv4/IPv6).
 app.set('trust proxy', 1);
+
+// ── Journal d'audit (actions d'administration) ─────────────────────────────
+// Enregistre toute requête MUTANTE vers /api/admin/*, /api/auth/*,
+// /api/streetmedic/* et /api/bug-reports* (acteur, action, résultat, corps
+// expurgé). Consultable par le superadmin : GET /api/admin/audit-log.
+app.use(auditMiddleware());
 
 // ── Logger HTTP personnalisé [YYYY-MM-DD HH:mm:ss] [HTTP] REQ: METHOD /ROUTE - IP: CLIENT
 app.use((req, res, next) => {
