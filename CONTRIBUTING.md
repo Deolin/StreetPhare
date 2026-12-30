@@ -225,7 +225,7 @@ Workflows GitHub Actions :
 | --- | --- | --- |
 | `ci.yml` | push/PR sur `main` | contrainte SDK Dart, format, analyse et tests Flutter, branding, tests serveur (`server/`), lint des scripts et des workflows |
 | `release.yml` | tag `v*` (ou manuel) | construit les exécutables **Windows / Linux / Android (APK + AAB)** et crée la release GitHub |
-| `static.yml` | push sur `main` (ou manuel) | déploie le site vitrine (`web_vitrine/`, liste blanche) sur GitHub Pages |
+| `static.yml` | push sur `main` (ou manuel) | construit l'application **Flutter Web** (`flutter build web --release`) et la déploie sur GitHub Pages |
 | `verify-signing.yml` | manuel (`workflow_dispatch`) | vérifie les 4 secrets de signature Android et l'empreinte de la clé de release |
 
 > La résolution de version des jobs de build de `release.yml` (tag poussé ou

@@ -42,9 +42,13 @@ async function withServer(app, fn) {
 
 // ── CORS ──────────────────────────────────────────────────────────────────
 
-test('CORS : la liste blanche par défaut contient le serveur et la vitrine', () => {
+test('CORS : la liste blanche par défaut contient le serveur, la vitrine et l\'app Web (GitHub Pages)', () => {
   assert.ok(config.corsAllowedOrigins.includes('https://streetphare.ddns.net'));
   assert.ok(config.corsAllowedOrigins.includes('https://streetphare.be'));
+  // Application Flutter Web publiée sur GitHub Pages par
+  // `.github/workflows/static.yml` : sans cette origine, le navigateur
+  // bloquerait tous les appels API de l'app hébergée.
+  assert.ok(config.corsAllowedOrigins.includes('https://deolin.github.io'));
 });
 
 test('CORS : origine autorisée acceptée, origine inconnue refusée (et signalée)', () => {

@@ -141,13 +141,16 @@ const config = {
   // (application Flutter mobile, WebSocket dart:io, serveur→serveur,
   // healthchecks) ne sont pas concernés par CORS et restent acceptés.
   //
-  // Défauts : le serveur lui-même (dashboard admin), et la vitrine
+  // Défauts : le serveur lui-même (dashboard admin), la vitrine
   // `streetphare.be` dont `create_event.html` poste directement sur
-  // `/api/events/submit`. En développement, localhost/127.0.0.1 sont
-  // autorisés en plus (cf. middleware/cors.js).
+  // `/api/events/submit`, et l'APPLICATION WEB hébergée sur GitHub Pages
+  // (`https://deolin.github.io/StreetPhare/`, publiée par
+  // `.github/workflows/static.yml` — l'origine CORS est le couple
+  // schéma+hôte+port, sans le chemin du dépôt). En développement,
+  // localhost/127.0.0.1 sont autorisés en plus (cf. middleware/cors.js).
   corsAllowedOrigins: (
     process.env.CORS_ALLOWED_ORIGINS ||
-    'https://streetphare.ddns.net,https://streetphare.be,https://www.streetphare.be'
+    'https://streetphare.ddns.net,https://streetphare.be,https://www.streetphare.be,https://deolin.github.io'
   )
     .split(',')
     .map((s) => s.trim())

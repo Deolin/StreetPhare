@@ -1,5 +1,11 @@
-# Déploie le site vitrine (`web_vitrine/`, liste blanche) sur GitHub Pages.
-name: StreetPhare — Site vitrine (GitHub Pages)
+# Construit l'APPLICATION Flutter Web (`lib/` + `web/` → `build/web/`) et la
+# déploie sur GitHub Pages.
+#
+# ⚠️ Le site vitrine (`web_vitrine/`) n'est PAS publié ici : il possède son
+# propre site dédié (https://streetphare.be) et n'a donc rien à faire sur Pages
+# (ses fichiers serveur `api/*.php` et ses données personnelles
+# `event_submissions/` ne doivent jamais être exposés).
+name: StreetPhare — Application Web (GitHub Pages)
 
 on:
   # Déclenché sur push vers la branche par défaut.
@@ -22,67 +28,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # ── Job 1 : préparation et upload de l'artefact ─────────────────────────────
+  # ── Job 1 : build Flutter Web + préparation de l'artefact ───────────────────
   # (séparé du deploy via `needs` pour éviter la course actions/deploy-pages#451 :
   #  deploy-pages ne « voit » pas toujours l'artefact uploadé juste avant dans le
   #  même job — listArtifacts() est scoped au run et peut revenir vide).
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      # Fournit `base_path` (`/StreetPhare` pour un site de projet, chaîne vide
+      # si un domaine personnalisé/CNAME est configuré) — indispensable pour
+      # que le `--base-href` du build corresponde à l'URL de publication.
       - name: Setup Pages
+        id: pages
         uses: actions/configure-pages@v6
 
-      # ── Publication par LISTE BLANCHE ────────────────────────────────────
-      # `web_vitrine/` contient AUSSI des fichiers qui ne doivent JAMAIS être
-      # publiés sur GitHub Pages :
-      #   - `api/*.php`          → code serveur du site streetphare.be (PHP non
-      #                            exécuté par Pages : il y serait servi en clair) ;
-      #   - `event_submissions/` → email + téléphone RÉELS des organisateurs ;
-      #   - `api/*.log`          → journaux contenant des IP.
-      # On ne copie donc dans l'artefact que les fichiers publics, puis on
-      # échoue si un fichier interdit s'y retrouve (garde-fou).
-      # ➜ Ajouter ici toute nouvelle ressource publique (dossier ou fichier).
-      - name: Préparer l'artefact Pages (liste blanche)
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Installer les dépendances
+        run: flutter pub get
+
+      - name: Build Web (release)
+        # Le `--base-href` DOIT valoir exactement le sous-chemin de publication
+        # (avec `/` de début ET de fin) : sinon `main.dart.js`, `canvaskit/` et
+        # `assets/` sont demandés à la racine du domaine → 404 sur Pages.
+        run: |
+          set -euo pipefail
+          BASE_HREF="${{ steps.pages.outputs.base_path }}/"
+          echo "base-href du build : $BASE_HREF"
+          flutter build web --release --base-href "$BASE_HREF"
+
+      # ── Artefact déployé = sortie du build Flutter, rien d'autre ────────────
+      - name: Préparer l'artefact Pages
         run: |
           set -euo pipefail
           DEST="$PWD/dist-pages"
           rm -rf "$DEST"
-          mkdir -p "$DEST"
+          cp -R build/web "$DEST"
 
-          cd web_vitrine
-          cp -v ./*.html "$DEST/"
-          cp -v manifest.json favicon.ico favicon.png apple-touch-icon.png \
-                streetphare_icon.ico "$DEST/"
-          cp -Rv js locales assets icons "$DEST/"
+          # `.nojekyll` : ne pas faire passer les fichiers du build dans le
+          # pipeline Jekyll de Pages (qui ignore les fichiers préfixés `_`).
+          touch "$DEST/.nojekyll"
 
-          # ── Garde-fou : aucun dossier serveur ni donnée personnelle ──
-          for forbidden in api event_submissions bug_reports logs; do
-            if [ -e "$DEST/$forbidden" ]; then
-              echo "::error::Dossier interdit dans l'artefact Pages : $forbidden"
+          # `404.html` = copie de `index.html` : un rechargement sur une URL
+          # profonde est renvoyé vers l'app au lieu d'une page d'erreur GitHub.
+          cp "$DEST/index.html" "$DEST/404.html"
+
+          # ── Garde-fou : le build web doit être complet ──
+          for required in index.html main.dart.js flutter_bootstrap.js manifest.json; do
+            if [ ! -f "$DEST/$required" ]; then
+              echo "::error::Fichier manquant dans le build web : $required"
               exit 1
             fi
           done
 
-          # ── Garde-fou : aucune extension/code serveur dans l'artefact ──
-          BAD="$(find "$DEST" -type f \( -name '*.php' -o -name '*.log' -o -name '*.txt' \
-                    -o -name '*.jks' -o -name '*.env' -o -name '.env' \) -print)"
-          if [ -n "$BAD" ]; then
-            echo "::error::Fichier(s) interdit(s) dans l'artefact Pages :"
+          # ── Garde-fou : rien du site vitrine (serveur PHP, données PII) ──
+          BAD="$(find "$DEST" -type f \( -name '*.php' -o -name '*.log' -o -name '*.env' \
+                    -o -name '*.jks' \) -print)"
+          if [ -n "$BAD" ] || [ -e "$DEST/api" ] || [ -e "$DEST/event_submissions" ]; then
+            echo "::error::Fichier(s) du site vitrine détecté(s) dans l'artefact Pages :"
             echo "$BAD"
             exit 1
           fi
 
-          echo "Contenu publié :"
-          find "$DEST" -type f | sort
+          echo "Contenu publié ($(find "$DEST" -type f | wc -l) fichiers) :"
+          find "$DEST" -maxdepth 1 | sort
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          # Site vitrine statique (HTML/CSS/JS vanilla, 4 langues),
-          # sans `api/` ni `event_submissions/` (voir l'étape ci-dessus).
+          # Application Flutter Web compilée (`flutter build web --release`).
           path: "dist-pages"
 
   # ── Job 2 : déploiement ─────────────────────────────────────────────────────

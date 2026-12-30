@@ -65,7 +65,7 @@ web_vitrine/api/*.log
 results_clientdebug.txt
 results_kdebug.txt
 
-# Artefact du workflow Pages (étape « liste blanche » de .github/workflows/static.yml)
+# Artefact du workflow Pages (application Flutter Web — .github/workflows/static.yml)
 dist-pages/
 
 # Fichiers de cache de développement et d'IDE (VS Code / Android Studio)

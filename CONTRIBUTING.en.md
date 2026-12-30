@@ -203,7 +203,7 @@ GitHub Actions workflows:
 | --- | --- | --- |
 | `ci.yml` | push/PR on `main` | analysis, tests, format, branding |
 | `release.yml` | tag `v*` (or manual) | builds the executables **Windows / Linux / Android (APK + AAB)** and creates the GitHub release |
-| `static.yml` | push on `main` (or manual) | deploys the showcase site (`web_vitrine/`, allow-list) to GitHub Pages |
+| `static.yml` | push on `main` (or manual) | builds the **Flutter Web** app (`flutter build web --release`) and deploys it to GitHub Pages |
 | `verify-signing.yml` | manual (`workflow_dispatch`) | checks the 4 Android signing secrets |
 
 > There is **no** per-platform build workflow: Android, Windows and Linux builds

@@ -253,7 +253,7 @@ passez par `scripts/release.ps1`).
 | Android | ✅ (routage GraphHopper embarqué, P2P BLE) |
 | iOS | ✅ Bientôt disponible |
 | Windows / Linux / macOS | ✅ (cartographie en ligne) |
-| Web | ✅ (build Flutter web — `flutter build web`, non hébergé publiquement) |
+| Web | ✅ (application Flutter Web hébergée sur GitHub Pages — <https://deolin.github.io/StreetPhare/>) |
 
 ---
 
