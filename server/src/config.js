@@ -85,6 +85,12 @@ const config = {
   // Durée de validité des tokens JWT.
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
 
+  // ── Jetons d'identité (citoyens, sans compte) ────────────────────────
+  // Durée de validité d'un jeton d'identité éphémère délivré en échange
+  // d'une signature Ed25519 (voir auth/identityService.js). Court : le
+  // client en redemande un automatiquement avant expiration.
+  identityTokenTtlMinutes: parseInt(process.env.IDENTITY_TOKEN_TTL_MINUTES || '120', 10),
+
   // Hash bcrypt du mot de passe administrateur.
   // En production, le serveur REFUSE de démarrer avec le placeholder.
   adminHash: (() => {
@@ -125,6 +131,28 @@ const config = {
   // confirmation d'email envoyés aux administrateurs).
   publicBaseUrl: process.env.PUBLIC_BASE_URL || 'https://streetphare.ddns.net',
 
+  // ── CORS ────────────────────────────────────────────────────────────
+  // Origines NAVIGATEUR autorisées (liste blanche, séparées par des virgules).
+  //
+  // ⚠️ Ne PAS revenir à `origin: true` (qui reflète n'importe quelle origine
+  // avec `credentials: true`) : n'importe quel site tiers pourrait alors
+  // appeler l'API avec les cookies/identifiants d'un administrateur connecté
+  // au dashboard. Les clients qui n'envoient pas d'en-tête `Origin`
+  // (application Flutter mobile, WebSocket dart:io, serveur→serveur,
+  // healthchecks) ne sont pas concernés par CORS et restent acceptés.
+  //
+  // Défauts : le serveur lui-même (dashboard admin), et la vitrine
+  // `streetphare.be` dont `create_event.html` poste directement sur
+  // `/api/events/submit`. En développement, localhost/127.0.0.1 sont
+  // autorisés en plus (cf. middleware/cors.js).
+  corsAllowedOrigins: (
+    process.env.CORS_ALLOWED_ORIGINS ||
+    'https://streetphare.ddns.net,https://streetphare.be,https://www.streetphare.be'
+  )
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+
   // ── Kill switch applicatif (contrôle de version) ─────────────────────
   // Exposé par `GET /api/version/check` (voir src/services/versionCheck.js)
   // et consommé AU DÉMARRAGE par le client Flutter
@@ -152,6 +180,14 @@ const config = {
   rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '900000', 10),
   // Nombre maximum de requêtes par IP dans la fenêtre.
   rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '500', 10),
+  // ── Plafond par IP (borne absolue, cf. middleware/rateLimits.js) ─────
+  // Le quota « normal » est calculé PAR IDENTITÉ (userId/peerId fourni par le
+  // client, équitable derrière un NAT). Pour qu'un script ne puisse pas
+  // contourner ce quota en changeant d'identifiant à chaque requête, un
+  // plafond supplémentaire PAR IP est appliqué : il vaut ce multiplicateur
+  // fois le quota par identité. Défaut ×10 (inatteignable par un groupe
+  // d'humains derrière une même IP, mais borne un script).
+  rateLimitIpMultiplier: parseInt(process.env.RATE_LIMIT_IP_MULTIPLIER || '10', 10),
 
   // ── Rate limiting des tuiles de carte ───────────────────────────────
   // Les tuiles sont chargées en volume élevé (un simple panoramique

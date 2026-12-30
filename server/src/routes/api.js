@@ -2,7 +2,6 @@
 // Routes API REST pour l'application Flutter StreetPhare.
 
 const express = require('express');
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
@@ -14,6 +13,15 @@ const { broadcast, broadcastToAll } = require('../services/broadcast');
 const { routingEngine, routeCrossesAvoid } = require('../services/routing');
 const { tileRouting } = require('../services/tileRouting');
 const { authenticateToken, requireRole, requireScout, requireSuperAdmin, canManageRoleMiddleware } = require('../middleware/auth');
+// Limiteurs partagés (quota par identité + plafond par IP, cf. middleware/rateLimits.js).
+const {
+  reportLimiter,
+  reportIpCeiling,
+  eventSubmitLimiter,
+  eventSubmitIpCeiling,
+  messageLimiter,
+  messageIpCeiling,
+} = require('../middleware/rateLimits');
 const scoutService = require('../auth/scoutService');
 const eventAdminService = require('../auth/eventAdminService');
 const adminService = require('../services/adminService');
@@ -24,75 +32,18 @@ const { sendMail } = require('../services/mailer');
 const router = express.Router();
 
 // ═══════════════════════════════════════════════════════════════════════
-// RATE LIMITERS DÉDIÉS (anti-spam / anti-DoS, quota PAR UTILISATEUR)
-// ═══════════════════════════════════════════════════════════════════════
-
-/// Clé de quota PAR UTILISATEUR (identifiant éphémère) avec repli sur l'IP.
-///
-/// Derrière Caddy ou un NAT d'événement, plusieurs utilisateurs partagent la
-/// même IP : un quota par IP ferait qu'un seul « chanceux » épuiserait le
-/// budget de tous les autres. On préfère donc l'identifiant éphémère
-/// (userId/peerId) transmis dans le corps ou les en-têtes, avec repli sur
-/// l'IP normalisée (IPv4/IPv6) quand aucun identifiant n'est fourni.
-function userKeyGenerator(req) {
-  const body = req.body || {};
-  const headers = req.headers || {};
-  const uid = body.userId || body.peerId ||
-    headers['x-user-id'] || headers['x-peer-id'];
-  if (uid && typeof uid === 'string' && uid.trim().length > 0) {
-    return `u:${uid.trim()}`;
-  }
-  return `ip:${ipKeyGenerator(req.ip)}`;
-}
-
-/// Limiteur strict pour les signalements citoyens (alertes + panic).
-/// Un citoyen réel ne déclare pas plus de 3 alertes majeures en 5 minutes.
-const reportLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000, // 5 minutes
-  limit: 3,
-  standardHeaders: true,  // headers RateLimit-*
-  legacyHeaders: false,   // désactive X-RateLimit-* (obsolètes)
-  message: {
-    error: 'Trop de signalements émis. Veuillez patienter avant de déclarer un nouvel événement.',
-  },
-  keyGenerator: userKeyGenerator,
-});
-
-/// Limiteur pour la soumission d'événements depuis le site vitrine.
-/// 5 soumissions max / 15 min / IP — anti-spam du formulaire public.
-const eventSubmitLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  limit: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Trop de soumissions. Veuillez patienter avant de proposer un nouvel événement.',
-  },
-  keyGenerator: userKeyGenerator,
-});
-
-/// Limiteur pour la synchronisation client (sync-push).
-/// 30 requêtes par minute et par UTILISATEUR : largement suffisant pour la
-/// sync périodique (toutes les 3 min) + flush outbox, tout en bloquant un
-/// script. Le quota est personnel : un utilisateur n'épuise pas celui des
-/// autres même derrière le même NAT/proxy.
-const messageLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'Vitesse d\'envoi trop élevée. Ralentissez vos messages.',
-  },
-  keyGenerator: userKeyGenerator,
-});
+// RATE LIMITERS DÉDIÉS (anti-spam / anti-DoS)
+// Définis dans `middleware/rateLimits.js` — chacun est appliqué en DEUX
+// couches : quota par identité (équitable derrière un NAT) puis plafond
+// par IP (borne absolue, cf. commentaire du module).
 // ═══════════════════════════════════════════════════════════════════════
 
 /// POST /api/alerts — Réception d'un signalement.
 /// Body: { type, lat, lng, description?, userId, eventId? }
 /// Retourne l'alerte créée ou mise à jour, avec son statut de consensus.
-/// Protégé par reportLimiter (3 signalements max / 5 min / IP).
-router.post('/alerts', reportLimiter, (req, res) => {
+/// Protégé par le quota par identité (3 signalements max / 5 min) ET par le
+/// plafond par IP (cf. middleware/rateLimits.js).
+router.post('/alerts', reportIpCeiling, reportLimiter, (req, res) => {
   // Les variables sont déclarées HORS du bloc try pour rester
   // accessibles dans la suite du handler (validation du type, etc.).
   let type, lat, lng, description, userId, eventId;
@@ -495,8 +446,9 @@ router.post('/sync/tombstone', (req, res) => {
 /// Body: { alerts: [{ id, type, lat, lng, description?, votes?: [], ... }], peerId, since }
 /// Le serveur fusionne (upsert), puis répond avec les deltas plus récents
 /// que le client n'a pas encore (push-pull bidirectionnel).
-/// Protégé par messageLimiter (15 requêtes max / 1 min / IP).
-router.post('/sync-push', messageLimiter, (req, res) => {
+/// Protégé par le quota par identité (30 requêtes max / 1 min) ET par le
+/// plafond par IP (cf. middleware/rateLimits.js).
+router.post('/sync-push', messageIpCeiling, messageLimiter, (req, res) => {
   try {
     const { alerts, tombstones: clientTombstones, peerId, since } = req.body || {};
     if ((!Array.isArray(alerts) || alerts.length === 0) &&
@@ -750,8 +702,9 @@ router.post('/events/create', authenticateToken, requireRole(['admin', 'superadm
 // ═══════════════════════════════════════════════════════════════════════
 
 /// POST /api/panic/collective — Ping PANIC d'un utilisateur.
-/// Protégé par reportLimiter (3 signalements max / 5 min / IP).
-router.post('/panic/collective', reportLimiter, (req, res) => {
+/// Protégé par le quota par identité (3 signalements max / 5 min) ET par le
+/// plafond par IP (cf. middleware/rateLimits.js).
+router.post('/panic/collective', reportIpCeiling, reportLimiter, (req, res) => {
   const { lat, lng, userId } = req.body || {};
   if (lat == null || lng == null) {
     return res.status(400).json({ error: 'lat, lng requis' });
@@ -1221,7 +1174,7 @@ router.get('/admin/confirm-email', (req, res) => {
 /// Le téléphone est OBLIGATOIRE : l'organisateur (futur admin d'événement)
 /// n'est pas anonyme, afin de garantir un responsable joignable et de prévenir
 /// les usages malhonnêtes ou illégaux.
-router.post('/events/submit', eventSubmitLimiter, (req, res) => {
+router.post('/events/submit', eventSubmitIpCeiling, eventSubmitLimiter, (req, res) => {
   try {
     const { email, phone, pseudo, name, startDate, city, summary } = req.body || {};
     if (!email || !phone || !name || !startDate || !city) {
@@ -1646,6 +1599,9 @@ router.get('/invite', handleInviteRequest);
 
 module.exports = router;
 module.exports.handleInviteRequest = handleInviteRequest;
-module.exports.userKeyGenerator = userKeyGenerator;
+// `userKeyGenerator` vit dans `middleware/rateLimits.js` : les serveurs
+// PRIMARY/BACKUP l'importent directement depuis ce module (plus d'import
+// croisé route → serveur).
+
 
 

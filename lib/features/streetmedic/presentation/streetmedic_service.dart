@@ -18,6 +18,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/auth/identity_token_service.dart';
 import '../../../core/network/shared_http_client.dart';
 import '../../../database/crypto_utils.dart';
 import '../../../network/failover_manager.dart';
@@ -104,6 +105,22 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
     SchedulerBinding.instance.addPostFrameCallback((_) => fn());
   }
 
+  /// En-têtes HTTP authentifiés par le jeton d'identité (voir
+  /// [IdentityTokenService]).
+  ///
+  /// Le serveur exige ce jeton sur toutes les routes street-medic : l'identité
+  /// de l'appelant vient du jeton signé, plus du `userId` du corps. Sans jeton
+  /// (hors-ligne, erreur), l'en-tête est omis : le serveur répond 401 et
+  /// l'appelant retombe sur son comportement hors-ligne.
+  Future<Map<String, String>> _authHeaders() async {
+    final token = await IdentityTokenService.instance
+        .ensureToken(apiBase: _apiBase, userId: userId);
+    return {
+      'Content-Type': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+  }
+
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
@@ -130,10 +147,10 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
   /// Récupère le statut street-medic courant et notifie l'UI.
   Future<void> refreshStatus() async {
     try {
-      final uri = Uri.parse('$_apiBase/api/streetmedic/me')
-          .replace(queryParameters: {'userId': userId});
-      final res =
-          await sharedHttpClient.get(uri).timeout(const Duration(seconds: 8));
+      final uri = Uri.parse('$_apiBase/api/streetmedic/me');
+      final res = await sharedHttpClient
+          .get(uri, headers: await _authHeaders())
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       final sm = data['streetmedic'] as Map<String, dynamic>?;
@@ -178,7 +195,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       final res = await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/request'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({
               'userId': userId,
               'eventId': eventId,
@@ -243,7 +260,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       final res = await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/position'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({
               'userId': userId,
               'lat': _lastLat,
@@ -312,7 +329,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       final res = await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/missions'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({
               'userId': userId,
               'lat': lat,
@@ -341,7 +358,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       final res = await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/missions/${m.id}/cancel'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({'userId': userId}),
           )
           .timeout(const Duration(seconds: 10));
@@ -364,7 +381,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       final res = await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/missions/$missionId/accept'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({'userId': userId, 'lat': lat, 'lng': lng}),
           )
           .timeout(const Duration(seconds: 10));
@@ -393,7 +410,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/missions/$missionId/refuse'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({'userId': userId}),
           )
           .timeout(const Duration(seconds: 10));
@@ -412,7 +429,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/missions/$missionId/complete'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({'userId': userId, 'outcome': outcome}),
           )
           .timeout(const Duration(seconds: 10));
@@ -442,10 +459,10 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
 
   Future<void> pollMissions() async {
     try {
-      final uri = Uri.parse('$_apiBase/api/streetmedic/missions')
-          .replace(queryParameters: {'userId': userId});
-      final res =
-          await sharedHttpClient.get(uri).timeout(const Duration(seconds: 8));
+      final uri = Uri.parse('$_apiBase/api/streetmedic/missions');
+      final res = await sharedHttpClient
+          .get(uri, headers: await _authHeaders())
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       final active = data['active'] as Map<String, dynamic>?;
@@ -510,7 +527,10 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
   Future<void> refreshActiveStreetMedics() async {
     try {
       final res = await sharedHttpClient
-          .get(Uri.parse('$_apiBase/api/streetmedic/active'))
+          .get(
+            Uri.parse('$_apiBase/api/streetmedic/active'),
+            headers: await _authHeaders(),
+          )
           .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -548,7 +568,7 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       await sharedHttpClient
           .post(
             Uri.parse('$_apiBase/api/streetmedic/missions/$missionId/track'),
-            headers: {'Content-Type': 'application/json'},
+            headers: await _authHeaders(),
             body: jsonEncode({
               'userId': userId,
               'lat': _lastLat,

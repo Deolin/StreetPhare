@@ -16,7 +16,7 @@
 | Analyse statique client | `flutter analyze` | ✅ **0 problème** (166 fichiers, ~59 400 lignes) |
 | Formatage | `dart format --set-exit-if-changed lib test` | ✅ 0 fichier à reformater (218 fichiers) |
 | Tests client | `flutter test` | ✅ **532 tests passés** (52 fichiers, ~8 950 lignes) |
-| Tests serveur | `npm test` (`node --test`) | ✅ **83 tests passés** (9 fichiers) — **95** après ajout de `test/auth_middleware.test.js` |
+| Tests serveur | `npm test` (`node --test`) | ✅ **83 tests passés** (9 fichiers) — **122** après ajout de `test/auth_middleware.test.js` (12), `test/rate_limits.test.js` (5), `test/http_hardening.test.js` (11) et `test/identity_auth.test.js` (11) |
 | Audit dépendances serveur | `npm audit` | 🟠 2 vulnérabilités *moderate* (`pm2` → `semver`, dev uniquement) |
 | Dépendances serveur obsolètes | `npm outdated` | 🟡 `node-cron` 4.6.2→4.7.0, `nodemailer` 11.4.0→11.4.1, `nodemon` 3.1.14→3.1.15 |
 | Dépendances client obsolètes | `flutter pub outdated` | 🟡 `hive_ce` 2.26.7→2.28.1, `hive_ce_flutter` 2.6.4→2.8.0, `hive_ce_generator` 1.13.2→1.13.3, `flutter_svg` 2.5.1→2.6.0, `wakelock_plus` 1.8.0→1.8.2 |
@@ -96,8 +96,20 @@ Un script qui fait tourner un `userId` aléatoire à chaque requête n'est jamai
 « 3 signalements / 5 min », « 5 soumissions / 15 min » et « 30 messages / min » sont donc
 décoratives contre un client malveillant.
 
-**Correctif** : composer la clé (IP **+** identifiant) pour les routes anti-abus, ou exiger un
-jeton éphémère signé par le serveur :
+Piste initiale envisagée (insuffisante telle quelle, voir la nuance ci-dessous) : composer la clé
+IP **+** identifiant.
+
+```js
+// ⚠️ Piste NON retenue seule — conservée pour mémoire
+function naiveUserKey(req) {
+  const uid = (req.body?.userId || req.body?.peerId || req.headers['x-user-id'] || '').trim();
+  const ip = ipKeyGenerator(req.ip);
+  return uid ? `u:${uid}|ip:${ip}` : `ip:${ip}`;
+}
+```
+
+Solution alternative (non implémentée, à garder comme cible long terme) : exiger un jeton
+éphémère signé par le serveur.
 
 ```js
 function userKeyGenerator(req) {
@@ -106,8 +118,39 @@ function userKeyGenerator(req) {
   return uid ? `u:${uid}|ip:${ip}` : `ip:${ip}`;
 }
 ```
-(Conserver `u:${uid}` seul pour le limiteur « messages » afin de ne pas pénaliser un NAT
-partagé — mais alors uniquement derrière authentification.)
+
+> ⚠️ **Nuance découverte à l'implémentation** : composer `uid + IP` dans une seule clé ne suffit
+> pas. L'identifiant étant fourni par le client, un script qui tire un `userId` neuf à chaque
+> requête obtient **une clé différente à chaque fois** → compteur remis à zéro → quota toujours
+> contourné. Il faut donc **deux couches** : le quota par identité (équité derrière un NAT) **et**
+> un plafond par IP (borne absolue). C'est ce qui a été implémenté ci-dessous.
+
+**✅ Appliqué le 30/12/2026** :
+- nouveau module `server/src/middleware/rateLimits.js` : `userKeyGenerator` (inchangé),
+  `ipKey`, `createIpCeilingLimiter`, et les trois paires de limiteurs
+  (`report*`, `eventSubmit*`, `message*`) déplacées depuis `routes/api.js` — qui n'importe plus
+  directement `express-rate-limit` (`primary.js` et `backup.js` importent désormais le module :
+  plus d'import croisé route → serveur) ;
+- **chaque route anti-abus est protégée par les deux couches** : `/api/alerts`,
+  `/api/panic/collective`, `/api/sync-push`, `/api/events/submit`, le limiteur global
+  (`primary.js` + `backup.js`) et le proxy de tuiles (`/tiles/:z/:x/:y.png`) ;
+- le plafond par IP vaut `RATE_LIMIT_IP_MULTIPLIER` (défaut **×10**) fois le quota par identité :
+  ex. signalements 3/5 min par personne → **30/5 min par IP**, toutes identités confondues.
+  Paramétrable via `RATE_LIMIT_IP_MULTIPLIER` (`config.js` + `.env.example`) ;
+- réponse du plafond : même message qu'avant + champ additif `code: 'IP_RATE_LIMITED'`
+  (le client ignore les champs inconnus) ; côté serveur, ligne `RATELIMIT` dédiée
+  (« Plafond IP atteint ») pour distinguer les deux causes dans les journaux ;
+- tests : `server/test/rate_limits.test.js` (5 tests) — clés (`u:`/`ip:`), normalisation IPv6,
+  **équité** (alice bloquée à sa 4e requête, bob passe depuis la même IP) et surtout
+  **rotation d'identifiants** : 3 requêtes avec des `userId` neufs passent, la 4e est refusée
+  par le plafond ;
+- vérifié en conditions réelles : `npm test` → **100/100**, démarrage de `primary.js` + requêtes
+  (`/api/ping`, `/api/version/check`, `/admin` en 200), **aucun `ValidationError`**
+  d'`express-rate-limit` dans les journaux.
+
+**Effet de bord voulu** : un même utilisateur qui change d'IP (4G → Wi-Fi) repart avec un quota
+par identité neuf, mais reste borné par le plafond par IP de son nouveau réseau.
+⚠️ Les serveurs en fonctionnement doivent être redémarrés pour charger ces limiteurs.
 
 ### 1.3 🔴 Street-Medic : identité = `userId` en clair, positions exposées publiquement
 
@@ -131,6 +174,40 @@ Conséquences :
    (alertes, votes, streetmedic, groupe de confiance) sans introduire de compte utilisateur ;
 3. vérifier que les GET de `/api/streetmedic/*` sont bien couverts par `auditMiddleware`.
 
+**✅ Appliqué le 30/12/2026** — identité **auto-certifiée** (sans compte, seule solution qui
+protège réellement : un jeton émis sans preuve de possession serait aussi usurpable que le
+`userId`) :
+- **serveur** : `auth/identityService.js` (clé publique Ed25519 par appareil + jeton HMAC
+  dérivé de `JWT_SECRET`, TTL `IDENTITY_TOKEN_TTL_MINUTES` = 120 min, purge RGPD après 30 j
+  d'inactivité, fichier `server/data/identities.json`, surchargeable par `IDENTITIES_FILE`) ;
+  `middleware/identity.js` (`requireIdentity`, 401 sinon) ; `routes/identity.js`
+  (`POST /api/identity/register` et `/token`, plafonnés à 120 req/15 min par IP) ;
+- **routes street-medic** : `router.use(requireIdentity)` + l'identité vient du jeton
+  (`req.identity.userId`) — un `userId` encore présent dans le corps/la query est refusé en
+  **403** s'il ne correspond pas. `GET /missions/:id` renvoie 404 à un tiers (ne révèle pas
+  l'existence de la mission). `GET /active` est authentifié et **expurgé** (`sanitizeStreetMedic` :
+  plus de `contactMessage`/`contactCipher`). Les diffusions `medic_*`/`streetmedics_changed`
+  passent de `broadcastToAll` à `broadcast` (clients d'**administration** uniquement) : la position
+  du blessé ne part plus vers tous les mobiles (vérifié : aucun code client n'écoutait ces
+  messages, le client poll toutes les 20 s) ;
+- **client** : `lib/core/auth/identity_token_service.dart` (graine Ed25519 dans le keystore OS,
+  enregistrement + demande de jeton, cache avec marge de 5 min) ; `streetmedic_service.dart`
+  envoie `Authorization: Bearer …` sur ses 11 appels (8 POST + 3 GET) et n'envoie plus `userId`
+  en query ;
+- **tests** : `server/test/identity_auth.test.js` (11) — register 400/201/200/409, token
+  404/401/200, jeton altéré/expiré rejeté, middleware 401/OK, aller-retour HTTP
+  register → token → `/active` (200 authentifié, 401 anonyme) et refus 403 d'un `userId` étranger ;
+- **vérifié en direct** (serveur réel, fichier d'identités redirigé) : `register` 201 → `token`
+  200 → `/active` **401** sans jeton / **200** avec → `/me` 200 → `/request` avec un `userId`
+  étranger **403** → `/request` sans jeton **401** ;
+- ⚠️ **changement cassant** pour les applications déjà installées (0.6.x) : leurs appels
+  street-medic sans jeton reçoivent désormais 401 → une release client est nécessaire.
+
+**Reste à faire (suivi)** : les autres endpoints « citoyens » (votes d'alertes, groupe de
+confiance, `sync-push`) utilisent encore le `userId` du corps ; la même bascule vers
+`requireIdentity` est recommandée (le service est prêt, il suffit de l'appliquer route par
+route).
+
 ### 1.4 🟠 CORS « reflète tout » avec credentials
 
 `server/src/primary.js:83` : `cors({ origin: true, credentials: true })`. Tout site tiers obtient
@@ -152,6 +229,17 @@ app.use(cors({
 ```
 (Les clients Flutter mobiles n'envoient pas d'`Origin` : `!origin` les laisse passer.)
 
+**✅ Appliqué le 30/12/2026** : nouveau module `server/src/middleware/cors.js`
+(`buildCorsOptions()`), utilisé par `primary.js` **et** `backup.js` (qui était passé à `cors()`
+grand ouvert), avec liste blanche `config.corsAllowedOrigins` — défaut
+`https://streetphare.ddns.net,https://streetphare.be,https://www.streetphare.be`
+(`https://streetphare.be` est nécessaire : `web_vitrine/create_event.html` poste directement sur
+`/api/events/submit`), surchargeable via `CORS_ALLOWED_ORIGINS`. `localhost`/`127.0.0.1` sont
+tolérés **hors production** uniquement. Une origine refusée ne reçoit aucun en-tête CORS et est
+journalisée (`[CORS] ⛔ Origine refusée : …`) ; les requêtes sans en-tête `Origin` restent
+acceptées. Vérifié en direct : `Origin: https://evil.example` → pas d'`Access-Control-Allow-Origin`,
+`Origin: https://streetphare.be` → en-tête reflété.
+
 ### 1.5 🟠 Corps de requête jusqu'à 10 Mo sur *toutes* les routes
 
 `primary.js:84-85` : `express.json({ limit: '10mb' })` + `urlencoded({ limit: '10mb' })`.
@@ -160,6 +248,14 @@ répété sature le processus unique (`instances: 1` dans `ecosystem.config.js`)
 
 **Correctif** : `limit: '256kb'` par défaut + limite spécifique sur les routes qui en ont besoin
 (`/api/bug-reports`, `/api/admin/events`) et refus explicite `413`.
+
+**✅ Appliqué le 30/12/2026** : module `server/src/middleware/bodyParsers.js`
+(`installBodyParsers(app)`), utilisé par `primary.js` et `backup.js` — **256 Ko** par défaut,
+**1 Mo** sur `/api/sync-push` (lot de rattrapage : jusqu'à 200 alertes par cycle côté client),
+`/api/sync/full` et `/api/bug-reports` (rapport + journal applicatif). Au dépassement :
+`413 {"error":"Corps de requête trop volumineux.","code":"PAYLOAD_TOO_LARGE","limit":"256kb"}` ;
+JSON malformé : `400 {"error":"JSON invalide"}` (au lieu d'une page HTML). Vérifié en direct :
+300 Ko sur `/api/alerts` → 413, 300 Ko sur `/api/sync-push` → accepté par le parseur.
 
 ### 1.6 🟠 Proxy de tuiles : paramètres non validés, aucun cache
 
@@ -177,6 +273,14 @@ if (!/^\d{1,2}$/.test(z) || !/^\d{1,7}$/.test(x) || !/^\d{1,7}$/.test(y)) {
   return res.status(400).json({ error: 'Coordonnées de tuile invalides' });
 }
 ```
+
+**✅ Appliqué le 30/12/2026** : la route et ses limiteurs sont sortis de `primary.js` vers
+`server/src/routes/tiles.js` (monté sur `/tiles`), avec `parseTileCoords(z, x, y)` :
+chiffres uniquement, `0 ≤ z ≤ 19`, `0 ≤ x, y < 2^z` → `400 {"error":"Coordonnées de tuile
+invalides"}` hors schéma (`..`, `1e2`, `+3`, ` 3`, `../x`… tous refusés). Vérifié en direct :
+`/tiles/0/1/0.png` → 400, `/tiles/12/2048/1361.png` → 200 `image/png`.
+**Reste à faire (suivi)** : aucun cache (disque ou mémoire) — chaque tuile refait un aller-retour
+vers `tile.openstreetmap.org`, ce qui reste sous-optimal vis-à-vis de la politique d'usage OSM.
 
 ### 1.7 🟡 Endpoints PHP de la vitrine sans limitation ni taille maximale
 
@@ -323,6 +427,11 @@ Ajout CI minimal (job `analyze-and-test`, après `flutter test`) :
 
 - Le helper `log(category, message)` (horodatage + `console.log`) est **recopié** dans
   `primary.js:50-62` et `rbac.js:26-38` → extraire `src/logger.js` (format unique, testable) ;
+  **✅ en partie le 30/12/2026** : `server/src/logger.js` créé et utilisé par `primary.js`,
+  `backup.js`, `rbac.js` et `routes/tiles.js` ; **il reste 11 modules** avec leur copie locale
+  (`store.js`, `sync.js`, `admin.js`, `adminEvents.js`, `adminService.js`, `moderators.js`,
+  `mailer.js`, `simulation.js`, `scoutService.js`, `eventAdminService.js`, `pendingEventService.js`)
+  → à basculer sur `require('./logger')` au fil de l'eau ;
 - `userKeyGenerator` et les 3 limiteurs vivent dans `routes/api.js` mais sont consommés par
   `primary.js` (import croisé route → serveur) → `src/middleware/rateLimits.js` ;
 - `store.js` (1 429 lignes) cumule persistance JSON, consensus, géorepérage, streetmedic et
@@ -541,9 +650,9 @@ information exploitable dans six mois.
 | # | Action | Axe | Effort | Gain |
 | --- | --- | --- | --- | --- |
 | 1 | Retirer l'acceptation du JWT via `?token=` (`rbac.js:52`) | Sécurité | 15 min | 🔴 Fuite de jetons dans les logs — **✅ fait le 30/12/2026** (cf. §1.1) |
-| 2 | Clé de rate-limit = IP + identifiant (`api.js:37-46`) | Sécurité | 30 min | 🔴 Anti-abus réellement effectif |
-| 3 | CORS liste blanche + `json limit` 256 ko + validation `z/x/y` | Sécurité | 1 h | 🟠 Surface d'attaque serveur |
-| 4 | Restreindre `/api/streetmedic/active` et les missions (jeton signé) | Sécurité/RGPD | 1 j | 🔴 Positions de volontaires exposées |
+| 2 | Clé de rate-limit = IP + identifiant (`api.js:37-46`) | Sécurité | 30 min | 🔴 Anti-abus réellement effectif — **✅ fait le 30/12/2026** : double couche quota par identité + plafond par IP (cf. §1.2) |
+| 3 | CORS liste blanche + `json limit` 256 ko + validation `z/x/y` | Sécurité | 1 h | 🟠 Surface d'attaque serveur — **✅ fait le 30/12/2026** (cf. §1.4, §1.5, §1.6) |
+| 4 | Restreindre `/api/streetmedic/active` et les missions (jeton signé) | Sécurité/RGPD | 1 j | 🔴 Positions de volontaires exposées — **✅ fait le 30/12/2026** : identité auto-certifiée Ed25519 + jeton HMAC (cf. §1.3) |
 | 5 | `npm update` + traiter `pm2`/`semver` ; `flutter pub upgrade` | MàJ | 30 min | 🟠 2 avis *moderate*, 6 paquets à jour |
 | 6 | Archiver `RAPPORT_PROJET.md` + corriger les 2 renvois `docs/` | Doc | 30 min | 🔴 Fausses alertes, liens morts |
 | 7 | `applicationId` définitif (sortir de `com.example.*`) | Release | 30 min | 🟠 Bloque une future publication |

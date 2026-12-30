@@ -12,7 +12,10 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { installHttpLogging, redactUrl } = require('./httpLogger');
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { log } = require('./logger');
+const { buildCorsOptions } = require('./middleware/cors');
+const { installBodyParsers } = require('./middleware/bodyParsers');
+const { rateLimit } = require('express-rate-limit');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const http = require('http');
@@ -21,9 +24,10 @@ const config = require('./config');
 const store = require('./store');
 const sync = require('./sync');
 const apiRoutes = require('./routes/api');
-const { userKeyGenerator } = apiRoutes;
+const { userKeyGenerator, createIpCeilingLimiter, IP_MULTIPLIER } = require('./middleware/rateLimits');
 const adminRoutes = require('./routes/admin');
 const streetmedicRoutes = require('./routes/streetmedic');
+const identityRoutes = require('./routes/identity');
 const simulationRoutes = require('./routes/simulation');
 const { verifyWsToken } = require('./middleware/auth');
 const { setAdminBroadcaster, setMeshBroadcaster, broadcast, broadcastToAll } = require('./services/broadcast');
@@ -35,21 +39,6 @@ const { auditMiddleware } = require('./services/auditLog');
 
 const app = express();
 
-// ── Log helper formaté [HH:MM:SS - DD/MM] - [CATEGORY] Message ────────────
-const log = (category, message) => {
-  const now = new Date();
-  const ts = [
-    String(now.getHours()).padStart(2, '0'),
-    String(now.getMinutes()).padStart(2, '0'),
-    String(now.getSeconds()).padStart(2, '0'),
-    ' - ',
-    String(now.getDate()).padStart(2, '0'),
-    '/',
-    String(now.getMonth() + 1).padStart(2, '0'),
-  ].join('');
-  console.log(`[${ts}] - [${category}] ${message}`);
-};
-
 // ── Middlewares ──────────────────────────────────────────────────────────
 app.use(helmet({
   contentSecurityPolicy: false,
@@ -59,9 +48,12 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   // HSTS désactivé : Caddy gère le TLS et les en-têtes HSTS.
 }));
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// CORS : liste blanche d'origines navigateur (voir middleware/cors.js).
+app.use(cors(buildCorsOptions()));
+
+// Corps de requête : 256 Ko par défaut, 1 Mo sur les routes de rattrapage
+// (voir middleware/bodyParsers.js ; 413 JSON au dépassement).
+installBodyParsers(app);
 
 // ── Trust Proxy — Récupère la vraie IP du client via X-Forwarded-For ──
 app.set('trust proxy', 1);
@@ -74,6 +66,18 @@ app.use(auditMiddleware());
 installHttpLogging(app);
 
 // ── Rate Limiting — Protection anti-brute force sur toutes les routes ──
+// Deux couches (cf. middleware/rateLimits.js) : quota par identité puis
+// plafond par IP (borne absolue contre l'énumération d'identifiants).
+const shouldSkipBackupRateLimit = (req) => {
+  // Ne pas limiter les requêtes de synchronisation entre serveurs
+  // ni les requêtes de sync client (sync-push, sync-check).
+  if (req.path.startsWith('/api/sync')) return true;
+  if (req.path === '/api/ping') return true;
+  return false;
+};
+
+const RATE_LIMIT_MESSAGE = 'Trop de requêtes. Veuillez réessayer plus tard.';
+
 const limiter = rateLimit({
   windowMs: config.rateLimitWindowMs,
   max: config.rateLimitMax,
@@ -82,7 +86,7 @@ const limiter = rateLimit({
   // ── PER-USER ── quota PAR UTILISATEUR (identifiant éphémère, repli IP).
   keyGenerator: userKeyGenerator,
   message: {
-    error: 'Trop de requêtes. Veuillez réessayer plus tard.',
+    error: RATE_LIMIT_MESSAGE,
   },
   handler: (req, res, _next, options) => {
     log('RATELIMIT', `⛔ Limite atteinte — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
@@ -91,20 +95,31 @@ const limiter = rateLimit({
       retryAfterMs: options.windowMs,
     });
   },
-  skip: (req) => {
-    // Ne pas limiter les requêtes de synchronisation entre serveurs
-    // ni les requêtes de sync client (sync-push, sync-check).
-    if (req.path.startsWith('/api/sync')) return true;
-    if (req.path === '/api/ping') return true;
-    return false;
-  },
+  skip: shouldSkipBackupRateLimit,
 });
 app.use(limiter);
+
+const globalIpCeiling = createIpCeilingLimiter({
+  windowMs: config.rateLimitWindowMs,
+  limit: config.rateLimitMax * IP_MULTIPLIER,
+  message: RATE_LIMIT_MESSAGE,
+  code: 'IP_RATE_LIMITED',
+  handler: (req, res, _next, options) => {
+    log('RATELIMIT', `⛔ Plafond IP atteint — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
+    res.status(429).json({
+      error: options.message.error,
+      code: options.message.code,
+      retryAfterMs: options.windowMs,
+    });
+  },
+});
+app.use(globalIpCeiling);
 
 app.get(['/admin', '/admin/', '/admin/index.html'], adminDashboard.handler);
 app.use('/admin', express.static(path.join(__dirname, '..', 'public', 'admin')));
 app.use('/public', express.static(path.join(__dirname, '..', 'public')));
 app.use('/api', apiRoutes);
+app.use('/api/identity', identityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin/simulation', simulationRoutes);
 app.use('/api/streetmedic', streetmedicRoutes);

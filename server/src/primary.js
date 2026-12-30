@@ -17,7 +17,10 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { installHttpLogging, redactUrl } = require('./httpLogger');
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { log } = require('./logger');
+const { buildCorsOptions } = require('./middleware/cors');
+const { installBodyParsers } = require('./middleware/bodyParsers');
+const { rateLimit } = require('express-rate-limit');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const http = require('http');
@@ -31,10 +34,16 @@ runtimeConfig.load();
 const store = require('./store');
 const sync = require('./sync');
 const apiRoutes = require('./routes/api');
-const { userKeyGenerator } = apiRoutes;
+const tileRoutes = require('./routes/tiles');
+const {
+  userKeyGenerator,
+  createIpCeilingLimiter,
+  IP_MULTIPLIER,
+} = require('./middleware/rateLimits');
 const adminRoutes = require('./routes/admin');
 const adminEventRoutes = require('./routes/adminEvents');
 const streetmedicRoutes = require('./routes/streetmedic');
+const identityRoutes = require('./routes/identity');
 const simulationRoutes = require('./routes/simulation');
 const { verifyWsToken } = require('./middleware/auth');
 const { setAdminBroadcaster, setMeshBroadcaster, broadcast, broadcastToAll } = require('./services/broadcast');
@@ -45,21 +54,6 @@ const adminDashboard = require('./services/adminDashboard');
 const { auditMiddleware } = require('./services/auditLog');
 
 const app = express();
-
-// ── Log helper formaté [HH:MM:SS - DD/MM] - [CATEGORY] Message ────────────
-const log = (category, message) => {
-  const now = new Date();
-  const ts = [
-    String(now.getHours()).padStart(2, '0'),
-    String(now.getMinutes()).padStart(2, '0'),
-    String(now.getSeconds()).padStart(2, '0'),
-    ' - ',
-    String(now.getDate()).padStart(2, '0'),
-    '/',
-    String(now.getMonth() + 1).padStart(2, '0'),
-  ].join('');
-  console.log(`[${ts}] - [${category}] ${message}`);
-};
 
 // ── Middlewares ──────────────────────────────────────────────────────────
 // Helmet avec HSTS activé (force HTTPS pour les navigateurs)
@@ -75,14 +69,15 @@ app.use(helmet({
   // HSTS désactivé : Caddy gère le TLS et les en-têtes HSTS.
   // Le serveur Node.js ne doit PAS rediriger HTTP→HTTPS lui-même.
 }));
-// FIX v3.3.4 : CORS permissif pour le reverse-proxy Caddy.
-// Caddy transmet l'Origin du client mobile via header_up Origin {header.origin}.
-// Le middleware cors() avec origin: true accepte tout Origin (la sécurité
-// est assurée par Caddy en amont : TLS, rate limiting, HSTS).
-// Sans cela, les connexions WebSocket sans Origin étaient rejetées → code 1006.
-app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// ── CORS : LISTE BLANCHE d'origines navigateur (voir middleware/cors.js) ──
+// Remplace l'ancien `origin: true` qui reflétait n'importe quelle origine
+// avec `credentials: true`. Les clients sans en-tête `Origin` (app Flutter
+// mobile, WebSocket dart:io, serveur→serveur, healthchecks) restent acceptés.
+app.use(cors(buildCorsOptions()));
+
+// ── Corps de requête : 256 Ko par défaut, 1 Mo sur les routes de rattrapage ──
+// (voir middleware/bodyParsers.js ; renvoie un 413 JSON au dépassement).
+installBodyParsers(app);
 
 // ── Trust Proxy — Récupère la vraie IP du client via X-Forwarded-For ──
 // Caddy transmet l'IP réelle du citoyen dans le header X-Forwarded-For.
@@ -105,6 +100,26 @@ installHttpLogging(app);
 
 // ── Rate Limiting — Protection anti-brute force sur toutes les routes ──
 // Configurable via RATE_LIMIT_WINDOW_MS et RATE_LIMIT_MAX.
+//
+// Deux couches (cf. middleware/rateLimits.js) :
+//   - `limiter` : quota PAR IDENTITÉ (userId/peerId fourni par le client, repli
+//     sur l'IP via `trust proxy`), équitable derrière un NAT ;
+//   - `globalIpCeiling` : plafond PAR IP, borne absolue qu'un client ne peut
+//     pas contourner en changeant d'identifiant à chaque requête.
+const shouldSkipGlobalRateLimit = (req) => {
+  // Ne pas limiter les requêtes de synchronisation entre serveurs
+  // ni les requêtes de sync client (sync-push, sync-check).
+  if (req.path.startsWith('/api/sync')) return true;
+  // Ne pas limiter le ping (healthcheck).
+  if (req.path === '/api/ping') return true;
+  // Les tuiles ont LEUR PROPRE limite (tileLimiter, également par IP),
+  // pour ne pas consommer le quota API global de l'utilisateur.
+  if (req.path.startsWith('/tiles')) return true;
+  return false;
+};
+
+const GLOBAL_RATE_LIMIT_MESSAGE = 'Trop de requêtes. Veuillez réessayer plus tard.';
+
 const limiter = rateLimit({
   windowMs: config.rateLimitWindowMs,
   max: config.rateLimitMax,
@@ -115,7 +130,7 @@ const limiter = rateLimit({
   // identifiant (GET). Chaque utilisateur dispose ainsi de son budget propre.
   keyGenerator: userKeyGenerator,
   message: {
-    error: 'Trop de requêtes. Veuillez réessayer plus tard.',
+    error: GLOBAL_RATE_LIMIT_MESSAGE,
   },
   handler: (req, res, /* next */ _next, options) => {
     log('RATELIMIT', `⛔ Limite atteinte — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
@@ -124,21 +139,27 @@ const limiter = rateLimit({
       retryAfterMs: options.windowMs,
     });
   },
-  // Routes exclues du rate limiting : WebSocket (géré par leur propre
-  // mécanisme de rate limiting) et sync interne Primary↔Backup.
-  skip: (req) => {
-    // Ne pas limiter les requêtes de synchronisation entre serveurs
-    // ni les requêtes de sync client (sync-push, sync-check).
-    if (req.path.startsWith('/api/sync')) return true;
-    // Ne pas limiter le ping (healthcheck).
-    if (req.path === '/api/ping') return true;
-    // Les tuiles ont LEUR PROPRE limite (tileLimiter, également par IP),
-    // pour ne pas consommer le quota API global de l'utilisateur.
-    if (req.path.startsWith('/tiles')) return true;
-    return false;
-  },
+  skip: shouldSkipGlobalRateLimit,
 });
 app.use(limiter);
+
+// Plafond par IP (toutes identités confondues) : ×`RATE_LIMIT_IP_MULTIPLIER`
+// le quota par identité. Empêche l'énumération d'identifiants.
+const globalIpCeiling = createIpCeilingLimiter({
+  windowMs: config.rateLimitWindowMs,
+  limit: config.rateLimitMax * IP_MULTIPLIER,
+  message: GLOBAL_RATE_LIMIT_MESSAGE,
+  code: 'IP_RATE_LIMITED',
+  handler: (req, res, _next, options) => {
+    log('RATELIMIT', `⛔ Plafond IP atteint — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
+    res.status(429).json({
+      error: options.message.error,
+      code: options.message.code,
+      retryAfterMs: options.windowMs,
+    });
+  },
+});
+app.use(globalIpCeiling);
 
 // ── Route GET /admin — DÉCLARÉE AVANT express.static pour éviter le conflit ──
 // Le flag d'environnement est injecté côté serveur : l'onglet « Simulation »
@@ -149,56 +170,13 @@ app.get(['/admin', '/admin/', '/admin/index.html'], adminDashboard.handler);
 app.use('/admin', express.static(path.join(__dirname, '..', 'public', 'admin')));
 app.use('/public', express.static(path.join(__dirname, '..', 'public')));
 
-// ── Rate Limiting des tuiles de carte — PAR UTILISATEUR ──────────────────
-// Le trafic de tuiles (volume élevé) est ISOLÉ des routes API. Chaque
-// utilisateur (IP réelle via X-Forwarded-For) dispose de son PROPRE budget,
-// afin qu'aucun utilisateur n'épuise le quota des autres.
-// Le handler renvoie 429 avec un code identifiable : l'app affiche alors
-// « patientez avant de charger de nouvelles zones de la carte ».
-const tileLimiter = rateLimit({
-  windowMs: config.rateLimitWindowMs,
-  max: config.tileRateLimitMax,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: userKeyGenerator,
-  message: {
-    error: 'Limite de tuiles atteinte. Patientez avant de charger de nouvelles zones de la carte.',
-    code: 'TILE_RATE_LIMITED',
-  },
-  handler: (req, res, _next, options) => {
-    const retryAfterSec = Math.ceil(options.windowMs / 1000);
-    log('RATELIMIT', `⛔ Limite TUILLES atteinte — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
-    res.set('Retry-After', String(retryAfterSec));
-    res.status(429).json({
-      error: options.message.error,
-      code: options.message.code,
-      retryAfterMs: options.windowMs,
-    });
-  },
-});
-
 // ── Routes API ──────────────────────────────────────────────────────────
-// ── Proxy de tuiles OSM (les clients téléchargent les cartes via StreetPhare) ─
-// Le client ne sollicite jamais tile.openstreetmap.org directement :
-// il passe par ce proxy qui relaie (et pourra mettre en cache) les tuiles.
-app.get('/tiles/:z/:x/:y.png', tileLimiter, async (req, res) => {
-  const { z, x, y } = req.params;
-  const tileUrl = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-  try {
-    const r = await fetch(tileUrl, {
-      headers: { 'User-Agent': 'StreetPhare/3.0 (proxy tuiles OSM)' },
-    });
-    if (!r.ok) return res.status(r.status).end();
-    const buf = Buffer.from(await r.arrayBuffer());
-    res.set('Content-Type', 'image/png');
-    res.set('Cache-Control', 'public, max-age=86400');
-    res.send(buf);
-  } catch (e) {
-    res.status(502).json({ error: 'Proxy tuiles indisponible' });
-  }
-});
+// Proxy de tuiles OSM (les clients téléchargent les cartes via StreetPhare) :
+// la validation z/x/y et les limiteurs dédiés vivent dans routes/tiles.js.
+app.use('/tiles', tileRoutes);
 
 app.use('/api', apiRoutes);
+app.use('/api/identity', identityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin/events', adminEventRoutes);
 app.use('/api/streetmedic', streetmedicRoutes);
