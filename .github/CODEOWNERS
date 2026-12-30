@@ -1,0 +1,13 @@
+# Propriétaires de code (GitHub CODEOWNERS).
+#
+# Le propriétaire est automatiquement ajouté comme relecteur des pull requests
+# qui touchent les chemins ci-dessous. Pour exiger sa validation avant fusion :
+# Settings → Branches → protection de `main` → « Require review from Code Owners ».
+
+*                                   @Deolin
+
+# Chemins sensibles (CI/CD, signature, sécurité) : relecture obligatoire recommandée.
+/.github/                           @Deolin
+/scripts/                           @Deolin
+/docs/SIGNING.md                    @Deolin
+/SECURITY.md                        @Deolin

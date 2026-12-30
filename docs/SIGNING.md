@@ -46,9 +46,25 @@ place possible. Preuve mesurée (SHA-256 du certificat) :
   - décode `secrets.STREETPHARE_KEYSTORE_BASE64` vers
     `android/app/streetphare-release.jks` (échec explicite si le secret manque) ;
   - passe les 4 variables aux builds `flutter build apk` / `appbundle` ;
-  - **vérifie avec `apksigner`** que l'APK n'est pas signé `CN=Android Debug`
-    (échec du job sinon) ;
+  - **vérifie avec `apksigner`** que les **3 APK** (`armeabi-v7a`, `arm64`,
+    `x86_64`) ne sont pas signés `CN=Android Debug` (échec du job sinon) ;
   - supprime le keystore temporaire en fin de job (`if: always()`).
+- `.github/workflows/verify-signing.yml` (workflow manuel) : contrôle les 4
+  secrets **avant** de publier — présence, mot de passe du keystore, alias, mot
+  de passe de la clé, et **empreinte SHA-256 du certificat**.
+
+### Empreinte de la clé de release
+
+L'identité de la clé de release StreetPhare est figée par l'empreinte SHA-256 de
+son certificat :
+
+```text
+STREETPHARE_CERT_SHA256 = C6B9B67738F771FE12665EF66DD74D4839E2C74D4B92568C4E110F5F42815BE0
+```
+
+Elle est déclarée en tête de `.github/workflows/verify-signing.yml`
+(variable `env: STREETPHARE_CERT_SHA256`). Toute clé dont l'empreinte diffère
+est refusée : elle casserait les mises à jour en place.
 
 ## Mise en place (une fois)
 
@@ -58,7 +74,9 @@ place possible. Preuve mesurée (SHA-256 du certificat) :
    powershell -ExecutionPolicy Bypass -File scripts/generate_release_keystore.ps1
    ```
    Crée `android/app/streetphare-release.jks` + `android/key.properties`
-   (tous deux ignorés par git) et affiche les commandes de copie des secrets.
+   (tous deux ignorés par git) et affiche les commandes de copie des secrets
+   ainsi que l'**empreinte SHA-256 du certificat** (à reporter dans
+   `STREETPHARE_CERT_SHA256` si la clé change un jour).
 2. **Sauvegarder** ces 2 fichiers hors du dépôt (gestionnaire de mots de passe) :
    `android/key.properties` contient le mot de passe du keystore.
 3. Dans GitHub → **Settings → Secrets and variables → Actions**, ajouter :
@@ -67,8 +85,12 @@ place possible. Preuve mesurée (SHA-256 du certificat) :
    - `STREETPHARE_KEYSTORE_PASSWORD` : valeur de `storePassword` ;
    - `STREETPHARE_KEY_ALIAS` : `streetphare` ;
    - `STREETPHARE_KEY_PASSWORD` : valeur de `keyPassword`.
-4. Publier la release suivante (tag `vX.Y.Z`) : le job Android échoue si les
-   secrets manquent, et vérifie la signature avant publication.
+4. **Vérifier les secrets avant de publier** : onglet Actions → workflow
+   « Vérifier les secrets de signature Android » (`verify-signing.yml`) → *Run
+   workflow*. Il échoue si un secret manque ou si l'empreinte du keystore n'est
+   pas celle de la clé de release StreetPhare.
+5. Publier la release suivante (tag `vX.Y.Z`) : le job Android échoue si les
+   secrets manquent, et vérifie la signature des 3 APK avant publication.
 
 ## Migration pour les installations déjà en place
 

@@ -55,7 +55,7 @@ lib/
 | **Serveur** | Node.js + Express 5 (primary/backup, JWT, rate-limiting) |
 | **Reverse proxy** | Caddy (TLS Let's Encrypt, HSTS) |
 | **Packaging serveur** | `esbuild` + Node SEA (exécutable autonome) |
-| **CI/CD** | GitHub Actions : `ci.yml` (analyse, format, tests), `release.yml` (builds Windows/Linux/Android + release GitHub), `static.yml` (site vitrine sur Pages), `verify-signing.yml` (secrets de signature Android) |
+| **CI/CD** | GitHub Actions : `ci.yml` (contrainte SDK Dart, format, analyse, tests Flutter + serveur, lint scripts/workflows, branding), `release.yml` (builds Windows/Linux/Android + release GitHub), `static.yml` (site vitrine sur Pages), `verify-signing.yml` (secrets et empreinte de la clé de signature Android) |
 
 ### Infrastructure réseau
 

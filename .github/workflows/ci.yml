@@ -6,10 +6,24 @@ on:
   pull_request:
     branches: [main]
 
+# Un seul run par branche : un nouveau push annule le run précédent devenu
+# obsolète (les PR ne sont vérifiées qu'une fois, sur le dernier commit).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
+  # ═════════════════════════════════════════════════════════════════════════════
+  # Client Flutter : format + analyse + tests + branding
+  # (mêmes étapes que la tâche VS Code « CI: vérification complète »)
+  # ═════════════════════════════════════════════════════════════════════════════
   analyze-and-test:
     name: Analyse & Tests Flutter
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -21,23 +35,126 @@ jobs:
           channel: "stable"
           cache: true
 
-      - name: get dependencies
+      - name: Installer les dépendances
         run: flutter clean && flutter pub get
 
-      - name: Analyze project source
-        run: flutter analyze
+      - name: Vérifier la contrainte du SDK Dart (pubspec.yaml)
+        run: bash scripts/check_dart_sdk.sh
 
-      - name: Verify Dart SDK constraint
-        run: dart --version
-
-      - name: Check formatting
+      - name: Vérifier le formatage (dart format)
         run: dart format --output=none --set-exit-if-changed .
 
-      - name: Static analysis
-        run: dart analyze
+      # `flutter analyze` couvre l'analyse statique complète (il appelle
+      # `dart analyze` avec le package config du projet) : inutile de lancer
+      # les deux (ancien doublon supprimé).
+      - name: Analyse statique (flutter analyze)
+        run: flutter analyze
 
-      - name: Run tests
+      - name: Lancer les tests Flutter
         run: flutter test
 
-      - name: Check branding assets sync
+      - name: Vérifier la synchronisation du branding
         run: node scripts/sync_branding.js --check
+
+  # ═════════════════════════════════════════════════════════════════════════════
+  # Serveur Node.js : tests unitaires (`node --test`, dossier server/test)
+  # ═════════════════════════════════════════════════════════════════════════════
+  server-tests:
+    name: Tests serveur Node.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Installer les dépendances
+        run: npm ci --no-audit --no-fund
+
+      # Les tests n'ont aucun accès réseau (Overpass simulé via `fetchOsmXml`)
+      # et tolèrent l'absence de `server/.env` (valeurs de développement).
+      - name: Lancer les tests (node --test)
+        env:
+          NODE_ENV: test
+        run: npm test
+
+  # ═════════════════════════════════════════════════════════════════════════════
+  # Hygiène des scripts et des workflows (syntaxe uniquement, aucune exécution)
+  # ═════════════════════════════════════════════════════════════════════════════
+  scripts-lint:
+    name: Lint des scripts & workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Vérifier la syntaxe des scripts shell (bash -n)
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh; do
+            bash -n "$f"
+            echo "✓ $f"
+          done
+
+      - name: Vérifier la syntaxe des scripts Node.js (node --check)
+        run: |
+          set -euo pipefail
+          for f in scripts/*.js; do
+            node --check "$f"
+            echo "✓ $f"
+          done
+
+      - name: Vérifier la syntaxe des scripts PowerShell (parseur)
+        shell: pwsh
+        run: |
+          $failed = $false
+          Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              Write-Host "✗ $($_.Name)"
+              $errors | ForEach-Object { Write-Host "   $($_.Message)" }
+              $failed = $true
+            } else {
+              Write-Host "✓ $($_.Name)"
+            }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Vérifier la validité YAML des workflows
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          python3 - <<'PY'
+          import glob
+          import sys
+
+          import yaml
+
+          files = sorted(
+              glob.glob(".github/**/*.yml", recursive=True)
+              + glob.glob(".github/**/*.yaml", recursive=True)
+          )
+          failed = False
+          for path in files:
+              try:
+                  with open(path, encoding="utf-8") as handle:
+                      yaml.safe_load(handle)
+                  print(f"✓ {path}")
+              except Exception as exc:  # noqa: BLE001 - on veut tout signaler
+                  print(f"✗ {path} : {exc}")
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY

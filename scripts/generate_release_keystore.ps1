@@ -105,10 +105,24 @@ keyPassword=$password
 "@
 [IO.File]::WriteAllText($keyProps, $propsContent, [Text.UTF8Encoding]::new($false))
 
+# ── Empreinte SHA-256 du certificat ─────────────────────────────────────────
+# C'est l'identité de la clé de release : elle doit être reportée dans
+# `.github/workflows/verify-signing.yml` (variable STREETPHARE_CERT_SHA256) pour
+# que le workflow de contrôle valide les secrets GitHub.
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$listOutput = (& $keytool -list -v -keystore $OutJks -storepass $password -alias $Alias 2>&1) -join "`n"
+$ErrorActionPreference = $prevEap
+$fpMatch = [regex]::Match($listOutput, 'SHA256:\s*([0-9A-Fa-f:]+)')
+$fingerprint = if ($fpMatch.Success) { ($fpMatch.Groups[1].Value -replace ':', '').ToUpperInvariant() } else { '(illisible)' }
+
 Write-Host ''
 Write-Host '✅ Clé de signature release générée.'
 Write-Host "   Keystore : $OutJks"
 Write-Host "   Config   : $keyProps (ignoré par git)"
+Write-Host "   Empreinte SHA-256 du certificat : $fingerprint"
+Write-Host '   ↳ à reporter dans .github/workflows/verify-signing.yml'
+Write-Host '     (variable STREETPHARE_CERT_SHA256, et docs/SIGNING.md)'
 Write-Host ''
 Write-Host '⚠️  SAUVEGARDEZ ces 2 fichiers en lieu sûr (hors dépôt) : sans cette clé,'
 Write-Host '    plus aucune mise à jour « en place » n''est possible (il faudrait'

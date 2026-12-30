@@ -1,0 +1,15 @@
+# Configuration du sélecteur d'issues (`.github/ISSUE_TEMPLATE/`).
+# Les modèles bug_report.md et feature_request.md sont proposés par défaut ;
+# `blank_issues_enabled: true` autorise aussi une issue vierge.
+blank_issues_enabled: true
+contact_links:
+  - name: Signaler une vulnérabilité (sécurité / vie privée)
+    url: https://github.com/Deolin/StreetPhare/blob/main/SECURITY.md
+    about: >-
+      Ne créez pas d'issue publique pour une faille de sécurité ou une fuite de
+      donnée : suivez la procédure décrite dans SECURITY.md.
+  - name: Guide de contribution
+    url: https://github.com/Deolin/StreetPhare/blob/main/CONTRIBUTING.md
+    about: >-
+      Conventions de code, tests, branches et processus de release
+      (CONTRIBUTING.md).

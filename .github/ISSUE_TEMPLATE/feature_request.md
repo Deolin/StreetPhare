@@ -1,20 +1,30 @@
 ---
-name: Feature request
-about: Suggest an idea for this project
-title: ''
-labels: ''
+name: Demande de fonctionnalité
+about: Proposer une idée ou une amélioration pour StreetPhare
+title: '[feature] '
+labels: 'enhancement'
 assignees: ''
-
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+<!--
+  ⚠️ StreetPhare est « RGPD by design » : toute proposition doit rester
+  compatible avec l'anonymat (pas de compte, pas de tracking, pas de collecte
+  de donnée personnelle). Voir SECURITY.md.
+-->
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
+**Le besoin**
+Le problème ou la frustration à l'origine de la demande.
 
-**Describe alternatives you've considered**
-A clear and concise description of any alternative solutions or features you've considered.
+**Solution proposée**
+Ce que vous aimeriez voir se passer.
 
-**Additional context**
-Add any other context or screenshots about the feature request here.
+**Alternatives envisagées**
+Autres pistes ou contournements déjà testés.
+
+**Impact technique (si connu)**
+- Cible concernée : [client Flutter / serveur Node.js / site vitrine]
+- Plateformes : [Android / Windows / Linux / Web]
+- Contraintes : [hors-ligne, P2P, chiffrement de bout en bout, i18n fr/en/nl/de…]
+
+**Contexte supplémentaire**
+Captures, références ou exemples.

@@ -14,6 +14,12 @@ on:
 permissions:
   contents: write
 
+# Une seule publication à la fois par tag : un second déclenchement sur le même
+# tag attend (les builds ne sont jamais annulés en cours de route).
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # ═════════════════════════════════════════════════════════════════════════════
   # Windows (EXE)
@@ -29,28 +35,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Résolution + écriture de la version dans `pubspec.yaml` : logique
+      # partagée par les 3 jobs de build via l'action composite
+      # `.github/actions/set-version` (plus de bloc dupliqué).
       - name: Définir la version de l'application (avant build)
         id: version
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$EVENT_NAME" = "push" ]; then
-            RAW_VERSION="$REF_NAME"
-          else
-            RAW_VERSION="$INPUT_VERSION"
-          fi
-          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "0.0.0" ]; then
-            RAW_VERSION="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
-          fi
-          bash scripts/set_version.sh "$RAW_VERSION"
-          # Tag normalisé (préfixe « v ») pour nommer les artefacts :
-          # ex. streetphare-v0.6.0-alpha-windows-x64.zip
-          NORM="$(printf '%s' "$RAW_VERSION" | sed -E 's/^[vV]+//')"
-          echo "tag=v$NORM" >> "$GITHUB_OUTPUT"
-          echo "Nomenclature des artefacts : streetphare-v$NORM-<os>-<arch>"
+        uses: ./.github/actions/set-version
+        with:
+          event-name: ${{ github.event_name }}
+          ref-name: ${{ github.ref_name }}
+          input-version: ${{ inputs.version }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -87,31 +81,20 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      # `fetch-depth: 0` (historique + tags complets), comme les jobs Windows et
+      # Android : cohérence de la résolution de version et des notes de release.
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Définir la version de l'application (avant build)
         id: version
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$EVENT_NAME" = "push" ]; then
-            RAW_VERSION="$REF_NAME"
-          else
-            RAW_VERSION="$INPUT_VERSION"
-          fi
-          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "0.0.0" ]; then
-            RAW_VERSION="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
-          fi
-          bash scripts/set_version.sh "$RAW_VERSION"
-          # Tag normalisé (préfixe « v ») pour nommer les artefacts :
-          # ex. streetphare-v0.6.0-alpha-linux-x64.tar.gz
-          NORM="$(printf '%s' "$RAW_VERSION" | sed -E 's/^[vV]+//')"
-          echo "tag=v$NORM" >> "$GITHUB_OUTPUT"
-          echo "Nomenclature des artefacts : streetphare-v$NORM-<os>-<arch>"
+        uses: ./.github/actions/set-version
+        with:
+          event-name: ${{ github.event_name }}
+          ref-name: ${{ github.ref_name }}
+          input-version: ${{ inputs.version }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -161,26 +144,11 @@ jobs:
 
       - name: Définir la version de l'application (avant build)
         id: version
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$EVENT_NAME" = "push" ]; then
-            RAW_VERSION="$REF_NAME"
-          else
-            RAW_VERSION="$INPUT_VERSION"
-          fi
-          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "0.0.0" ]; then
-            RAW_VERSION="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
-          fi
-          bash scripts/set_version.sh "$RAW_VERSION"
-          # Tag normalisé (préfixe « v ») pour nommer les artefacts :
-          # ex. streetphare-v0.6.0-alpha-android-arm64.apk
-          NORM="$(printf '%s' "$RAW_VERSION" | sed -E 's/^[vV]+//')"
-          echo "tag=v$NORM" >> "$GITHUB_OUTPUT"
-          echo "Nomenclature des artefacts : streetphare-v$NORM-<os>-<arch>"
+        uses: ./.github/actions/set-version
+        with:
+          event-name: ${{ github.event_name }}
+          ref-name: ${{ github.ref_name }}
+          input-version: ${{ inputs.version }}
 
       - name: Setup Java 21
         uses: actions/setup-java@v6
@@ -252,19 +220,30 @@ jobs:
       - name: Vérifier la signature release (clé stable, pas debug)
         shell: bash
         run: |
-          APK="build/app/outputs/flutter-apk/streetphare-${{ steps.version.outputs.tag }}-android-arm64.apk"
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           APKSIGNER="$(ls -d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
           if [ -z "$APKSIGNER" ]; then
             echo "::warning::apksigner introuvable — vérification de signature ignorée."
             exit 0
           fi
-          CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
-          echo "$CERTS" | grep -E "certificate DN|certificate SHA-256" || true
-          if echo "$CERTS" | grep -q "CN=Android Debug"; then
-            echo "::error::APK signé avec la clé de DEBUG → les mises à jour en place échoueront (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Configurez les secrets de signature (docs/SIGNING.md)."
-            exit 1
-          fi
+          # Les 3 APK (un par architecture) doivent tous être signés avec la clé
+          # de release : un seul APK signé debug casserait les mises à jour en
+          # place pour cette architecture.
+          for APK in \
+            "build/app/outputs/flutter-apk/streetphare-${TAG}-android-armeabi-v7a.apk" \
+            "build/app/outputs/flutter-apk/streetphare-${TAG}-android-arm64.apk" \
+            "build/app/outputs/flutter-apk/streetphare-${TAG}-android-x86_64.apk"; do
+            echo "── $APK"
+            CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
+            echo "$CERTS" | grep -E "certificate DN|certificate SHA-256" || true
+            if echo "$CERTS" | grep -q "CN=Android Debug"; then
+              echo "::error::APK signé avec la clé de DEBUG ($APK) → les mises à jour en place échoueront (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Configurez les secrets de signature (docs/SIGNING.md)."
+              exit 1
+            fi
+          done
+          echo "✅ Les 3 APK sont signés avec une clé de release (non debug)."
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
@@ -294,15 +273,23 @@ jobs:
   release:
     name: Créer la release GitHub
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [build-windows, build-linux, build-android]
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # ⚠️ Ce job ne rejoue PAS `scripts/set_version.sh` (les builds ont déjà
+      # gravé la version sur leurs runners respectifs) : il ne calcule que le
+      # tag, avec la même normalisation que l'action composite
+      # `.github/actions/set-version` pour rester aligné sur le nom des assets
+      # (`streetphare-v<version>-<os>-<arch>`).
       - name: Résoudre la version
         id: version
+        shell: bash
         run: |
+          set -euo pipefail
           if [ "${{ github.event_name }}" = "push" ]; then
             TAG="${{ github.ref_name }}"
           else
@@ -310,9 +297,13 @@ jobs:
             if [ -z "$VER" ] || [ "$VER" = "0.0.0" ]; then
               VER=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')
             fi
-            # Normalisation : retire un éventuel préfixe v/V pour éviter "vvX.Y.Z".
-            VER="$(printf '%s' "$VER" | sed -E 's/^[vV]+//')"
             TAG="v$VER"
+          fi
+          # Normalisation : un seul préfixe « v », jamais « vvX.Y.Z » ni « VX.Y.Z ».
+          TAG="v$(printf '%s' "$TAG" | sed -E 's/^[vV]+//')"
+          if [ "$TAG" = "v" ]; then
+            echo "::error::Tag de release vide (event=${{ github.event_name }}, ref=${{ github.ref_name }})."
+            exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Version de release: $TAG"

@@ -1,0 +1,75 @@
+name: Résoudre et appliquer la version
+description: >
+  Détermine la version à publier (tag poussé ou input `version`), la grave dans
+  `pubspec.yaml` via `scripts/set_version.sh` (numéro de build incrémenté) puis
+  expose le tag normalisé `v<version>` utilisé pour nommer les artefacts.
+
+# Action composite locale (`.github/actions/set-version`) : elle évite de
+# dupliquer le même bloc « Définir la version » dans chaque job de build de
+# `.github/workflows/release.yml` (Windows, Linux, Android).
+
+inputs:
+  event-name:
+    description: 'Nom de l''événement GitHub (`github.event_name`)'
+    required: true
+  ref-name:
+    description: 'Référence déclenchante (`github.ref_name`) : le tag si événement `push`'
+    required: false
+    default: ''
+  input-version:
+    description: 'Version saisie manuellement (`inputs.version`, workflow_dispatch)'
+    required: false
+    default: ''
+
+outputs:
+  tag:
+    description: 'Tag normalisé avec préfixe « v » (ex. `v0.6.1-alpha`)'
+    value: ${{ steps.resolve.outputs.tag }}
+  version:
+    description: 'Version sans préfixe « v » (ex. `0.6.1-alpha`)'
+    value: ${{ steps.resolve.outputs.version }}
+  build:
+    description: 'Numéro de build (`+N`) écrit dans `pubspec.yaml`'
+    value: ${{ steps.resolve.outputs.build }}
+
+runs:
+  using: composite
+  steps:
+    - name: Résoudre la version
+      id: resolve
+      shell: bash
+      env:
+        EVENT_NAME: ${{ inputs.event-name }}
+        REF_NAME: ${{ inputs.ref-name }}
+        INPUT_VERSION: ${{ inputs.input-version }}
+      run: |
+        set -euo pipefail
+
+        # Un tag poussé (événement `push`) est la source de vérité ; sinon on
+        # utilise l'input du workflow_dispatch. `scripts/set_version.sh` gère le
+        # repli sur la version courante de `pubspec.yaml` (input vide ou 0.0.0).
+        if [ "${EVENT_NAME:-}" = "push" ]; then
+          RAW_VERSION="${REF_NAME:-}"
+        else
+          RAW_VERSION="${INPUT_VERSION:-}"
+        fi
+
+        bash scripts/set_version.sh "$RAW_VERSION"
+
+        # On relit `pubspec.yaml` (source de vérité) plutôt que de recalculer la
+        # version : le tag des artefacts reste ainsi toujours cohérent avec ce
+        # qui est réellement embarqué dans les binaires.
+        VERSION_LINE="$(grep -m1 '^version:' pubspec.yaml)"
+        VERSION="$(printf '%s' "$VERSION_LINE" | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
+        BUILD="$(printf '%s' "$VERSION_LINE" | sed -E 's/.*\+([0-9]+).*/\1/')"
+
+        if [ -z "$VERSION" ] || ! printf '%s' "$BUILD" | grep -Eq '^[0-9]+$'; then
+          echo "::error::Version illisible dans pubspec.yaml : $VERSION_LINE"
+          exit 1
+        fi
+
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+        echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+        echo "Version appliquée : $VERSION+$BUILD → tag v$VERSION"
+        echo "Nomenclature des artefacts : streetphare-v$VERSION-<os>-<arch>"

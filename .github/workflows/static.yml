@@ -1,22 +1,22 @@
-# Simple workflow for deploying static content to GitHub Pages
-name: Deploy static content to Pages
+# Déploie le site vitrine (`web_vitrine/`, liste blanche) sur GitHub Pages.
+name: StreetPhare — Site vitrine (GitHub Pages)
 
 on:
-  # Runs on pushes targeting the default branch
+  # Déclenché sur push vers la branche par défaut.
   push:
     branches: ["main"]
 
-  # Allows you to run this workflow manually from the Actions tab
+  # Permet aussi un lancement manuel depuis l'onglet Actions.
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# Droits du GITHUB_TOKEN nécessaires au déploiement GitHub Pages.
 permissions:
   contents: read
   pages: write
   id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
+# Un seul déploiement à la fois : les runs en attente sont ignorés, mais un
+# déploiement en cours n'est JAMAIS annulé (publication de production).
 concurrency:
   group: "pages"
   cancel-in-progress: false
@@ -28,6 +28,7 @@ jobs:
   #  même job — listArtifacts() est scoped au run et peut revenir vide).
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -88,6 +89,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -5,7 +5,8 @@
 # Surveille :
 #   1. Les dépendances Flutter/Dart (pubspec.yaml, racine)
 #   2. Les dépendances Node.js du serveur (server/package.json)
-#   3. Les versions des GitHub Actions (.github/workflows/)
+#   3. Les dépendances Node.js du serveur MCP (mcp-server/package.json)
+#   4. Les versions des GitHub Actions (.github/workflows/*.yml, .github/actions/**)
 #
 # Les PR ouvertes par Dependabot déclenchent automatiquement le
 # workflow `ci.yml` (analyse + tests) via l'événement pull_request.
@@ -43,6 +44,23 @@ updates:
       time: "06:00"
       timezone: "Europe/Paris"
     open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps(dev)"
+      include: "scope"
+
+  # ─── Node.js (npm) — serveur MCP (outillage de développement) ──
+  - package-ecosystem: "npm"
+    directory: "/mcp-server"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:10"
+      timezone: "Europe/Paris"
+    open-pull-requests-limit: 5
     labels:
       - "dependencies"
       - "javascript"

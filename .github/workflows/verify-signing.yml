@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Empreinte SHA-256 du certificat de la clé de release StreetPhare
+  # (documentée dans docs/SIGNING.md). Une clé différente casserait les mises à
+  # jour « en place » (INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+  STREETPHARE_CERT_SHA256: C6B9B67738F771FE12665EF66DD74D4839E2C74D4B92568C4E110F5F42815BE0
+
 jobs:
   verify-signing:
     name: Vérifier keystore + secrets de signature
@@ -44,8 +50,9 @@ jobs:
           done
           echo "✅ Les 4 secrets sont définis."
 
-          # 2) Décodage du keystore base64
-          echo "$KEYSTORE_BASE64" | base64 -d > /tmp/release.jks
+          # 2) Décodage du keystore base64 (les espaces et retours à la ligne
+          #    collés avec le secret sont ignorés).
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > /tmp/release.jks
           echo "Keystore décodé : $(stat -c%s /tmp/release.jks) octets"
 
           # 3) Mot de passe du keystore + alias
@@ -64,10 +71,12 @@ jobs:
           echo "✅ keyPassword OK."
 
           # 5) Empreinte du certificat = clé de release stable de StreetPhare
-          FP="$(keytool -list -v -keystore /tmp/release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" \
-            | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d ':\r' | tr '[:lower:]' '[:upper:]')"
-          EXPECTED="C6B9B67738F771FE12665EF66DD74D4839E2C74D4B92568C4E110F5F42815BE0"
-          echo "Empreinte SHA-256 du certificat : $FP"
+          INFO="$(keytool -list -v -keystore /tmp/release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS")"
+          FP="$(printf '%s\n' "$INFO" | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d ':\r' | tr '[:lower:]' '[:upper:]')"
+          EXPECTED="$(printf '%s' "$STREETPHARE_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          echo "Titulaire du certificat : $(printf '%s\n' "$INFO" | awk -F'Owner: ' '/Owner:/ {print $2; exit}' | tr -d '\r')"
+          echo "Valide jusqu'au         : $(printf '%s\n' "$INFO" | awk -F'until: ' '/until:/ {print $2; exit}' | tr -d '\r')"
+          echo "Empreinte SHA-256       : $FP"
           if [ "$FP" != "$EXPECTED" ]; then
             echo "::error::Le keystore fourni dans les secrets (empreinte $FP) n'est pas la clé de release de StreetPhare ($EXPECTED). Les mises à jour en place échoueraient (INSTALL_FAILED_UPDATE_INCOMPATIBLE)."
             exit 1

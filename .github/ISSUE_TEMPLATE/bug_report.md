@@ -1,38 +1,38 @@
 ---
-name: Bug report
-about: Create a report to help us improve
-title: ''
-labels: ''
+name: Rapport de bug
+about: Signaler un comportement inattendu de StreetPhare
+title: '[bug] '
+labels: 'bug'
 assignees: ''
-
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+<!--
+  ⚠️ StreetPhare est conçu « RGPD by design » : n'incluez AUCUNE donnée
+  personnelle (email, téléphone, UUID d'appareil, position réelle, capture
+  contenant une adresse). Voir SECURITY.md.
+  Pour une faille de sécurité, n'ouvrez pas d'issue publique.
+-->
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+**Description du bug**
+Description claire et concise du problème.
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+**Étapes pour reproduire**
+1. Aller sur « … »
+2. Cliquer sur « … »
+3. Constater que « … »
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+**Comportement attendu**
+Ce que vous attendiez à la place.
 
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
+**Plateforme**
+- OS / appareil : [ex. Android 15 (Pixel 8), Windows 11, Ubuntu 24.04]
+- Version de StreetPhare : [ex. 0.6.1-alpha — visible dans Réglages → À propos]
+- Version de l'application serveur (si concerné) : [ex. 3.0.0, `server/package.json`]
+- Connexion : [BLE / WebSocket / Wi-Fi Direct / hors-ligne]
 
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Captures / journaux**
+Si pertinent, captures d'écran **anonymisées** ou extraits de
+`ClientDebugLogger` (sans position réelle ni identifiant d'appareil).
 
-**Additional context**
-Add any other context about the problem here.
+**Contexte supplémentaire**
+Tout autre élément utile à la compréhension du problème.

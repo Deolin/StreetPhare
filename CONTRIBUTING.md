@@ -147,12 +147,18 @@ npm run dev:backup              # backup sur :3001
 Avant d'ouvrir une PR, vérifiez au minimum :
 
 ```bash
+bash scripts/check_dart_sdk.sh          # SDK Dart compatible avec environment: sdk:
+dart format --output=none --set-exit-if-changed .
 flutter analyze
 flutter test
-dart format --output=none --set-exit-if-changed .
 node scripts/sync_branding.js --check   # cohérence du branding (le cas échéant)
 ```
 
+- Si vous touchez au **serveur** : `cd server && npm test` (tests `node --test`,
+  sans accès réseau — exécutés par le job `server-tests` de `ci.yml`).
+- Si vous touchez aux **scripts** (`scripts/*.sh`, `*.js`, `*.ps1`) ou aux
+  **workflows** : le job `scripts-lint` de `ci.yml` vérifie leur syntaxe
+  (`bash -n`, `node --check`, parseur PowerShell, YAML).
 - Les tests utilisent **`mocktail`** (voir `test/`).
 - La couverture de tests est encore faible sur les couches critiques
   (`network/`, `routing/`, `database/`) : toute contribution sur ces couches doit
@@ -203,10 +209,14 @@ Workflows GitHub Actions :
 
 | Workflow | Déclencheur | Rôle |
 | --- | --- | --- |
-| `ci.yml` | push/PR sur `main` | analyse, tests, format, branding |
+| `ci.yml` | push/PR sur `main` | contrainte SDK Dart, format, analyse et tests Flutter, branding, tests serveur (`server/`), lint des scripts et des workflows |
 | `release.yml` | tag `v*` (ou manuel) | construit les exécutables **Windows / Linux / Android (APK + AAB)** et crée la release GitHub |
 | `static.yml` | push sur `main` (ou manuel) | déploie le site vitrine (`web_vitrine/`, liste blanche) sur GitHub Pages |
-| `verify-signing.yml` | manuel (`workflow_dispatch`) | vérifie les 4 secrets de signature Android |
+| `verify-signing.yml` | manuel (`workflow_dispatch`) | vérifie les 4 secrets de signature Android et l'empreinte de la clé de release |
+
+> La résolution de version des jobs de build de `release.yml` (tag poussé ou
+> input `version` → `scripts/set_version.sh` → tag `v<version>`) est factorisée
+> dans l'action composite `.github/actions/set-version/action.yml`.
 
 > Il n'existe **pas** de workflow de build par plateforme : les builds Android,
 > Windows et Linux sont tous produits par `release.yml` (déclenché par un tag).
