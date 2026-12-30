@@ -2,6 +2,8 @@
 .dart_tool/
 .packages
 build/
+# Rapport de couverture produit par `flutter test --coverage` (lcov.info)
+coverage/
 .flutter-plugins
 .flutter-plugins-dependencies
 

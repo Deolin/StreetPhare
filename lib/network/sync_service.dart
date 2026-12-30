@@ -24,6 +24,7 @@ import '../core/network/peer_counter_service.dart';
 import '../core/network/shared_http_client.dart';
 import '../database/alert_ttl_policy.dart';
 import '../database/hive_alert_database.dart';
+import '../debug/debug_log.dart';
 import 'failover_manager.dart';
 import 'network_manager.dart';
 
@@ -40,7 +41,7 @@ class SyncService {
 
   Timer? _syncTimer;
   bool _started = false;
-  StreamSubscription? _serverSub;
+  StreamSubscription<ServerEndpoint>? _serverSub;
 
   /// Dernier timestamp de synchronisation réussie (pull).
   /// Initialisé à null → première sync = full pull.
@@ -184,7 +185,9 @@ class SyncService {
       if (body['retryAfterMs'] is int) {
         return body['retryAfterMs'] as int;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('sync_service', e);
+    }
 
     // Fallback : délai par défaut (1 minute).
     return 60000;

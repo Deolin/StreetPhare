@@ -24,6 +24,7 @@ import 'core/theme/skin_controller.dart';
 import 'core/theme/theme_controller.dart';
 import 'database/crypto_utils.dart';
 import 'debug/client_debug_logger.dart';
+import 'debug/debug_log.dart';
 import 'features/bug_report/presentation/bug_report_fab.dart';
 import 'features/bug_report/presentation/bug_report_service.dart';
 import 'features/events/presentation/event_manager.dart';
@@ -43,6 +44,7 @@ import 'features/streetmedic/presentation/streetmedic_service.dart';
 import 'features/trust_group/presentation/follow_request_dialog.dart';
 import 'features/trust_group/presentation/trust_group_service.dart';
 import 'features/tutorial/data/tutorial_store.dart';
+import 'l10n/app_localizations.dart';
 import 'network/bootstrap.dart';
 import 'network/network_config.dart';
 import 'network/network_coordinator.dart';
@@ -226,7 +228,7 @@ Future<void> _bootstrapApp(Future<void> orientationFuture) async {
     // Copie l'APK installé vers le stockage Documents persistant pour
     // la fonctionnalité de distribution P2P (partage sans Play Store).
     unawaited(
-      ApkBackupService.instance.init().catchError((e, st) {
+      ApkBackupService.instance.init().catchError((Object e, StackTrace st) {
         if (kDebugMode) {
           debugPrint('[main] ⚠ Erreur init APK backup : $e\n$st');
         }
@@ -448,7 +450,7 @@ Future<List<String>> _loadOrSeedBackupChain(SecretKey masterKey) async {
 /// réseau ou si la version a déjà été signalée.
 Future<void> _checkGithubUpdate() async {
   // Délai : laisse le temps à l'UI de se stabiliser après le splash.
-  await Future.delayed(const Duration(seconds: 10));
+  await Future<void>.delayed(const Duration(seconds: 10));
   try {
     final release = await GithubUpdateService.instance.checkAndRemember();
     if (release == null) return;
@@ -474,7 +476,7 @@ Future<void> _checkGithubUpdate() async {
 /// Le panneau est délibérément affiché APRÈS le splash (délai court) et jamais
 /// lorsque le kill switch de version bloque l'application.
 Future<void> _showWhatsNewIfNeeded() async {
-  await Future.delayed(const Duration(seconds: 3));
+  await Future<void>.delayed(const Duration(seconds: 3));
   if (VersionCheckService.instance.isObsolete) return;
   try {
     final context = navigatorKey.currentContext;
@@ -564,11 +566,15 @@ class _MemoryTrimObserver with WidgetsBindingObserver {
       final cache = PaintingBinding.instance.imageCache;
       cache.clear();
       cache.clearLiveImages();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('main', e);
+    }
     // 2) Cache mémoire des tuiles (octets bruts) des providers de carte.
     try {
       LocalFirstTileProvider.clearAllMemoryCaches();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('main', e);
+    }
   }
 }
 
@@ -608,8 +614,13 @@ class StreetPhareApp extends StatelessWidget {
 
                           // Support multilingue
                           locale: language.locale,
-                          // Ajout des délégués requis pour les composants Material (comme DropdownButton)
+                          // Délégués de localisation :
+                          //   - AppLocalizations.delegate : traductions de l'application
+                          //     (ARB `lib/l10n/*.arb`, cf. l10n.yaml — option A, audit §2.4) ;
+                          //   - les délégués globaux : libellés internes des composants
+                          //     Material/Cupertino (ex. DropdownButton, date pickers).
                           localizationsDelegates: const [
+                            AppLocalizations.delegate,
                             GlobalMaterialLocalizations.delegate,
                             GlobalWidgetsLocalizations.delegate,
                             GlobalCupertinoLocalizations.delegate,

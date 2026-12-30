@@ -37,6 +37,7 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../debug/debug_log.dart';
 import 'bug_report_database.dart';
 
 // ============================================================================
@@ -119,7 +120,7 @@ class BugReportService {
   /// Client HTTP réutilisé (fermé proprement à l'arrêt).
   http.Client? _httpClient;
   Timer? _flushTimer;
-  StreamSubscription? _connectivitySub;
+  StreamSubscription<dynamic>? _connectivitySub;
   bool _started = false;
   bool _flushing = false;
 
@@ -382,7 +383,9 @@ class BugReportService {
               attempts: entry.attempts + 1,
               lastError: e.toString(),
             );
-          } catch (_) {}
+          } catch (e) {
+            debugIgnored('bug_report_service', e);
+          }
         }
       }
 
@@ -488,7 +491,9 @@ class BugReportService {
       if (body['retryAfterMs'] is int) {
         return body['retryAfterMs'] as int;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('bug_report_service', e);
+    }
     return 60000; // Fallback : 1 minute.
   }
 
@@ -563,7 +568,9 @@ class BugReportService {
       if (io.Platform.isWindows) return 'windows';
       if (io.Platform.isMacOS) return 'macos';
       if (io.Platform.isLinux) return 'linux';
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('bug_report_service', e);
+    }
     return 'unknown';
   }
 

@@ -1,7 +1,7 @@
 # analysis_options.yaml — StreetPhare
 #
 # Règles d'analyse statique strictes activées le 29/06/2026 (P2.1).
-# Voir: docs/plan_et_audit_complet_28062026.md#P2.1
+# Voir: audit de juin 2026 (document non conservé) — P2.1
 
 analyzer:
   exclude:
@@ -12,6 +12,16 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+  # ── Modes stricts du langage (audit du 30/12/2026, §3.2) ───────────────
+  # strict-casts     : interdit les conversions implicites `dynamic` → T.
+  # strict-inference : interdit une inférence qui retombe sur `dynamic`.
+  # strict-raw-types : interdit `List`/`Map` sans argument de type.
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+
 include: package:flutter_lints/flutter.yaml
 
 linter:

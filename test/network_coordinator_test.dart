@@ -9,7 +9,7 @@
 //   - _purgeTimer — purge périodique TTL 1min
 //   - Gestion des erreurs réseau
 //
-// Réf: docs/plan_et_audit_complet_28062026.md#Anomalie-A4
+// Réf: audit de juin 2026 (document non conservé) — Anomalie-A4
 
 import 'package:flutter_streetphare/core/models/alert_model.dart';
 import 'package:flutter_streetphare/database/crypto_utils.dart';

@@ -18,10 +18,7 @@ const { ROLE_SCOUT, defaultPermissions } = require('./roles');
 
 const SCOUTS_PATH = path.join(__dirname, '..', '..', 'data', 'scouts.json');
 
-const log = (category, message) => {
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  console.log(`[${ts}] [${category}] ${message}`);
-};
+const { log } = require('../logger');
 
 class ScoutService {
   constructor() {

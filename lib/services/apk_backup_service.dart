@@ -166,7 +166,7 @@ class ApkBackupService {
       final dataAppDir = io.Directory('/data/app');
       if (!dataAppDir.existsSync()) return null;
 
-      const packageName = 'com.example.flutter_streetphare';
+      const packageName = 'be.streetphare.app';
       final candidates =
           dataAppDir.listSync().whereType<io.Directory>().where((d) {
         final name = d.path.split('/').last;

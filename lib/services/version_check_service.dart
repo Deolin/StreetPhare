@@ -204,7 +204,7 @@ class VersionCheckService {
 
   /// Affiche le dialogue modal disruptif (Kill Switch).
   void _showKillSwitchDialog(BuildContext context, String minVersion) {
-    showDialog(
+    showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (context) {

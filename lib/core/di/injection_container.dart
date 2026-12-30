@@ -11,20 +11,21 @@
 // Pour les tests :
 //   InjectionContainer.register<MyService>(MockMyService());
 //
-// Référence : docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md — Anomalie M8
-
-/// Clé d'identification de service pour le conteneur.
-typedef ServiceKey<T> = Type;
+// Référence : audit v2.2.0 (document non conservé) — Anomalie M8
 
 /// Conteneur léger d'injection de dépendances.
 ///
 /// Fonctionne comme un Service Locator avec possibilité
 /// d'enregistrer des instances ou des factories.
+///
+/// NB : la clé est le `Type` lui-même. L'ancien alias `ServiceKey<T> = Type`
+/// (jamais instancié ailleurs dans le dépôt) a été retiré : il imposait des
+/// types bruts (`Map<ServiceKey, …>`) que `strict-raw-types` signale.
 class InjectionContainer {
   InjectionContainer._();
 
-  static final Map<ServiceKey, dynamic> _instances = {};
-  static final Map<ServiceKey, dynamic Function()> _factories = {};
+  static final Map<Type, dynamic> _instances = {};
+  static final Map<Type, dynamic Function()> _factories = {};
 
   /// Enregistre une instance concrète (singleton).
   static void register<T>(T instance) {

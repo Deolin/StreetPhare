@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../debug/debug_log.dart';
 import '../features/events/domain/models/event_model.dart';
 import '../features/events/presentation/event_manager.dart';
 import 'apk_backup_service.dart';
@@ -39,7 +40,7 @@ class AppShareService {
 
   static final AppShareService instance = AppShareService._();
 
-  static const String packageName = 'com.example.flutter_streetphare';
+  static const String packageName = 'be.streetphare.app';
   static const String playStoreUrl =
       'https://play.google.com/store/apps/details?id=$packageName';
   static const String shareBaseUrl = String.fromEnvironment(
@@ -129,7 +130,9 @@ class AppShareService {
             eventData: decoded,
           );
         }
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('app_share_service', e);
+      }
     }
 
     // 2. URI (streetphare://invite?... ou https://.../invite?...)
@@ -151,7 +154,9 @@ class AppShareService {
           if (parsed is Map<String, dynamic>) {
             eventData = parsed;
           }
-        } catch (_) {}
+        } catch (e) {
+          debugIgnored('app_share_service', e);
+        }
       }
 
       if (code != null || eventData != null) {

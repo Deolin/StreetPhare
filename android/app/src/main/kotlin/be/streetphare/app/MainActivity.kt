@@ -9,7 +9,7 @@
 //   - "streetphare/map_tiles_status"       : EventChannel statut des téléchargements.
 //   - "streetphare/wifi_direct"            : Wi-Fi Direct natif (WifiP2pManager).
 //   - "streetphare/wifi_direct_events"     : EventChannel pairs / état du groupe P2P.
-package com.example.flutter_streetphare
+package be.streetphare.app
 
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice

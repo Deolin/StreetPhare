@@ -22,7 +22,6 @@ const http = require('http');
 
 const config = require('./config');
 const store = require('./store');
-const sync = require('./sync');
 const apiRoutes = require('./routes/api');
 const { userKeyGenerator, createIpCeilingLimiter, IP_MULTIPLIER } = require('./middleware/rateLimits');
 const adminRoutes = require('./routes/admin');

@@ -93,7 +93,7 @@ class ConnectivityService extends ChangeNotifier {
   DateTime? _isolationStartTime;
   bool _started = false;
   Timer? _periodicTimer;
-  StreamSubscription? _failoverSub;
+  StreamSubscription<ServerEndpoint>? _failoverSub;
 
   // ignore: prefer_final_fields
   bool _wasAnyLayerDown = false;

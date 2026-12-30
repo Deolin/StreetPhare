@@ -52,6 +52,7 @@ import '../core/models/alert_model.dart';
 import '../core/network/peer_counter_service.dart';
 import '../database/alert_ttl_policy.dart';
 import '../database/hive_alert_database.dart';
+import '../debug/debug_log.dart';
 import '../features/geofencing/presentation/geofencing_service.dart';
 import 'mesh_outbox.dart';
 
@@ -166,7 +167,7 @@ class P2PMeshService {
   final Map<String, MeshPeer> _peers = {};
   Timer? _gossipTimer;
   Timer? _discoveryTimer;
-  final List<StreamSubscription> _subs = [];
+  final List<StreamSubscription<dynamic>> _subs = [];
   bool _started = false;
 
   /// ANR fix : drapeau de drainage de la file d'entrée (0 = inactif,
@@ -673,9 +674,12 @@ class P2PMeshService {
       // Exclure l'hôte local (Requirement #3)
       if (peerId == localPeerId) return;
 
+      final rawTransport = json['t'];
       _peers[peerId] = MeshPeer(
         id: peerId,
-        transport: json['t'] ?? 'unknown',
+        transport: rawTransport is String && rawTransport.isNotEmpty
+            ? rawTransport
+            : 'unknown',
         lastSeen: DateTime.now().toUtc(),
       );
 
@@ -955,7 +959,9 @@ class P2PMeshService {
     if (!_outbox.isReady) return;
     try {
       await _outbox.prune();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('p2p_mesh_service', e);
+    }
     final due = _outbox.due();
     if (due.isEmpty) return;
     final now = DateTime.now().toUtc();

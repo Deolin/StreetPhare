@@ -1,10 +1,15 @@
 # features/alerts/
 
+> **⚠️ DOSSIER DOCUMENTAIRE — aucun code ici.**
+> La logique « alerte » vit ailleurs (voir la liste ci-dessous) ; ce README décrit une
+> extraction **cible**, pas encore planifiée (aucune ligne du plan d'action de
+> `docs/AUDIT_TECHNIQUE_2026-12-30.md` ne la couvre à ce jour).
+>
 > **TODO: Module Alertes — À séparer de database/ et network/**
 >
 > Ce dossier est prévu pour le module fonctionnel de gestion des alertes.
 > Actuellement, la logique « alerte » est intégralement dans :
-> - `database/alert_model.dart` — modèle Alert + sérialisation
+> - `core/models/alert_model.dart` — modèle Alert + sérialisation
 > - `database/alert_ttl_policy.dart` — politique TTL par type
 > - `database/alert_visibility_policy.dart` — règles de visibilité
 > - `database/hive_alert_database.dart` — persistance Hive
@@ -26,5 +31,5 @@
 > ```
 >
 > Références :
-> - [docs/plan_et_audit_complet_28062026.md](../../../docs/plan_et_audit_complet_28062026.md) — Anomalie N1
-> - [docs/reste_a_faire.md](../../../docs/reste_a_faire.md)
+> - audit de juin 2026 (document non conservé) — Anomalie N1
+> - reste à faire (document non conservé)

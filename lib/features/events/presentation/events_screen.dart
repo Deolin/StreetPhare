@@ -626,7 +626,7 @@ class _EventCard extends StatelessWidget {
     // utilisait des clés erronées ('start', 'destination.lat/lng').
     final qrData = jsonEncode(event.toJson());
 
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(ctx).colorScheme.surface,

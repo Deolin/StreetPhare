@@ -83,7 +83,7 @@ class NetworkCoordinator with WidgetsBindingObserver {
   Timer? _serverCheckTimer;
   Timer? _densityReportTimer;
   Timer? _peerHealthCheckTimer;
-  final List<StreamSubscription> _subs = [];
+  final List<StreamSubscription<dynamic>> _subs = [];
 
   final String _ephemeralUserId = generateEphemeralUserId();
   bool _initialized = false;

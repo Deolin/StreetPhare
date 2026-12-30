@@ -15,10 +15,8 @@ const { v4: uuidv4 } = require('uuid');
 
 const PENDING_PATH = path.join(__dirname, '..', '..', 'data', 'pendingEvents.json');
 
-const log = (category, message) => {
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  console.log(`[${ts}] [PENDING-EVENTS] ${message}`);
-};
+const { logFor } = require('../logger');
+const log = logFor('PENDING-EVENTS');
 
 class PendingEventService {
   constructor() {

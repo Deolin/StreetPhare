@@ -14,19 +14,7 @@ const path = require('path');
 const config = require('./config');
 
 // ── Log helper formaté [HH:MM:SS - DD/MM] ──────────────────────────────
-const log = (category, message) => {
-  const now = new Date();
-  const ts = [
-    String(now.getHours()).padStart(2, '0'),
-    String(now.getMinutes()).padStart(2, '0'),
-    String(now.getSeconds()).padStart(2, '0'),
-    ' - ',
-    String(now.getDate()).padStart(2, '0'),
-    '/',
-    String(now.getMonth() + 1).padStart(2, '0'),
-  ].join('');
-  console.log(`[${ts}] - [${category}] ${message}`);
-};
+const { log } = require('./logger');
 
 /// Chemin du fichier de persistance (configurable, surchargeable par
 /// `STORE_PATH` pour isoler les tests).

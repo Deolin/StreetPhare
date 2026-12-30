@@ -49,6 +49,7 @@ import '../../../database/alert_ttl_policy.dart';
 import '../../../database/alert_visibility_policy.dart';
 import '../../../database/hive_alert_database.dart';
 import '../../../debug/client_debug_logger.dart';
+import '../../../debug/debug_log.dart';
 import '../../../network/collective_panic_service.dart';
 import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
@@ -1005,19 +1006,25 @@ class _MapScreenState extends State<MapScreen>
         if (!mounted) return;
         _headingFusion.onGyroscope(e.x, e.y, e.z, DateTime.now());
       }, onError: (_) {});
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('map_screen', e);
+    }
     try {
       _accelSub = accelerometerEventStream().listen((e) {
         if (!mounted) return;
         _headingFusion.onAccelerometer(e.x, e.y, e.z);
       }, onError: (_) {});
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('map_screen', e);
+    }
     try {
       _userAccelSub = userAccelerometerEventStream().listen((e) {
         if (!mounted) return;
         _headingFusion.onUserAccelerometer(e.x, e.y, e.z);
       }, onError: (_) {});
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('map_screen', e);
+    }
   }
 
   /// Cap GPS (boussole réelle calculée depuis les positions satellites),
@@ -1073,7 +1080,9 @@ class _MapScreenState extends State<MapScreen>
         final t = 1.0 - math.exp(-dt * rate);
         final next = delta.abs() < 0.05 ? target : current + delta * t;
         _mapController.rotate(next);
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('map_screen', e);
+      }
     }
 
     final pos = _userPosition;
@@ -1136,7 +1145,9 @@ class _MapScreenState extends State<MapScreen>
             zoom = zoom + (targetZoom - zoom) * tz;
           }
           _mapController.move(LatLng(lat, lng), zoom);
-        } catch (_) {}
+        } catch (e) {
+          debugIgnored('map_screen', e);
+        }
       }
     }
   }
@@ -1671,7 +1682,7 @@ class _MapScreenState extends State<MapScreen>
 
   void _showEventNoEventWarning() {
     final s = AppLocale.instance.strings;
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: StreetPhareTheme.surface,
@@ -2971,7 +2982,7 @@ class _MapScreenState extends State<MapScreen>
         ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
         : null;
     Navigator.of(context).push(
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => HiveMessagingScreen(userPosition: pos),
       ),
     );
@@ -3169,7 +3180,7 @@ class _MapScreenState extends State<MapScreen>
   void _showAboutDialog(BuildContext context) {
     final s = AppLocale.instance.strings;
     final onSurface = Theme.of(context).colorScheme.onSurface;
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(ctx).colorScheme.surface,
@@ -3243,7 +3254,7 @@ class _MapScreenState extends State<MapScreen>
   void _onCollectivePanicAlert(CollectivePanicEvent event) {
     if (!mounted) return;
     final s = AppLocale.instance.strings;
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: StreetPhareTheme.surface,
@@ -3304,7 +3315,7 @@ class _MapScreenState extends State<MapScreen>
   // --------------------------------------------------------------------------
 
   void _openSettings() => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const SettingsScreen()),
+        MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
       );
 
   // --------------------------------------------------------------------------
@@ -4666,7 +4677,9 @@ class _MapScreenState extends State<MapScreen>
                                           // Rétablit le nord vers le haut.
                                           try {
                                             _mapController.rotate(0);
-                                          } catch (_) {}
+                                          } catch (e) {
+                                            debugIgnored('map_screen', e);
+                                          }
                                         }
                                       },
                                       child: Padding(
@@ -5578,7 +5591,7 @@ class _DebugButton extends StatelessWidget {
         : allLines;
     final recent = recentLines.join('\n');
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,

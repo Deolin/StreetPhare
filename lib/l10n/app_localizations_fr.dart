@@ -44,7 +44,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get languageSectionDescription =>
-      'Modifiez la langue de l\'application.';
+      'Modifiez la langue de l\'application en temps réel.';
 
   @override
   String get themeSectionTitle => 'Thème de l\'application';
@@ -76,11 +76,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get batterySaverDescription =>
-      'Réduit la fréquence des services et prolonge l\'autonomie.';
+      'Réduit la fréquence des scans GPS/BLE et prolonge l\'autonomie.';
 
   @override
   String get batterySaverSubtitle =>
-      'Réduit la fréquence pour économiser la batterie';
+      'Réduit la fréquence GPS et BLE pour économiser la batterie';
 
   @override
   String get batterySaverEnabledLabel => 'Mode Économe activé';
@@ -105,7 +105,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get notificationFilterAllDescription =>
-      'Notifie chaque événement du réseau';
+      'Notifie chaque micro-événement du réseau';
 
   @override
   String get notificationFilterNearbyLabel =>
@@ -113,7 +113,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get notificationFilterNearbyDescription =>
-      'Filtre : danger détecté à moins de 100 m';
+      'Filtre : danger ≥3 votes détecté à moins de 100 m';
 
   @override
   String get notificationFilterEventsLabel => 'Changements de points imminents';
@@ -131,7 +131,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get lowVisionDescription =>
-      'Active de très grands caractères, supprime les éléments décoratifs et réorganise les menus.';
+      'Active de très grands caractères, supprime le titre StreetPhare sur la carte et réorganise le menu de signalement en 2 colonnes (grands boutons tactiles). Activé automatiquement si TalkBack/VoiceOver est détecté.';
 
   @override
   String get lowVisionEnabled => 'Mode Malvoyant activé';
@@ -140,7 +140,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get lowVisionDisabled => 'Mode Malvoyant désactivé';
 
   @override
-  String get lowVisionStatusEnabled => 'Grands caractères, menus adaptés';
+  String get lowVisionStatusEnabled =>
+      'Grands caractères, 2 colonnes signalement';
 
   @override
   String get lowVisionStatusDisabled => 'Interface standard';
@@ -150,7 +151,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get messageFilterDescription =>
-      'Filtrez les messages reçus sur le réseau.';
+      'Filtrez les messages reçus sur le réseau décentralisé.';
 
   @override
   String get messageFilterAllLabel => 'Tous les messages';
@@ -177,10 +178,10 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get messageFilterAlertDescription =>
-      'Uniquement les alertes critiques';
+      'Uniquement les alertes critiques (type ALERT)';
 
   @override
-  String get avoidanceFiltersTitle => 'Filtres d\'évitement';
+  String get avoidanceFiltersTitle => 'Filtres d\'évitement (Route Safe)';
 
   @override
   String get avoidanceFiltersDescription =>
@@ -234,25 +235,26 @@ class AppLocalizationsFr extends AppLocalizations {
       'Destination par défaut de l\'événement actif';
 
   @override
-  String get routeDestSafeZoneLabel => 'Vers Zone Safe';
+  String get routeDestSafeZoneLabel =>
+      'Vers la Zone Safe / Centre de soins le plus proche';
 
   @override
   String get routeDestSafeZoneDescription =>
-      '⭐ Priorité absolue : zone de sécurité';
+      '⭐ Priorité absolue : zone de sécurité ou médecin de rue le plus proche';
 
   @override
-  String get routeDestCareCenterLabel => 'Centre de soins';
+  String get routeDestCareCenterLabel => 'Centre de soins le plus proche';
 
   @override
   String get routeDestCareCenterDescription =>
       'Street-medics ou secours de rue les plus proches';
 
   @override
-  String get routeDestExitPointLabel => 'Point de sortie';
+  String get routeDestExitPointLabel => 'Point de sortie le plus proche';
 
   @override
   String get routeDestExitPointDescription =>
-      'Zone d\'évacuation définie par l\'événement';
+      'Zone d\'évacuation définie dans le JSON de l\'événement';
 
   @override
   String get routeDestUserPointLabel => 'Point utilisateur';
@@ -414,6 +416,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get eventsNoEvent => 'Aucun événement actif pour le moment';
 
   @override
+  String get eventsQrScan => 'Scanner un QR Code';
+
+  @override
+  String get qrScanTitle => 'Scanner un QR Code';
+
+  @override
   String get eventsMyEvents => 'Mes événements';
 
   @override
@@ -435,7 +443,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get eventsSecurityDescription =>
-      'StreetPhare ne révèle le trajet qu à l\'heure paramétrée par les organisateurs.\n\nDe plus, chaque étape (point de rassemblement) disparaît automatiquement de la carte dès que son heure est dépassée de 5 minutes, ou que vous vous trouvez à moins de 30 m de ce point.';
+      'Pour éviter que le tracé d\'un événement ne soit détourné en amont, StreetPhare ne révèle le trajet qu à l\'heure paramétrée par les organisateurs.\n\nDe plus, chaque étape (point de rassemblement) disparaît automatiquement de la carte dès que son heure est dépassée de 5 minutes, ou que vous vous trouvez à moins de 30 m de ce point.';
 
   @override
   String get eventsEnterCodeError => 'Veuillez saisir un code d\'invitation.';
@@ -628,12 +636,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get mapIsolatedMessage =>
       'L\'application ne peut pas fonctionner pour le moment faute de connexion serveur ou de pairs (Hive) à proximité.';
-
-  @override
-  String get eventsQrScan => 'Scanner un QR Code';
-
-  @override
-  String get qrScanTitle => 'Scanner un QR Code';
 
   @override
   String get searchTitle => 'Rechercher';

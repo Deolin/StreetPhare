@@ -291,7 +291,7 @@ class _CategoryTile extends StatelessWidget {
         trailing:
             Icon(Icons.chevron_right, color: onSurface.withValues(alpha: 0.4)),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => _SettingsCategoryScreen(category: category),
           ),
         ),
@@ -559,7 +559,7 @@ class _EventsSection extends StatelessWidget {
           color: onSurface.withValues(alpha: 0.4),
         ),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const EventsScreen()),
+          MaterialPageRoute<void>(builder: (_) => const EventsScreen()),
         ),
       ),
     );
@@ -2399,7 +2399,7 @@ class _TutorialSection extends StatelessWidget {
         trailing:
             Icon(Icons.chevron_right, color: onSurface.withValues(alpha: 0.4)),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => const TutorialScreen(isFirstLaunch: false),
           ),
         ),
@@ -2435,7 +2435,7 @@ class _TrustGroupSection extends StatelessWidget {
         trailing:
             Icon(Icons.chevron_right, color: onSurface.withValues(alpha: 0.4)),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const TrustGroupScreen()),
+          MaterialPageRoute<void>(builder: (_) => const TrustGroupScreen()),
         ),
       ),
     );
@@ -2487,7 +2487,7 @@ class _AboutSection extends StatelessWidget {
 
   void _showAboutDialog(BuildContext context) {
     final onSurface = Theme.of(context).colorScheme.onSurface;
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(ctx).colorScheme.surface,
@@ -3011,7 +3011,7 @@ class _ShareApkSection extends StatelessWidget {
   /// le partage après confirmation explicite de l'utilisateur.
   void _showInstructionsDialog(BuildContext context) {
     final onSurface = Theme.of(context).colorScheme.onSurface;
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(ctx).colorScheme.surface,

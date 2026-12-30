@@ -1,0 +1,19 @@
+# l10n.yaml — configuration explicite de `flutter gen-l10n` (option A, audit §2.4)
+#
+# Les fichiers ARB sont la SOURCE DE VÉRITÉ des traductions ; les fichiers
+# `lib/l10n/app_localizations*.dart` sont GÉNÉRÉS et versionnés.
+#
+# Workflow après modification d'un `.arb` :
+#     flutter gen-l10n && dart format lib/l10n
+# (le générateur n'applique pas `dart format` : sans la 2e commande, le
+#  contrôle CI `dart format --set-exit-if-changed .` échoue).
+#
+# Le français est le template : c'est la langue d'écriture du projet et la
+# locale de repli de l'application (`AppLocale` par défaut = fr).
+
+arb-dir: lib/l10n
+template-arb-file: app_fr.arb
+output-dir: lib/l10n
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

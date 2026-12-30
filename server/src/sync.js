@@ -11,7 +11,7 @@
 //      de son état. Si le Backup détecte une divergence, il demande un
 //      dump complet pour se remettre à jour.
 //
-// Référence : docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md — Anomalie M10
+// Référence : audit v2.2.0 (document non conservé) — Anomalie M10
 
 const config = require('./config');
 const store = require('./store');
@@ -32,19 +32,7 @@ const OUTBOX_BACKOFF_BASE_MS = 5000;    // 5s → 10s → 20s → 40s → 60s (p
 const OUTBOX_BACKOFF_MAX_MS = 60000;
 
 // ── Log helper formaté [HH:MM:SS - DD/MM] ──────────────────────────────
-const log = (category, message) => {
-  const now = new Date();
-  const ts = [
-    String(now.getHours()).padStart(2, '0'),
-    String(now.getMinutes()).padStart(2, '0'),
-    String(now.getSeconds()).padStart(2, '0'),
-    ' - ',
-    String(now.getDate()).padStart(2, '0'),
-    '/',
-    String(now.getMonth() + 1).padStart(2, '0'),
-  ].join('');
-  console.log(`[${ts}] - [${category}] ${message}`);
-};
+const { log } = require('./logger');
 
 const fetch = (url, options) => {
   return new Promise((resolve, reject) => {

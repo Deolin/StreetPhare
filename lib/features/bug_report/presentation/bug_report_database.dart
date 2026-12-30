@@ -232,17 +232,20 @@ class BugReportDatabase {
       int purged = 0;
       final toRemove = <String>[];
       for (final key in _box!.keys) {
+        // `Box.keys` est typé `Iterable<dynamic>` (API Hive) alors que la box
+        // est `Box<String>` : on matérialise la clé en String (strict-casts).
+        final String keyId = key.toString();
         try {
           final raw = _box!.get(key);
           if (raw != null) {
             final entry = _decode(raw);
             if (entry.attempts >= maxAttempts) {
-              toRemove.add(key);
+              toRemove.add(keyId);
             }
           }
         } catch (_) {
           // Entrée corrompue → à supprimer aussi.
-          toRemove.add(key);
+          toRemove.add(keyId);
         }
       }
       for (final key in toRemove) {

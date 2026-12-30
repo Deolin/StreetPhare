@@ -17,9 +17,9 @@
 | Formatage | `dart format --set-exit-if-changed lib test` | ✅ 0 fichier à reformater (218 fichiers) |
 | Tests client | `flutter test` | ✅ **532 tests passés** (52 fichiers, ~8 950 lignes) |
 | Tests serveur | `npm test` (`node --test`) | ✅ **83 tests passés** (9 fichiers) — **122** après ajout de `test/auth_middleware.test.js` (12), `test/rate_limits.test.js` (5), `test/http_hardening.test.js` (11) et `test/identity_auth.test.js` (11) |
-| Audit dépendances serveur | `npm audit` | 🟠 2 vulnérabilités *moderate* (`pm2` → `semver`, dev uniquement) |
-| Dépendances serveur obsolètes | `npm outdated` | 🟡 `node-cron` 4.6.2→4.7.0, `nodemailer` 11.4.0→11.4.1, `nodemon` 3.1.14→3.1.15 |
-| Dépendances client obsolètes | `flutter pub outdated` | 🟡 `hive_ce` 2.26.7→2.28.1, `hive_ce_flutter` 2.6.4→2.8.0, `hive_ce_generator` 1.13.2→1.13.3, `flutter_svg` 2.5.1→2.6.0, `wakelock_plus` 1.8.0→1.8.2 |
+| Audit dépendances serveur | `npm audit` | 🟠 2 vulnérabilités *moderate* (`pm2` → `semver`, dev uniquement) — **✅ 0 vulnérabilité après l'étape 5** |
+| Dépendances serveur obsolètes | `npm outdated` | 🟡 `node-cron` 4.6.2→4.7.0, `nodemailer` 11.4.0→11.4.1, `nodemon` 3.1.14→3.1.15 — **✅ à jour après l'étape 5** (`npm outdated` vide) |
+| Dépendances client obsolètes | `flutter pub outdated` | 🟡 `hive_ce` 2.26.7→2.28.1, `hive_ce_flutter` 2.6.4→2.8.0, `hive_ce_generator` 1.13.2→1.13.3, `flutter_svg` 2.5.1→2.6.0, `wakelock_plus` 1.8.0→1.8.2 — **✅ 5 paquets mis à jour après l'étape 5** (`flutter_svg`/`wakelock_plus` restent bloqués par des contraintes transitives) |
 | Secrets versionnés | `git ls-files` | ✅ `server/.env`, `server/data/` et `web_vitrine/*_submissions` ne sont **pas** suivis |
 | TODO/FIXME/HACK | recherche sensible à la casse | ✅ **0** (les 104 occurrences d'une recherche insensible étaient des faux positifs `toDouble`/`FixMeasuredAt`) |
 
@@ -299,6 +299,28 @@ Sans conséquence avant publication, mais **après** une première mise en ligne
 mise à jour en place (l'app devient une autre app). À figer **avant** la première release publique
 (ex. `be.streetphare.app`), et à répercuter (deep-links, `Info.plist` iOS, `web`).
 
+**✅ Appliqué le 30/12/2026** — identifiant définitif **`be.streetphare.app`**, propagé sur
+toutes les plateformes (21 occurrences dans 14 fichiers) :
+- **Android** : `namespace` + `applicationId` (`android/app/build.gradle.kts`), et les 5 sources
+  Kotlin déplacées de `kotlin/com/example/flutter_streetphare/` vers
+  `kotlin/be/streetphare/app/` (`git mv` + `package be.streetphare.app`) — le manifeste référence
+  `.MainActivity`, résolu relativement au `namespace` ;
+- **iOS / macOS** : `PRODUCT_BUNDLE_IDENTIFIER` (Runner + RunnerTests) et
+  `PRODUCT_COPYRIGHT` (`macos/Runner/Configs/AppInfo.xcconfig`) ;
+- **Linux** : `APPLICATION_ID` (`linux/CMakeLists.txt`) ; **Windows** :
+  `CompanyName`/`LegalCopyright` (`windows/runner/Runner.rc`) ;
+- **Dart** : `AppShareService.packageName` et `ApkBackupService` (paquet Play Store) ;
+- **serveur** : `PLAY_STORE_PACKAGE` dans `routes/api.js` (le lien Play Store et l'`intent://`
+  du deep-link `/invite` en dérivent) ; **test** : URL attendue de `qa_consensus_and_share_test`.
+- `git grep 'com.example'` → **0 occurrence** hors du présent rapport.
+- ⚠️ Un appareil ayant déjà une build `com.example.*` installée devra **désinstaller** avant
+  d'installer la nouvelle (identifiants différents) — sans effet sur les installations futures.
+- **Suivi (hors périmètre, cosmétique)** : `PRODUCT_NAME = flutter_streetphare` (macOS) et
+  `BINARY_NAME = flutter_streetphare` (Linux/Windows) restent des noms *produit* par défaut de
+  Flutter (visibles dans la barre de menus macOS / le nom de l'exécutable). Les renommer en
+  `StreetPhare` n'a aucun effet sur l'`applicationId` (le workflow de release archive des
+  dossiers, pas des noms de binaires) — à faire lors d'un passage « finition desktop ».
+
 ### 1.9 🟡 Double journalisation de chaque requête
 
 `primary.js` journalise chaque requête **deux fois** : logger maison (lignes 102-108) **et**
@@ -312,6 +334,14 @@ proposé par npm : rétrograder `pm2` en 6.0.11 (changement majeur). Options :
 - le plus propre : **retirer `pm2` des devDependencies** — le dépôt fournit déjà des unités
   systemd (`server/deploy/*.service`) qui assurent redémarrage et démarrage au boot ;
 - sinon `overrides: { "pm2": { "semver": "^7.8.6" } }` + relance des tests.
+
+**✅ Appliqué le 30/12/2026** : `pm2` est en fait l'option de déploiement **recommandée** par
+`server/deploy/README.md` (Option A, multi-plateforme) — il a donc été conservé. `pm2@7.1.4`
+**épingle** `semver` à `7.7.2` (dépendance exacte, pas de plage) ; un bloc `overrides` dans
+`server/package.json` force `semver: ^7.8.6` sous `pm2`. Résultat : `npm ls semver` → **7.8.6
+partout** (jsonwebtoken, nodemon, pm2), `npm audit` → **0 vulnérabilité**, `pm2 --version` → 7.1.4
+fonctionnel, `npm test` → 122/122. Le daemon PM2 démarré par la vérification a été arrêté
+(`pm2 kill`, aucun process supervisé).
 
 ### 1.11 Points forts à conserver
 
@@ -380,11 +410,11 @@ motif déjà pratiqué par `lib/services/bug_report_service.dart`.
 
 | Élément | Constat | Action |
 | --- | --- | --- |
-| `lib/services/bug_report_service.dart` | Shim `@Deprecated` + accès `(report as dynamic).title` | Supprimer après migration des appelants |
-| `lib/core/i18n/app_localizations.dart` | Classe `S` (`S.init`/`S.current`) **jamais utilisée** (0 appelant) + `static late` non réentrant | Supprimer |
-| `lib/l10n/*.dart` (5 fichiers générés, ~140 Ko) | Versionnés sans `l10n.yaml` ; **aucun `AppLocalizations.delegate` dans `MaterialApp`** → pipeline ARB non branché | Voir §2.4 |
-| `data/{moderators,scouts,eventAdmins}.json` (racine) | Tableaux vides, **doublon** de `server/data/*.json` réellement lu par les services | Supprimer (risque d'éditer le mauvais fichier) |
-| `lib/features/alerts/`, `lib/features/panic/` | Ne contiennent qu'un `README.md` | Documenter la cible ou supprimer |
+| `lib/services/bug_report_service.dart` | Shim `@Deprecated` + accès `(report as dynamic).title` — **0 appelant** | **✅ supprimé le 30/12/2026** (cf. §3.2) |
+| `lib/core/i18n/app_localizations.dart` | Classe `S` (`S.init`/`S.current`) **jamais utilisée** (0 appelant) + `static late` non réentrant | **✅ supprimé le 30/12/2026** (cf. §2.4) |
+| `lib/l10n/*.dart` (5 fichiers générés, ~140 Ko) | Versionnés sans `l10n.yaml` ; **aucun `AppLocalizations.delegate` dans `MaterialApp`** → pipeline ARB non branché | **✅ `l10n.yaml` + délégué branché le 30/12/2026** (cf. §2.4) |
+| `data/{moderators,scouts,eventAdmins}.json` (racine) | Tableaux vides, **doublon** de `server/data/*.json` réellement lu par les services | **✅ supprimé le 30/12/2026** (dossier `data/` racine retiré) |
+| `lib/features/alerts/`, `lib/features/panic/` | Ne contiennent qu'un `README.md` | **✅ documenté le 30/12/2026** : bandeau « dossier documentaire — aucun code ici » + chemin `core/models/alert_model.dart` corrigé |
 
 ### 2.4 🟠 Deux systèmes d'internationalisation en parallèle
 
@@ -405,7 +435,23 @@ infrastructures de traduction, dont une morte (~140 Ko de Dart généré).
   l'i18n manuelle (moins standard, mais zéro code mort).
 
 Garde-fou simple dans les deux cas : un test qui échoue si un écran migré contient à nouveau une
-chaîne en dur (`RegExp(r"'[^']*[éèàç][^']*'")`).
+chaîne en dur (`RegExp(r"'[^']*[èéàç][^']*'")`).
+
+**✅ Option A adoptée et ossature en place le 30/12/2026** (détails et workflow :
+[`docs/I18N.md`](I18N.md)) :
+- `l10n.yaml` créé (arb-dir `lib/l10n`, **template = `app_fr.arb`**, `nullable-getter: false`) ;
+- **régénération** des `lib/l10n/*.dart` : ils avaient **dérivé** des ARB (ex.
+  `languageSectionDescription` tronqué dans le généré, complet dans l'ARB) — le générateur
+  n'applique pas `dart format`, d'où la commande documentée `flutter gen-l10n && dart format lib/l10n` ;
+- `AppLocalizations.delegate` **branché** dans `MaterialApp` (`main.dart`) : le pipeline ARB
+  est désormais actif (il ne l'était pas du tout) ;
+- `lib/core/i18n/app_localizations.dart` (classe `S`, 0 appelant) **supprimé** → la collision
+  de fichiers `app_localizations.dart` disparaît (cf. §3.7) ;
+- `test/l10n_test.dart` (7 tests) : mêmes clés dans les 4 ARB, aucune valeur vide, placeholders
+  cohérents avec le template, délégué fonctionnel et traductions conformes aux ARB ;
+- **reste à faire** (2-3 j) : migrer les 9 fichiers qui lisent encore `AppStrings`, puis supprimer
+  `lib/core/i18n/strings.dart` ; les ~1 240 chaînes FR en dur dans 117 fichiers suivent la même
+  mécanique, écran par écran.
 
 ### 2.5 🟡 Tests : bonne base logique, UI non couverte
 
@@ -423,15 +469,27 @@ Ajout CI minimal (job `analyze-and-test`, après `flutter test`) :
   run: flutter test --coverage && bash scripts/check_coverage.sh 35
 ```
 
+**✅ Appliqué le 30/12/2026** : la couverture **réelle** est mesurée à **19,21 %** de lignes
+(3 766 / 19 608, hors `lib/l10n` généré) — le seuil indicatif de 35 % aurait donc échoué. Le
+seuil retenu est un **cliquet** : plancher fixé à **18 %** dans la CI, à relever dès que la
+couverture progresse. Mise en œuvre : `scripts/check_coverage.mjs` (parse `coverage/lcov.info`,
+exclut `lib/l10n`, affiche `%` et échoue en dessous du seuil), étape CI
+« Vérifier le seuil de couverture » après `flutter test --coverage`, et `coverage/` ajouté au
+`.gitignore`.
+
 ### 2.6 🟡 Serveur : logique dupliquée et helpers à centraliser
 
 - Le helper `log(category, message)` (horodatage + `console.log`) est **recopié** dans
   `primary.js:50-62` et `rbac.js:26-38` → extraire `src/logger.js` (format unique, testable) ;
-  **✅ en partie le 30/12/2026** : `server/src/logger.js` créé et utilisé par `primary.js`,
-  `backup.js`, `rbac.js` et `routes/tiles.js` ; **il reste 11 modules** avec leur copie locale
-  (`store.js`, `sync.js`, `admin.js`, `adminEvents.js`, `adminService.js`, `moderators.js`,
-  `mailer.js`, `simulation.js`, `scoutService.js`, `eventAdminService.js`, `pendingEventService.js`)
-  → à basculer sur `require('./logger')` au fil de l'eau ;
+  **✅ fait le 30/12/2026** : `server/src/logger.js` (`log`, `logFor`, `shortTimestamp`) est
+  désormais le **seul** journal applicatif — `primary.js`, `backup.js`, `rbac.js`,
+  `routes/tiles.js` puis les **11 modules restants** (`store.js`, `sync.js`, `admin.js`,
+  `adminEvents.js`, `adminService.js`, `moderators.js`, `mailer.js`, `simulation.js`,
+  `scoutService.js`, `eventAdminService.js`, `pendingEventService.js`) ont été basculés.
+  Les modules qui préfixaient en dur (`[ADMIN-API]`, `[ADMINS]`, `[PENDING-EVENTS]`…) passent
+  par `logFor('MODULE')`, qui produit une catégorie composée `[MODULE/CATEGORIE]` : identité du
+  module conservée, horodatage unifié. Les deux seules variantes restantes (`auditLog.js`,
+  `simulationGps.js`) sont de simples préfixes mono-argument sans horodatage dupliqué ;
 - `userKeyGenerator` et les 3 limiteurs vivent dans `routes/api.js` mais sont consommés par
   `primary.js` (import croisé route → serveur) → `src/middleware/rateLimits.js` ;
 - `store.js` (1 429 lignes) cumule persistance JSON, consensus, géorepérage, streetmedic et
@@ -448,6 +506,22 @@ compense avec 24 tâches).
 **Proposition** : implémentation unique en Node.js (déjà le cas pour `sync_branding.js`,
 `orchestrate.js`), les `.ps1`/`.sh` devenant des enveloppes d'une ligne. Un `scripts/dev.mjs` avec
 `dev format|analyze|test|coverage|server-test` remplacerait la moitié des entrées actuelles.
+
+**✅ Appliqué le 30/12/2026** — **`scripts/dev.mjs`** (Node pur, zéro dépendance) est le point
+d'entrée cross-platform des tâches courantes :
+`format [--check]`, `analyze [--strict]`, `test`, `coverage [seuil]`, `l10n` (gen-l10n +
+`dart format lib/l10n`), `gen` (pub get + build_runner), `branding [--check]`, `server:lint`,
+`server:test`, `check` (format + analyze + branding), `ci` (tout, dont le seuil de couverture).
+Documenté dans `CONTRIBUTING.md` §5 (remplace le bloc de commandes bash qu'il contenait) et
+`docs/I18N.md` (`dev l10n`). Vérifié de bout en bout : `check`, `format --check`, `l10n`,
+`branding --check`, `server:lint`, `server:test`, `coverage 18` → tous verts ; codes de sortie 1
+attendus pour `dev` sans commande et commande inconnue.
+
+> 🔎 **Correction d'audit** : `sync_branding.ps1` n'était **pas** un doublon — c'est déjà une
+> enveloppe de 35 lignes qui appelle `sync_branding.js` (utile quand `node` n'est pas dans le
+> PATH sous Windows). Les scripts `.sh` restants (`lint.sh`, `test_unit.sh`, `build_runner.sh`,
+> `cleanup.sh`, `check_dart_sdk.sh`) sont conservés pour Linux/CI ; `dev.mjs` couvre les mêmes
+> besoins sous Windows, et `check_dart_sdk.sh` reste bash-only (vérifié par le job CI dédié).
 
 ---
 
@@ -485,6 +559,20 @@ Règles complémentaires à coût quasi nul : `require_trailing_commas` (stabili
 `avoid_dynamic_calls`, `prefer_final_locals`, `always_use_package_imports` (le dépôt mélange les
 imports relatifs et `package:flutter_streetphare/...`).
 
+**✅ Appliqué le 30/12/2026** — les trois modes sont activés dans `analysis_options.yaml`
+(`analyzer.language`), en trois paliers, avec remise à zéro de l'analyse entre chacun :
+
+| Palier | Remontées | Corrections |
+| --- | ---: | --- |
+| `strict-casts` | 10 erreurs | suppression du shim mort `lib/services/bug_report_service.dart` (4) ; cast explicite `key.toString()` sur `Box.keys` (2) ; paramètre `GeofenceEvent` dans `showAndProcessProximityVote` (3) ; local typé pour `json['t']` dans `p2p_mesh_service` (1) |
+| `strict-inference` | 42 avertissements | `MaterialPageRoute<void>` ×19, `showDialog<void>` ×7, `showModalBottomSheet<void>` ×3, `Future<void>.delayed` ×5, callbacks typés `Object`/`StackTrace` ×4, `'intermediateStops': <dynamic>[]` ×3 (tests) |
+| `strict-raw-types` | 11 avertissements | `List<StreamSubscription<dynamic>>` ×3, `StreamSubscription<ServerEndpoint>` ×2, `StreamSubscription<RawSocketEvent>`, `StreamSubscription<dynamic>`, `Map<dynamic, dynamic>` ×2, alias `ServiceKey<T>` supprimé au profit de `Type` ×2 |
+
+Résultat : `flutter analyze` → **0 problème** sur ~59 k lignes **avec les trois modes actifs**,
+`dart format --set-exit-if-changed` → 0 fichier modifié. Bonus : le shim
+`lib/services/bug_report_service.dart` (signalé en §2.3) est supprimé — plus de collision de nom
+avec `features/bug_report/presentation/bug_report_service.dart`.
+
 ### 3.3 🟠 59 blocs `catch (_) {}` totalement silencieux
 
 Mesure : **59 occurrences** de `catch (_) {}` dans `lib/`. Certaines sont légitimes (nettoyage de
@@ -494,6 +582,15 @@ dispose pourtant de `lib/debug/client_debug_logger.dart`, disponible partout).
 **Règle proposée** : jamais de `catch` vide sans commentaire ; au minimum
 `ClientDebugLogger.log('TAG', 'échec x: $e')` sous `kDebugMode`, ou un `// ignore: …` justifié.
 
+**✅ Appliqué le 30/12/2026** : nouveau helper `lib/debug/debug_log.dart` —
+`debugIgnored(String tag, Object error)` — qui centralise le `if (kDebugMode) debugPrint(...)`
+(pas de `if` sans accolades dans les appelants, aucun import `foundation` ajouté fichier par
+fichier, et **rien n'est écrit en release**). Les **59 `catch (_) {}`** recensés dans
+**18 fichiers** (`background_surveillance` ×10, `streetmedic_service` ×7, `relay_transport` ×6,
+`map_screen` ×6, `scout_certified_badge` ×5, `admin_dashboard_screen` ×4, `map_cache_manager` ×4,
+`bug_report_service` ×3, …) sont devenus `catch (e) { debugIgnored('<fichier>', e); }`.
+`flutter analyze` → 0 problème, `dart format` → 0 changement, `flutter test` → 539/539.
+
 ### 3.4 🟡 Serveur : aucune norme de style outillée
 
 Pas d'ESLint ni de Prettier configuré pour `server/` — un `.prettierignore` existe à la racine du
@@ -501,6 +598,20 @@ dépôt mais **orphelin** (aucun `package.json` racine, donc aucune config Prett
 serveur représente ~10 000 lignes : ajouter `eslint` + `eslint --max-warnings=0` dans le job
 `scripts-lint`, avec un minimum vital : `no-unused-vars`, `no-undef`,
 `no-prototype-builtins`, `eqeqeq`, `no-eval`. (Sinon : supprimer le `.prettierignore` orphelin.)
+
+**✅ Appliqué le 30/12/2026** : `eslint@10` + `globals` en `devDependencies`, config
+`server/eslint.config.js` (flat config, **règles minimales sans mise en forme** : `no-undef`,
+`no-unused-vars` avec `argsIgnorePattern: '^_'`, `no-prototype-builtins`, `no-eval`,
+`no-implied-eval`, `no-var`, `no-dupe-*`, `no-unreachable`, `eqeqeq: smart` pour tolérer
+`== null`). Un second bloc couvre les scripts navigateur de `public/**` (globals browser +
+`vars: 'local'`, car des fonctions de premier niveau sont appelées depuis des `onclick`
+générés dans des chaînes HTML). Scripts `npm run lint` / `npm run lint:fix`, **étape CI
+« Lint ESLint (serveur) »** ajoutée au job `Tests serveur Node.js`.
+93 problèmes au premier passage → **0** : 71 `no-undef` (globals navigateur manquants),
+16 `no-unused-vars` legitimes (fonctions appelées depuis le HTML), et 6 vrais nettoyages
+(`require('cors')` inutilisé dans `middleware/cors.js`, `require('./sync')` inutilisé dans
+`backup.js`, `from` déstructuré sans usage dans `routes/api.js`, `socket`/`head` renommés
+`_socket`/`_head` dans `primary.js`, directive `eslint-disable` devenue inutile).
 
 ### 3.5 🟡 Imports et conventions hétérogènes côté Dart
 
@@ -524,6 +635,12 @@ au numéro d'anomalie) pour éviter de fausses pistes de bisect.
 Deux fichiers `app_localizations.dart` (un généré dans `lib/l10n/`, un manuel dans
 `lib/core/i18n/`) et deux `bug_report_service.dart`. Le lecteur (et les résultats de recherche
 globale) ne peut pas trancher sans ouvrir le fichier. Voir §2.3/§2.4 pour la résolution.
+**✅ partiellement résolu le 30/12/2026** : le doublon `bug_report_service.dart` a disparu
+(shim supprimé, cf. §3.2) ; il reste la collision `app_localizations.dart`, qui sera levée avec
+la décision i18n du §2.4.
+
+**✅ résolu le 30/12/2026** : `lib/core/i18n/app_localizations.dart` supprimé (§2.4) — il n'y a
+plus qu'un seul fichier `app_localizations.dart` (le généré dans `lib/l10n/`).
 
 ---
 
@@ -545,6 +662,10 @@ npm audit          # doit retomber à 0 si pm2 est retiré ou surchargé
 npm test           # 83 tests, ~6 s
 ```
 
+**✅ Fait le 30/12/2026** : `npm update` → `node-cron` 4.7.0, `nodemailer` 11.4.1,
+`nodemon` 3.1.15 ; `overrides` → `semver` 7.8.6 sous `pm2` ; **`npm outdated` vide**,
+**`npm audit` 0 vulnérabilité**, `npm test` 122/122. (`package-lock.json` mis à jour.)
+
 Node.js 26.3.0 est installé localement ; la CI utilise `node-version: "22"`. Aligner (passer la CI
 en 24 LTS, ou fixer `.nvmrc`/`engines` dans `package.json` pour rendre l'attendu explicite).
 
@@ -563,6 +684,13 @@ en 24 LTS, ou fixer `.nvmrc`/`engines` dans `package.json` pour rendre l'attendu
 flutter pub upgrade            # applique les 4 mises à jour résolubles
 flutter analyze; flutter test  # 0 problème / 532 tests attendus
 ```
+
+**✅ Fait le 30/12/2026** : `hive_ce` **2.28.1**, `hive_ce_flutter` **2.8.0**,
+`hive_ce_generator` **1.13.3** (+ `isolate_channel` 0.6.5, `url_launcher_android` 6.3.36) ;
+`pubspec.lock` mis à jour ; `flutter analyze` **0 problème**, `flutter test` **532/532**.
+Restent non résolubles (contraintes transitives, inchangées) : `flutter_svg` 2.5.1,
+`wakelock_plus` 1.8.0, `cross_file`, `dbus`, `gsettings`, `jni_util`,
+`material_color_utilities`, `qr`, `xml`, `vector_graphics_compiler`.
 
 Points d'attention :
 - l'`dependency_overrides` `shared_preferences_android: 2.4.27` doit être **daté et suivi** (renvoi
@@ -604,6 +732,13 @@ Le rapport daté du 10/10/2026 liste 5 problèmes « 🔴/🟠 » **déjà corri
 réécrire — il induit aujourd'hui en erreur (un relecteur y verra une alerte sécurité critique
 inexistante).
 
+**✅ Appliqué le 30/12/2026** : `git mv RAPPORT_PROJET.md docs/archive/RAPPORT_PROJET.md` +
+bandeau d'archivage en tête (date, points corrigés, lien vers
+`docs/AUDIT_TECHNIQUE_2026-12-30.md`) ; les deux rapports de `docs/audit_execution/` reçoivent
+eux aussi un bandeau « 📦 ARCHIVE ». Nouveau sommaire **`docs/README.md`** (documents vivants /
+archives / conventions) référencé depuis le `README.md` racine (nouvelle section
+« 📚 Documentation »).
+
 ### 5.2 🟠 Références documentaires cassées
 
 Deux renvois pointent vers des fichiers absents (vérifié) :
@@ -613,6 +748,18 @@ Deux renvois pointent vers des fichiers absents (vérifié) :
 
 `docs/` ne contient que `SIGNING.md`, `TESTS_HUMAINS_ANDROID.md/.csv`. **Action** : créer un
 `docs/README.md` (index des documents vivants) et corriger ou retirer ces renvois.
+
+**✅ Appliqué le 30/12/2026** — le balayage complet a révélé **16 renvois cassés** (et non 2)
+vers **3 documents disparus** (`plan_et_audit_complet_28062026.md`,
+`STREETPHARE_AUDIT_COMPLET_v2.2.0.md`, `reste_a_faire.md`) répartis dans
+`analysis_options.yaml`, 8 `README.md` de dossier (`lib/core/*`, `lib/features/alerts`,
+`lib/features/panic`) et 7 fichiers de code/test (`injection_container.dart`, `app_router.dart`,
+`bug_report_screen.dart`, `bug_report_service.dart`, `server/src/sync.js`,
+`test/hive_alert_database_test.dart`, `test/network_coordinator_test.dart`). Chaque lien
+Markdown mort a été remplacé par une mention neutre (« audit de juin 2026 (document non
+conservé) — Anomalie N3 ») qui **conserve la traçabilité de l'anomalie** sans pointer vers un
+fichier inexistant. Vérification automatisée des liens locaux de la documentation : **25 liens
+testés, 0 cassé**.
 
 ### 5.3 🟡 Trois sources de vérité pour les réglages côté client
 
@@ -627,6 +774,10 @@ l'en-tête de chacun qui a autorité (probablement `network_config.dart` pour le
 `moderators.js`, `scoutService.js`, `eventAdminService.js`). Éditer le fichier de la racine n'a
 **aucun** effet. Supprimer le dossier racine, ou le renommer (`fixtures/`) s'il sert de jeu de
 départ.
+
+**✅ Appliqué le 30/12/2026** : dossier `data/` de la racine **supprimé** (`git rm -r data`,
+3 fichiers vides ; aucune référence dans le code — les seules mentions restantes sont deux
+commentaires de `server/src/auth/` qui désignent bien `server/data/`).
 
 ### 5.5 🟡 Points à expliciter dans le `README.md`
 
@@ -653,17 +804,17 @@ information exploitable dans six mois.
 | 2 | Clé de rate-limit = IP + identifiant (`api.js:37-46`) | Sécurité | 30 min | 🔴 Anti-abus réellement effectif — **✅ fait le 30/12/2026** : double couche quota par identité + plafond par IP (cf. §1.2) |
 | 3 | CORS liste blanche + `json limit` 256 ko + validation `z/x/y` | Sécurité | 1 h | 🟠 Surface d'attaque serveur — **✅ fait le 30/12/2026** (cf. §1.4, §1.5, §1.6) |
 | 4 | Restreindre `/api/streetmedic/active` et les missions (jeton signé) | Sécurité/RGPD | 1 j | 🔴 Positions de volontaires exposées — **✅ fait le 30/12/2026** : identité auto-certifiée Ed25519 + jeton HMAC (cf. §1.3) |
-| 5 | `npm update` + traiter `pm2`/`semver` ; `flutter pub upgrade` | MàJ | 30 min | 🟠 2 avis *moderate*, 6 paquets à jour |
-| 6 | Archiver `RAPPORT_PROJET.md` + corriger les 2 renvois `docs/` | Doc | 30 min | 🔴 Fausses alertes, liens morts |
-| 7 | `applicationId` définitif (sortir de `com.example.*`) | Release | 30 min | 🟠 Bloque une future publication |
-| 8 | Activer `strict-casts`, puis `strict-inference`/`strict-raw-types` | Normes | 1 j | 🟠 Bugs de typage dynamique |
-| 9 | Trancher l'i18n (option A ou B) et supprimer le système mort | Structure | 2-3 j | 🟠 −140 Ko de code mort, 1 seule source |
-| 10 | Supprimer `S`, le shim `bug_report_service`, `data/` racine | Structure | 1 h | 🟠 Lisibilité |
-| 11 | Extraire `src/logger.js` + `src/middleware/rateLimits.js` | Structure | 2 h | 🟡 Dédoublonnage serveur |
+| 5 | `npm update` + traiter `pm2`/`semver` ; `flutter pub upgrade` | MàJ | 30 min | 🟠 2 avis *moderate*, 6 paquets à jour — **✅ fait le 30/12/2026** (`npm audit` 0, `npm outdated` vide, `flutter pub upgrade` 5 paquets, analyze/tests verts) |
+| 6 | Archiver `RAPPORT_PROJET.md` + corriger les 2 renvois `docs/` | Doc | 30 min | 🔴 Fausses alertes, liens morts — **✅ fait le 30/12/2026** (16 renvois corrigés, `docs/README.md` créé, 0 lien cassé) |
+| 7 | `applicationId` définitif (sortir de `com.example.*`) | Release | 30 min | 🟠 Bloque une future publication — **✅ fait le 30/12/2026** : `be.streetphare.app` partout (Android, iOS, macOS, Linux, Windows, Dart, serveur, test) |
+| 8 | Activer `strict-casts`, puis `strict-inference`/`strict-raw-types` | Normes | 1 j | 🟠 Bugs de typage dynamique — **✅ fait le 30/12/2026** : 3 modes actifs, 63 remontées corrigées, `flutter analyze` 0 problème |
+| 9 | Trancher l'i18n (option A ou B) et supprimer le système mort | Structure | 2-3 j | 🟠 −140 Ko de code mort, 1 seule source — **🟡 en cours (30/12/2026)** : option A tranchée, `l10n.yaml`, délégué branché, ARB régénérés, `S` supprimé, test de garde ; reste la migration des 9 fichiers `AppStrings` (cf. `docs/I18N.md`) |
+| 10 | Supprimer `S`, le shim `bug_report_service`, `data/` racine | Structure | 1 h | 🟠 Lisibilité — **✅ fait le 30/12/2026** : `S` (étape 9), shim (étape 8), `data/` racine supprimé + dossiers `alerts`/`panic` documentés |
+| 11 | Extraire `src/logger.js` + `src/middleware/rateLimits.js` | Structure | 2 h | 🟡 Dédoublonnage serveur — **✅ fait le 30/12/2026** : `logger.js` (+ `logFor`) importé par 16 modules, `rateLimits.js` (étape 2) |
 | 12 | Découper `map_screen.dart` (widgets + contrôleurs) | Structure | 3-5 j | 🔴 Vélocité future |
-| 13 | ESLint serveur + seuil de couverture en CI | Normes | 2 h | 🟡 Garde-fous durables |
-| 14 | Remplacer les 59 `catch (_) {}` par un log de debug | Qualité | 2 h | 🟡 Observabilité |
-| 15 | Script unique `scripts/dev.mjs` (fin de la dualité bash/PS) | DX | 3 h | 🟡 Facilité de codage |
+| 13 | ESLint serveur + seuil de couverture en CI | Normes | 2 h | 🟡 Garde-fous durables — **✅ fait le 30/12/2026** : `eslint@10` (0 problème, étape CI), cliquet de couverture 18 % (mesuré 19,21 %) |
+| 14 | Remplacer les 59 `catch (_) {}` par un log de debug | Qualité | 2 h | 🟡 Observabilité — **✅ fait le 30/12/2026** : helper `debugIgnored(tag, e)` + 59 sites / 18 fichiers convertis |
+| 15 | Script unique `scripts/dev.mjs` (fin de la dualité bash/PS) | DX | 3 h | 🟡 Facilité de codage — **✅ fait le 30/12/2026** : `dev.mjs` (12 commandes) + CONTRIBUTING §5 + docs/I18N |
 
 **Ordonnancement conseillé** : 1 → 2 → 5 → 6 → 3 → 7 (une demi-journée pour un gain immédiat),
 puis 4 et 8, puis 9-12 en tâche de fond.

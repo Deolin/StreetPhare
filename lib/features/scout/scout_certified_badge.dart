@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/services/report_service.dart' as report;
+import '../../debug/debug_log.dart';
 import '../admin/data/rbac_admin_service.dart';
 
 /// État global du mode Éclaireur — synchronisé automatiquement avec la
@@ -54,7 +55,9 @@ class ScoutModeService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _active = prefs.getBool(_activeKey) ?? false;
       _token = prefs.getString(_tokenKey);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('scout_certified_badge', e);
+    }
 
     _syncReportToken();
     notifyListeners();
@@ -84,7 +87,9 @@ class ScoutModeService extends ChangeNotifier {
       } else {
         await prefs.remove(_tokenKey);
       }
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('scout_certified_badge', e);
+    }
   }
 
   /// Désactive le mode manuel (une session scout connectée reste prioritaire).
@@ -97,7 +102,9 @@ class ScoutModeService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_activeKey);
       await prefs.remove(_tokenKey);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('scout_certified_badge', e);
+    }
   }
 }
 
@@ -136,7 +143,9 @@ class _ScoutCertifiedBadgeState extends State<ScoutCertifiedBadge> {
       if (x != null && y != null && mounted) {
         setState(() => _position = Offset(x, y));
       }
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('scout_certified_badge', e);
+    }
   }
 
   Future<void> _persistPosition() async {
@@ -144,7 +153,9 @@ class _ScoutCertifiedBadgeState extends State<ScoutCertifiedBadge> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_offsetXKey, _position.dx);
       await prefs.setDouble(_offsetYKey, _position.dy);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('scout_certified_badge', e);
+    }
   }
 
   void _move(Offset delta, num maxX, num maxY) {

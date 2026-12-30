@@ -130,13 +130,14 @@ npm run dev:backup              # backup sur :3001
 ### Internationalisation
 
 - Toute chaîne utilisateur va dans `lib/l10n/app_*.arb` (**fr, en, nl, de**).
-- Régénérez les localisations si vous modifiez les ARB : `flutter gen-l10n`.
+- Après modification d'un ARB : **`node scripts/dev.mjs l10n`** (ou
+  `flutter gen-l10n && dart format lib/l10n` — le générateur n'applique pas
+  `dart format`, sans quoi la CI échoue). Détails : [`docs/I18N.md`](docs/I18N.md).
 
 ### JavaScript / serveur
 
-- Formatage avec Prettier (`.prettierignore` versionné ; aucune config
-  `.prettierrc` n'est versionnée — les réglages par défaut de Prettier
-  s'appliquent).
+- **Lint** : `cd server && npm run lint` (ESLint 10, config `server/eslint.config.js`,
+  règles minimales : `no-undef`, `no-unused-vars`, `no-eval`, `eqeqeq`…).
 - Garder la structure `server/src/` existante (auth, mesh, sync…).
 - Aucun secret en dur ; tout passe par `.env`.
 
@@ -144,18 +145,31 @@ npm run dev:backup              # backup sur :3001
 
 ## 5. Tests & analyse statique
 
-Avant d'ouvrir une PR, vérifiez au minimum :
+Avant d'ouvrir une PR, vérifiez au minimum (commandes **cross-platform**,
+identiques sous Windows / Linux / macOS) :
 
 ```bash
-bash scripts/check_dart_sdk.sh          # SDK Dart compatible avec environment: sdk:
-dart format --output=none --set-exit-if-changed .
+node scripts/dev.mjs check      # format + flutter analyze + branding
+node scripts/dev.mjs test       # flutter test
+node scripts/dev.mjs server:lint
+node scripts/dev.mjs server:test
+# … ou tout d'un coup, comme la CI :
+node scripts/dev.mjs ci
+```
+
+Équivalents « à la main » (ce que fait `dev.mjs`) :
+
+```bash
+bash scripts/check_dart_sdk.sh          # SDK Dart compatible avec environment: sdk: (bash)
+dart format --output=none --set-exit-if-changed lib test
 flutter analyze
-flutter test
+flutter test --coverage && node scripts/check_coverage.mjs 18   # cliquet de couverture
 node scripts/sync_branding.js --check   # cohérence du branding (le cas échéant)
 ```
 
-- Si vous touchez au **serveur** : `cd server && npm test` (tests `node --test`,
-  sans accès réseau — exécutés par le job `server-tests` de `ci.yml`).
+- Si vous touchez au **serveur** : `cd server && npm run lint && npm test`
+  (tests `node --test`, sans accès réseau — exécutés par le job `server-tests`
+  de `ci.yml`).
 - Si vous touchez aux **scripts** (`scripts/*.sh`, `*.js`, `*.ps1`) ou aux
   **workflows** : le job `scripts-lint` de `ci.yml` vérifie leur syntaxe
   (`bash -n`, `node --check`, parseur PowerShell, YAML).

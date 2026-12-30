@@ -329,7 +329,7 @@ class ProximityValidationSheet extends StatelessWidget {
 /// `Future<bool?>` (`true` = OUI, `false` = NON, `null` = ignoré).
 Future<bool?> showAndProcessProximityVote(
   BuildContext context,
-  dynamic event,
+  GeofenceEvent event,
 ) async {
   final result = await ProximityValidationSheet.show(
     context,

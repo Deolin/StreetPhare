@@ -12,4 +12,4 @@
 > - Validateurs communs
 > - Fonctions de hachage non-crypto
 >
-> Référence : [docs/plan_et_audit_complet_28062026.md](../../../docs/plan_et_audit_complet_28062026.md) — Anomalie N7
+> Référence : audit de juin 2026 (document non conservé) — Anomalie N7

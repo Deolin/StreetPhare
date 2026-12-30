@@ -559,7 +559,7 @@ router.get('/sync-check', (req, res) => {
 /// POST /api/sync/check — Vérifie l'intégrité de la synchro.
 /// Le Primary envoie son hash ; le Backup répond si full_sync nécessaire.
 router.post('/sync/check', (req, res) => {
-  const { hash, from } = req.body || {};
+  const { hash } = req.body || {};
 
   // Le Primary reçoit la vérif du Backup ? Non, c'est le Primary qui push.
   // Ici c'est le Backup qui reçoit le hash du Primary.
@@ -1480,7 +1480,7 @@ router.get('/route/cache', async (_req, res) => {
 // PARTAGE D'ÉVÉNEMENT / DEEP LINKING & REDIRECTION PLAY STORE
 // ═══════════════════════════════════════════════════════════════════════
 
-const PLAY_STORE_PACKAGE = 'com.example.flutter_streetphare';
+const PLAY_STORE_PACKAGE = 'be.streetphare.app';
 const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${PLAY_STORE_PACKAGE}`;
 
 function handleInviteRequest(req, res) {

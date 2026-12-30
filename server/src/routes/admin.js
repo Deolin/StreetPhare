@@ -17,7 +17,8 @@ const { authenticateToken, requirePermission, requireOwner } = require('../middl
 
 const router = express.Router();
 
-const log = (category, message) => console.log(`[ADMIN-API] [${category}] ${message}`);
+const { logFor } = require('../logger');
+const log = logFor('ADMIN-API');
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 1. AUTHENTIFICATION DES MODÉRATEURS

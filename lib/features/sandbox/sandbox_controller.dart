@@ -109,7 +109,7 @@ class SandboxController {
 
       _channel!.stream.listen(
         _onMessage,
-        onError: (error) {
+        onError: (Object error) {
           if (kDebugMode) {
             debugPrint('[SandboxController] erreur WebSocket : $error');
           }

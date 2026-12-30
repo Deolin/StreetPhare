@@ -50,8 +50,14 @@ jobs:
       - name: Analyse statique (flutter analyze)
         run: flutter analyze
 
-      - name: Lancer les tests Flutter
-        run: flutter test
+      - name: Lancer les tests Flutter (avec couverture)
+        run: flutter test --coverage
+
+      # Seuil de couverture = CLIQUET : il ne doit jamais baisser. Constaté à
+      # 19,2 % le 30/12/2026 (hors lib/l10n généré) → plancher fixé à 18 %.
+      # À RELEVER dès que la couverture progresse (cf. audit §2.5).
+      - name: Vérifier le seuil de couverture
+        run: node scripts/check_coverage.mjs 18
 
       - name: Vérifier la synchronisation du branding
         run: node scripts/sync_branding.js --check
@@ -94,6 +100,11 @@ jobs:
       - name: Installer les dépendances
         run: npm ci --no-audit --no-fund
 
+      # Lint ESLint (config `server/eslint.config.js`, règles minimales :
+      # no-undef, no-unused-vars, no-eval, eqeqeq… — cf. audit §3.4).
+      - name: Lint ESLint (serveur)
+        run: npm run lint
+
       # Les tests n'ont aucun accès réseau (Overpass simulé via `fetchOsmXml`,
       # graphe de routage de test embarqué dans `test/routing.test.js` — les
       # graphes `server/data/fleurus*.graph.json` ne sont pas versionnés) et
@@ -126,7 +137,7 @@ jobs:
       - name: Vérifier la syntaxe des scripts Node.js (node --check)
         run: |
           set -euo pipefail
-          for f in scripts/*.js; do
+          for f in scripts/*.js scripts/*.mjs; do
             node --check "$f"
             echo "✓ $f"
           done

@@ -139,7 +139,7 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
     final isInThread = blockSvc.isInActiveThread(message.senderEphemeralId);
     final hasActiveThread = blockSvc.activeThreads.isNotEmpty;
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: ctx,
       backgroundColor: Colors.transparent,
       builder: (_) => _MessageContextMenu(
@@ -255,7 +255,7 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
 
   void _openThreadScreen(TempThread thread) {
     Navigator.of(context).push(
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => HiveMessagingScreen(
           userPosition: widget.userPosition,
           threadId: thread.id,
@@ -278,7 +278,7 @@ class _HiveMessagingScreenState extends State<HiveMessagingScreen>
       return;
     }
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(

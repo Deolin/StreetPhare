@@ -20,6 +20,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../../debug/debug_log.dart';
 import '../network_config.dart';
 import '../p2p_mesh_service.dart';
 
@@ -116,7 +117,9 @@ class RelayMeshTransport implements MeshTransport {
         // Nettoyer le channel en échec.
         try {
           await channel?.sink.close();
-        } catch (_) {}
+        } catch (e) {
+          debugIgnored('relay_transport', e);
+        }
         channel = null;
       }
     }
@@ -132,7 +135,9 @@ class RelayMeshTransport implements MeshTransport {
     if (_disposed || !_started) {
       try {
         await channel.sink.close();
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('relay_transport', e);
+      }
       return;
     }
 
@@ -197,7 +202,9 @@ class RelayMeshTransport implements MeshTransport {
     _sub = null;
     try {
       _channel?.sink.close();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('relay_transport', e);
+    }
     _channel = null;
 
     if (!_started || _disposed) return;
@@ -246,7 +253,9 @@ class RelayMeshTransport implements MeshTransport {
     _sub = null;
     try {
       _channel?.sink.close();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('relay_transport', e);
+    }
     _channel = null;
 
     if (!_started || _disposed) return;
@@ -282,7 +291,9 @@ class RelayMeshTransport implements MeshTransport {
     _sub = null;
     try {
       await _channel?.sink.close();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('relay_transport', e);
+    }
     _channel = null;
   }
 
@@ -314,7 +325,9 @@ class RelayMeshTransport implements MeshTransport {
     _sub = null;
     try {
       _channel?.sink.close();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('relay_transport', e);
+    }
     _channel = null;
     _reconnectAttempts = 0;
     _incomingController.close();

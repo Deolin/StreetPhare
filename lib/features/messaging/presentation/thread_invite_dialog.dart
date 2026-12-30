@@ -54,7 +54,7 @@ Future<void> showThreadInviteDialog(
 
   if (join == true && context.mounted) {
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => HiveMessagingScreen(threadId: invite.thread.id),
       ),
     );

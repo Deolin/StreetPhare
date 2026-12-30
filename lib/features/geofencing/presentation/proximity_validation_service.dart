@@ -29,6 +29,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/network/shared_http_client.dart';
 import '../../../database/hive_alert_database.dart';
+import '../../../debug/debug_log.dart';
 import '../../../network/failover_manager.dart';
 import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
@@ -122,7 +123,9 @@ class ProximityValidationService {
           longitude: event.alert.longitude,
         ),
       );
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('proximity_validation_service', e);
+    }
   }
 
   /// Enregistre un vote OUI : confirme que le danger est toujours là.

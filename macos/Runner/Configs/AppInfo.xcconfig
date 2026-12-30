@@ -8,7 +8,7 @@
 PRODUCT_NAME = flutter_streetphare
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.flutterStreetphare
+PRODUCT_BUNDLE_IDENTIFIER = be.streetphare.app
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 StreetPhare. All rights reserved.

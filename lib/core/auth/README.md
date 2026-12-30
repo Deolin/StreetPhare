@@ -13,4 +13,4 @@
 >
 > **Plan** : Migrer la logique d'identité depuis `database/` vers `core/auth/`.
 >
-> Référence : [docs/plan_et_audit_complet_28062026.md](../../../docs/plan_et_audit_complet_28062026.md) — Anomalie N3
+> Référence : audit de juin 2026 (document non conservé) — Anomalie N3

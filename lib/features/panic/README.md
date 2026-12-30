@@ -1,5 +1,10 @@
 # features/panic/
 
+> **⚠️ DOSSIER DOCUMENTAIRE — aucun code ici.**
+> La logique « panic » vit ailleurs (voir la liste ci-dessous) ; ce README décrit une
+> extraction **cible**, pas encore planifiée (aucune ligne du plan d'action de
+> `docs/AUDIT_TECHNIQUE_2026-12-30.md` ne la couvre à ce jour).
+>
 > **TODO: Module Panic — À extraire**
 >
 > Ce dossier est prévu pour le module de déclenchement d'alerte panique.
@@ -21,5 +26,5 @@
 > ```
 >
 > Références :
-> - [docs/plan_et_audit_complet_28062026.md](../../../docs/plan_et_audit_complet_28062026.md) — Anomalie N2
-> - [docs/reste_a_faire.md](../../../docs/reste_a_faire.md)
+> - audit de juin 2026 (document non conservé) — Anomalie N2
+> - reste à faire (document non conservé)

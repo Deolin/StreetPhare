@@ -145,7 +145,7 @@ void main() {
       expect(
         fallbackUrl,
         startsWith(
-          'https://play.google.com/store/apps/details?id=com.example.flutter_streetphare&referrer=',
+          'https://play.google.com/store/apps/details?id=be.streetphare.app&referrer=',
         ),
       );
       expect(fallbackUrl, contains('code%3DSHARE-QA-01'));

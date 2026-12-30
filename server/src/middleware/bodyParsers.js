@@ -55,7 +55,6 @@ function installBodyParsers(app, options = {}) {
   // Erreurs de parsing / dépassement de taille → réponse JSON explicite.
   // (Enregistré ici : il ne capture que les erreurs des parseurs ci-dessus,
   // les erreurs des routes restent traitées par la suite de la pile.)
-  // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
     if (err && err.type === 'entity.too.large') {
       const limit = isLargeBodyPath(req, largePaths) ? largeLimit : defaultLimit;

@@ -21,6 +21,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/auth/identity_token_service.dart';
 import '../../../core/network/shared_http_client.dart';
 import '../../../database/crypto_utils.dart';
+import '../../../debug/debug_log.dart';
 import '../../../network/failover_manager.dart';
 import '../../../network/network_config.dart';
 import '../../../services/notification_service.dart';
@@ -414,7 +415,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
             body: jsonEncode({'userId': userId}),
           )
           .timeout(const Duration(seconds: 10));
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
   }
 
   /// Marque l'intervention terminée et notifie l'administration du résultat.
@@ -433,7 +436,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
             body: jsonEncode({'userId': userId, 'outcome': outcome}),
           )
           .timeout(const Duration(seconds: 10));
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
     _activeMission = null;
     _lastPendingMissionId = null;
     _defer(() => medicMission.value = null);
@@ -521,7 +526,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
       // Mise à jour de la mission côté blessé (appelant).
       final myCalls = all.where((m) => m.callerUserId == userId).toList();
       myCallNotifier.value = myCalls.isNotEmpty ? myCalls.first : null;
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
   }
 
   Future<void> refreshActiveStreetMedics() async {
@@ -541,7 +548,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
             .map(StreetMedic.fromJson)
             .toList();
       });
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
   }
 
   void _startCallerTracking() {
@@ -576,7 +585,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
             }),
           )
           .timeout(const Duration(seconds: 8));
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -590,7 +601,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
         await HapticFeedback.vibrate();
         await Future<void>.delayed(const Duration(milliseconds: 350));
       }
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
   }
 
   /// Message local : la mission a expiré sans réponse — le medic est
@@ -603,7 +616,9 @@ class StreetMedicService extends ValueNotifier<StreetMedic?> {
         body: 'Vous n\'avez pas répondu à temps. '
             'La mission a été transmise à un autre street-medic.',
       );
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('streetmedic_service', e);
+    }
   }
 
   // Rappel vibratoire (intervention en cours) — stoppé si l'app est fermée.

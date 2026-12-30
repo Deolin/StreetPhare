@@ -66,7 +66,7 @@ val hasReleaseKeystore = releaseKeystoreFile != null &&
 // plugin com.google.protobuf 0.9.4 (utilisé par reactive_ble_mobile 5.6.0),
 // qui caste l'extension Android vers l'ancien BaseExtension.
 android {
-    namespace = "com.example.flutter_streetphare"
+    namespace = "be.streetphare.app"
     // compileSdk 37 = requis par flutter_local_notifications et androidx.core 1.19+
     // (Android 17 / API 37). Les plugins sont épinglés sur des versions stables compatibles.
     compileSdk = 37
@@ -84,7 +84,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.flutter_streetphare"
+        applicationId = "be.streetphare.app"
         // minSdk 24 requis par BLE, Nearby Connections.
         minSdk = maxOf(flutter.minSdkVersion, 24)
         // Cible Android 16 (API 36)

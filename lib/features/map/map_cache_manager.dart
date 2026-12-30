@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../debug/debug_log.dart';
 import '../../services/map_tile_download_service.dart';
 import '../settings/data/app_preferences_store.dart';
 
@@ -71,7 +72,9 @@ void _cleanEmptyDirsSync(Directory dir) {
         // Dossier non supprimable : ignoré.
       }
     }
-  } catch (_) {}
+  } catch (e) {
+    debugIgnored('map_cache_manager', e);
+  }
 }
 
 /// Vrai si [dirPath] contient au moins un fichier (synchrone — isolate dédié).
@@ -82,7 +85,9 @@ bool _containsFileSync(String dirPath) {
     for (final entity in dir.listSync(recursive: true, followLinks: false)) {
       if (entity is File) return true;
     }
-  } catch (_) {}
+  } catch (e) {
+    debugIgnored('map_cache_manager', e);
+  }
   return false;
 }
 
@@ -96,9 +101,13 @@ int _totalSizeSync(String dirPath) {
       if (entity is! File) continue;
       try {
         total += entity.lengthSync();
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('map_cache_manager', e);
+      }
     }
-  } catch (_) {}
+  } catch (e) {
+    debugIgnored('map_cache_manager', e);
+  }
   return total;
 }
 

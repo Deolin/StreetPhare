@@ -16,6 +16,7 @@ import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../core/network/peer_counter_service.dart';
+import '../debug/debug_log.dart';
 import '../services/connectivity_service.dart';
 import 'failover_manager.dart';
 
@@ -339,13 +340,17 @@ class NetworkManager extends ChangeNotifier {
   Future<void> openBluetoothSettings() async {
     try {
       await openAppSettings();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('network_manager', e);
+    }
   }
 
   /// Ouvre les paramètres Wi-Fi du système.
   Future<void> openWifiSettings() async {
     try {
       await openAppSettings();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('network_manager', e);
+    }
   }
 }

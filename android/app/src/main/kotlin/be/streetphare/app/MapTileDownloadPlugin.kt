@@ -19,7 +19,7 @@
 // Aucune validation manuelle nécessaire.
 //
 // ============================================================================
-package com.example.flutter_streetphare
+package be.streetphare.app
 
 import android.app.DownloadManager
 import android.content.BroadcastReceiver

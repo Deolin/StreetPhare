@@ -33,6 +33,7 @@ import 'package:latlong2/latlong.dart';
 import '../../../core/models/alert_model.dart';
 import '../../../database/alert_visibility_policy.dart';
 import '../../../database/hive_alert_database.dart';
+import '../../../debug/debug_log.dart';
 import '../../../network/network_coordinator.dart';
 import '../../../services/background_surveillance.dart';
 import '../domain/models/geofence_event.dart';
@@ -151,7 +152,7 @@ class GeofencingService extends WidgetsBindingObserver {
         ),
       ).listen(
         (pos) => _onPositionUpdate(pos),
-        onError: (e) {
+        onError: (Object e) {
           if (kDebugMode) {
             debugPrint('[Geofencing] erreur GPS : $e');
           }
@@ -397,7 +398,9 @@ class GeofencingService extends WidgetsBindingObserver {
     if (conflictingJson is Map<String, dynamic>) {
       try {
         conflictingType = Alert.fromJson(conflictingJson).type;
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('geofencing_service', e);
+      }
     }
 
     final targets = payload['targetAlerts'];
@@ -420,7 +423,9 @@ class GeofencingService extends WidgetsBindingObserver {
             ),
           );
         }
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('geofencing_service', e);
+      }
     }
   }
 

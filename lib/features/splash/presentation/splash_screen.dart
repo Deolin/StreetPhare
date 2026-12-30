@@ -136,7 +136,7 @@ class _SplashScreenState extends State<SplashScreen>
       if (status == CacheStatus.expired) {
         _updateProgress(0.35, 'Cache expiré, purge en cours…');
         await CacheManager.instance.purge();
-        await Future.delayed(const Duration(milliseconds: 400));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
       }
 
       // Étape 4 : Géolocalisation précoce (bloquante pour le loader)
@@ -154,7 +154,7 @@ class _SplashScreenState extends State<SplashScreen>
         _tooltipIndex = (_tooltipIndex + 1) % _tooltips.length;
         // Le téléchargement effectif sera fait par flutter_map au premier
         // affichage. On laisse un délai pour que le cache manager s'initialise.
-        await Future.delayed(const Duration(milliseconds: 1200));
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
       }
 
       // Étape 5b : Initialisation du moteur de routage embarqué (bloquante).
@@ -178,26 +178,26 @@ class _SplashScreenState extends State<SplashScreen>
       }
 
       _updateProgress(1.0, 'Prêt !');
-      await Future.delayed(const Duration(milliseconds: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
 
       // Étape 6 : Redirection vers l'écran principal.
       if (!mounted) return;
 
       if (StartScreenStore.instance.isFirstLaunch) {
         await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => const _StartScreenBridge(),
           ),
         );
       } else if (TutorialStore.instance.isFirstLaunch) {
         await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => const _TutorialThenMapBridge(),
           ),
         );
       } else {
         await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MapScreen()),
+          MaterialPageRoute<void>(builder: (_) => const MapScreen()),
         );
       }
     } catch (e) {
@@ -254,19 +254,19 @@ class _SplashScreenState extends State<SplashScreen>
       // On saute directement à l'écran principal approprié.
       if (StartScreenStore.instance.isFirstLaunch) {
         await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => const _StartScreenBridge(),
           ),
         );
       } else if (TutorialStore.instance.isFirstLaunch) {
         await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => const _TutorialThenMapBridge(),
           ),
         );
       } else {
         await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MapScreen()),
+          MaterialPageRoute<void>(builder: (_) => const MapScreen()),
         );
       }
     }
@@ -590,14 +590,14 @@ class _TutorialThenMapBridgeState extends State<_TutorialThenMapBridge> {
     if (!mounted) return;
     // Attend que l'utilisateur ferme le tutoriel (pop).
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => const TutorialScreen(isFirstLaunch: true),
       ),
     );
     // Une fois le tutoriel fermé, on navigue vers MapScreen.
     if (!mounted) return;
     await Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const MapScreen()),
+      MaterialPageRoute<void>(builder: (_) => const MapScreen()),
     );
   }
 
@@ -643,14 +643,14 @@ class _StartScreenBridgeState extends State<_StartScreenBridge> {
     if (!mounted) return;
     // Attend que l'utilisateur ferme le StartScreen (pop).
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => const StartScreen(),
       ),
     );
     // Une fois le StartScreen fermé, on navigue vers MapScreen.
     if (!mounted) return;
     await Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const MapScreen()),
+      MaterialPageRoute<void>(builder: (_) => const MapScreen()),
     );
   }
 

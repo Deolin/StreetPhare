@@ -30,7 +30,7 @@
 // permission runtime a été révoquée : chaque appel est protégé et renvoie
 // une erreur exploitable au Dart au lieu de faire crasher le process.
 // ============================================================================
-package com.example.flutter_streetphare
+package be.streetphare.app
 
 import android.content.BroadcastReceiver
 import android.content.Context

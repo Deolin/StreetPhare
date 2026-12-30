@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/streetphare_theme.dart';
 import '../../../database/alert_visibility_policy.dart';
+import '../../../debug/debug_log.dart';
 import '../../sandbox/sandbox_controller.dart';
 import '../data/rbac_admin_service.dart';
 
@@ -109,7 +110,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     try {
       final stats = await _service.fetchServerStats();
       if (mounted) setState(() => _stats = stats);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('admin_dashboard_screen', e);
+    }
   }
 
   Future<void> _handleLogin() async {
@@ -144,10 +147,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       List<SimulatedMedicMission> simMissions = const [];
       try {
         mods = await _service.listModerators();
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('admin_dashboard_screen', e);
+      }
       try {
         emergencies = await _service.listMedicEmergencies();
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('admin_dashboard_screen', e);
+      }
       try {
         final sim = await _service.loadSimulatedStreetMedics();
         simMedics = ((sim['medics'] as List<dynamic>?) ?? const [])
@@ -156,7 +163,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         simMissions = ((sim['missions'] as List<dynamic>?) ?? const [])
             .whereType<SimulatedMedicMission>()
             .toList();
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('admin_dashboard_screen', e);
+      }
       final results = await Future.wait([statsFuture, eventsFuture]);
       if (!mounted) return;
       setState(() {

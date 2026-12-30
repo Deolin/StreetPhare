@@ -1,5 +1,16 @@
 # Rapport d'Avancement du Projet — StreetPhare
 
+> ⚠️ **DOCUMENT HISTORIQUE — ARCHIVÉ LE 30/12/2026 — NE PAS SE FIER À SON CONTENU**
+>
+> Ce rapport décrit l'état du dépôt au **10 octobre 2026**. Depuis, la plupart des points
+> qu'il présente comme critiques ont été corrigés : `server/.env` et `server/data/` ne sont
+> plus versionnés, `package-lock.json` est suivi, le `README.md` racine et `server/README.md`
+> ont été réécrits, le doublon `osmand_routing_service.dart` a disparu, et les versions citées
+> (`0.4.0-alpha+4`, `v3.3.x`) sont obsolètes — les sources de vérité sont `pubspec.yaml`
+> (client) et `server/package.json` (serveur).
+>
+> 👉 **État courant et plan d'action : [`docs/AUDIT_TECHNIQUE_2026-12-30.md`](../AUDIT_TECHNIQUE_2026-12-30.md)**
+
 > **Date de génération** : 10 octobre 2026
 > **Périmètre** : analyse complète du workspace (client Flutter, serveur Node.js, proxy Caddy, MCP, site vitrine, CI/CD)
 > **Méthode** : inspection de l'arborescence, des fichiers de configuration et du code source

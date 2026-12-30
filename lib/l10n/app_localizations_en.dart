@@ -412,6 +412,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get eventsNoEvent => 'No active events at the moment';
 
   @override
+  String get eventsQrScan => 'Scan QR Code';
+
+  @override
+  String get qrScanTitle => 'Scan a QR Code';
+
+  @override
   String get eventsMyEvents => 'My events';
 
   @override
@@ -625,12 +631,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mapIsolatedMessage =>
       'The application cannot operate at the moment due to lack of server connection or nearby peers (Hive).';
-
-  @override
-  String get eventsQrScan => 'Scan QR Code';
-
-  @override
-  String get qrScanTitle => 'Scan a QR Code';
 
   @override
   String get searchTitle => 'Search';

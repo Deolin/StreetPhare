@@ -28,10 +28,8 @@ const ADMINS_PATH = path.join(__dirname, '..', '..', 'data', 'admins.json');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[0-9][0-9()\s.-]{6,20}$/;
 
-const log = (category, message) => {
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  console.log(`[${ts}] [ADMINS] ${message}`);
-};
+const { logFor } = require('../logger');
+const log = logFor('ADMINS');
 
 class AdminService {
   constructor() {

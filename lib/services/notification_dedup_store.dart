@@ -20,6 +20,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import '../debug/debug_log.dart';
 
 /// Clés de stockage partagé des identifiants déjà notifiés (isolate principal).
 class NotificationDedupKeys {
@@ -109,7 +110,9 @@ class NotificationDedupStore {
   Future<void> _write(String key, List<String> ids) async {
     try {
       await FlutterForegroundTask.saveData(key: key, value: jsonEncode(ids));
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('notification_dedup_store', e);
+    }
   }
 
   /// Remise à zéro (tests uniquement).

@@ -16,7 +16,8 @@ const config = require('../config');
 
 const OUTBOX_PATH = path.join(__dirname, '..', '..', 'data', 'mail-outbox.log');
 
-const log = (category, message) => console.log(`[MAILER] [${category}] ${message}`);
+const { logFor } = require('../logger');
+const log = logFor('MAILER');
 
 /// Charge `nodemailer` uniquement s'il est installé et qu'un SMTP est configuré.
 function loadNodemailer() {

@@ -25,10 +25,7 @@ const PERMISSIONS = [
   'manageStreetmedic', // autoriser / révoquer les street-medics
 ];
 
-const log = (category, message) => {
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  console.log(`[${ts}] [${category}] ${message}`);
-};
+const { log } = require('../logger');
 
 class ModeratorService {
   constructor() {

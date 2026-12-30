@@ -47,7 +47,7 @@ Map<String, dynamic> _walkBusPlan() => {
                       [4.5465, 50.4710],
                     ],
                   },
-                  'intermediateStops': [],
+                  'intermediateStops': <dynamic>[],
                 },
                 {
                   'mode': 'BUS',
@@ -161,7 +161,7 @@ void main() {
                         [4.5465, 50.4710],
                       ],
                     },
-                    'intermediateStops': [],
+                    'intermediateStops': <dynamic>[],
                   },
                 ],
               }
@@ -220,7 +220,7 @@ void main() {
                   [4.5465, 50.4710],
                 ],
               },
-              'intermediateStops': [],
+              'intermediateStops': <dynamic>[],
             },
           ],
         };

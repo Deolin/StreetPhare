@@ -141,7 +141,7 @@ class WebSocketTransport {
       // ── Écoute des messages entrants ──────────────────────────
       _socket!.listen(
         (message) => _handleIncomingMessage(message),
-        onError: (err) {
+        onError: (Object err) {
           if (kDebugMode) {
             debugPrint('❌ [ServerAdmin] Erreur stream : $err');
           }

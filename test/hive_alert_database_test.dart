@@ -13,7 +13,7 @@
 //   - Stream changes — émission après chaque mutation
 //   - AlertAdapter — sérialisation/désérialisation + fallback corruption
 //
-// Réf: docs/plan_et_audit_complet_28062026.md#Anomalie-A3
+// Réf: audit de juin 2026 (document non conservé) — Anomalie-A3
 
 import 'dart:io';
 

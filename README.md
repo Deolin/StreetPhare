@@ -233,6 +233,19 @@ passez par `scripts/release.ps1`).
 
 ---
 
+## 📚 Documentation
+
+| Document | Contenu |
+| --- | --- |
+| [`docs/README.md`](docs/README.md) | **Index de toute la documentation** (documents vivants + archives) |
+| [`SECURITY.md`](SECURITY.md) | Politique de sécurité et modèle de menace |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Conventions et workflow de contribution |
+| [`server/README.md`](server/README.md) | API, configuration et déploiement du serveur |
+| [`docs/SIGNING.md`](docs/SIGNING.md) | Clé de signature Android (mises à jour en place) |
+| [`docs/AUDIT_TECHNIQUE_2026-12-30.md`](docs/AUDIT_TECHNIQUE_2026-12-30.md) | Dernier audit technique + plan d'action suivi |
+
+---
+
 ## 📦 Plateformes
 
 | Plateforme | Statut |

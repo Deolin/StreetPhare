@@ -62,4 +62,4 @@ Le `onGenerateRoute` de Flutter couvre tous les besoins actuels (named routes, a
 redirections). Si des besoins avancés émergent (deep links natifs, guards complexes),
 une migration vers go_router sera facilitée par la centralisation des routes dans `AppRoutes`.
 
-Référence : [docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md](../../../docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md) — Anomalie M9
+Référence : audit v2.2.0 (document non conservé) — Anomalie M9

@@ -12,4 +12,4 @@
 > - Feature flags
 > - Configuration de build (via `--dart-define` ou fichier .env)
 >
-> Référence : [docs/plan_et_audit_complet_28062026.md](../../../docs/plan_et_audit_complet_28062026.md) — Anomalie N8
+> Référence : audit de juin 2026 (document non conservé) — Anomalie N8

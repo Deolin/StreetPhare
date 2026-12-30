@@ -34,6 +34,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../core/models/alert_model.dart';
 import '../core/network/shared_http_client.dart';
 import '../database/alert_ttl_policy.dart';
+import '../debug/debug_log.dart';
 import '../features/messaging/domain/models/hive_message.dart';
 import '../network/network_config.dart';
 import 'notification_dedup_store.dart';
@@ -141,21 +142,27 @@ class _FgTaskSurveillanceStore implements SurveillanceStore {
   Future<void> writeDouble(String key, double value) async {
     try {
       await FlutterForegroundTask.saveData(key: key, value: value);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
   }
 
   @override
   Future<void> writeInt(String key, int value) async {
     try {
       await FlutterForegroundTask.saveData(key: key, value: value);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
   }
 
   @override
   Future<void> writeString(String key, String value) async {
     try {
       await FlutterForegroundTask.saveData(key: key, value: value);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
   }
 }
 
@@ -250,7 +257,9 @@ class BackgroundSurveillance {
     _wsSub = null;
     try {
       await _channel?.sink.close();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
     _channel = null;
     _connecting = false;
     if (kDebugMode) debugPrint('[BgSurveillance] arrêtée');
@@ -306,7 +315,9 @@ class BackgroundSurveillance {
     try {
       final list = jsonDecode(raw);
       if (list is List) return list.map((e) => e.toString()).toList();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
     return const [];
   }
 
@@ -344,7 +355,9 @@ class BackgroundSurveillance {
         }
         try {
           await channel?.sink.close();
-        } catch (_) {}
+        } catch (e) {
+          debugIgnored('background_surveillance', e);
+        }
         channel = null;
       }
     }
@@ -358,7 +371,9 @@ class BackgroundSurveillance {
       _connecting = false;
       try {
         await channel.sink.close();
-      } catch (_) {}
+      } catch (e) {
+        debugIgnored('background_surveillance', e);
+      }
       return;
     }
 
@@ -410,7 +425,9 @@ class BackgroundSurveillance {
     _wsSub = null;
     try {
       _channel?.sink.close();
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
     _channel = null;
     if (_started) _scheduleReconnect();
   }
@@ -724,7 +741,9 @@ class BackgroundSurveillance {
         SurveillanceKeys.seenMessageIds,
         jsonEncode(_seenMessageIds.toList()),
       );
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
   }
 
   static double? _asDouble(Object? value) {
@@ -892,7 +911,9 @@ class BackgroundSurveillanceBridge {
           key: SurveillanceKeys.seenMessageIds);
       await FlutterForegroundTask.removeData(
           key: SurveillanceKeys.mainIsolateAliveAt);
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('background_surveillance', e);
+    }
   }
 
   static const SurveillanceStore _store = _FgTaskSurveillanceStore();

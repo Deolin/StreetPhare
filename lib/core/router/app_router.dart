@@ -7,7 +7,7 @@
 //
 // Prérequis : ajouter `go_router: ^14.0.0` dans pubspec.yaml
 //
-// Référence : docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md — Anomalie M9
+// Référence : audit v2.2.0 (document non conservé) — Anomalie M9
 
 import 'package:material_ui/material_ui.dart';
 

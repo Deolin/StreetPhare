@@ -20,7 +20,7 @@
 //   Toute redistribution du jeu de données doit respecter l'ODbL.
 //
 // ============================================================================
-package com.example.flutter_streetphare
+package be.streetphare.app
 
 import android.content.Context
 import android.util.Log

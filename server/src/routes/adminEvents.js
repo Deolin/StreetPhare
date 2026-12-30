@@ -30,7 +30,8 @@ const { sendMail } = require('../services/mailer');
 
 const router = express.Router();
 
-const log = (category, message) => console.log(`[ADMIN-EVENTS] [${category}] ${message}`);
+const { logFor } = require('../logger');
+const log = logFor('ADMIN-EVENTS');
 
 /// Middleware de propriété d'événement.
 ///

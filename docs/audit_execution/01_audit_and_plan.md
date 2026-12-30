@@ -1,5 +1,9 @@
 # Rapport d'Audit & Plan d'Action — StreetPhare v3.3.3
 
+> 📦 **ARCHIVE** — document historique conservé pour mémoire ; voir [`docs/README.md`](../README.md)
+> pour l'index de la documentation vivante et [`docs/AUDIT_TECHNIQUE_2026-12-30.md`](../AUDIT_TECHNIQUE_2026-12-30.md)
+> pour l'état courant.
+
 **Date** : 2 juillet 2026
 **Auteur** : Cline (audit automatisé)
 **Périmètre** : Workspace complet (Flutter + Node.js + Caddy)

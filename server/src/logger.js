@@ -28,4 +28,13 @@ function log(category, message) {
   console.log(`[${shortTimestamp()}] - [${category}] ${message}`);
 }
 
-module.exports = { log, shortTimestamp };
+/// Crée un journal « de module » : les catégories sont préfixées par le nom
+/// du module, ex. `logFor('ADMIN-API')('AUTH', 'msg')` → `[ADMIN-API/AUTH] msg`.
+///
+/// Remplace les anciennes copies locales qui préfixaient en dur
+/// (`[ADMIN-API] [AUTH] …`) tout en dupliquant l'horodatage.
+function logFor(module) {
+  return (category, message) => log(`${module}/${category}`, message);
+}
+
+module.exports = { log, logFor, shortTimestamp };

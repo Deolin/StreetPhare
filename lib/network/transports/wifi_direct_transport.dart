@@ -46,7 +46,7 @@ class WifiDirectMeshTransport
 
   RawDatagramSocket? _socket;
   InternetAddress? _mcastGroup;
-  StreamSubscription? _sub;
+  StreamSubscription<RawSocketEvent>? _sub;
   final _incomingController = StreamController<String>.broadcast();
 
   @override

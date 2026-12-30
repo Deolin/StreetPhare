@@ -44,4 +44,4 @@ final alerts = HiveAlertDatabase.instance;
 final alerts = InjectionContainer.resolve<HiveAlertDatabase>();
 ```
 
-Référence : [docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md](../../../docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md) — Anomalie M8
+Référence : audit v2.2.0 (document non conservé) — Anomalie M8

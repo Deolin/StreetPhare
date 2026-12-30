@@ -255,7 +255,7 @@ const server = http.createServer(app);
 // ── DIAGNOSTIC v3.2.1 : Log toutes les requêtes d'upgrade WebSocket ──
 // Intercepte l'événement `upgrade` AVANT que le WebSocketServer ne
 // le traite, pour voir exactement ce que Caddy transmet.
-server.on('upgrade', (request, socket, head) => {
+server.on('upgrade', (request, _socket, _head) => {
   const headers = request.headers;
   // `redactUrl` : l'URL d'upgrade de /admin-ws porte le JWT admin (`?token=…`),
   // qui ne doit jamais apparaître en clair dans les journaux.

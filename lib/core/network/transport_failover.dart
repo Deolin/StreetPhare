@@ -81,7 +81,7 @@ class TransportFailoverService {
 
   Timer? _escalationTimer;
   Timer? _heartbeatTimer;
-  final List<StreamSubscription> _subs = [];
+  final List<StreamSubscription<dynamic>> _subs = [];
   bool _started = false;
 
   /// Démarre la politique. À appeler APRÈS que `P2PMeshService`

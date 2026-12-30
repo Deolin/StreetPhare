@@ -418,8 +418,8 @@ class WifiP2pMeshTransport implements MeshTransport {
     if (_disposed || raw is! List) return;
 
     final peers = raw
-        .whereType<Map>()
-        .map((Map p) => <String, dynamic>{
+        .whereType<Map<dynamic, dynamic>>()
+        .map((Map<dynamic, dynamic> p) => <String, dynamic>{
               'name': p['name']?.toString() ?? '',
               'address': p['address']?.toString() ?? '',
               'status': p['status'] is int ? p['status'] as int : -1,

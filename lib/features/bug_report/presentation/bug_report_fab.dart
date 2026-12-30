@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/theme/streetphare_theme.dart';
 import '../../../debug/client_debug_logger.dart';
+import '../../../debug/debug_log.dart';
 import '../../../main.dart' show navigatorKey;
 import '../../../network/failover_manager.dart';
 import 'bug_report_service.dart';
@@ -392,7 +393,9 @@ class _UnifiedBugReportDialogState extends State<UnifiedBugReportDialog> {
       if (io.Platform.isWindows) return 'Windows';
       if (io.Platform.isMacOS) return 'macOS';
       if (io.Platform.isLinux) return 'Linux';
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('bug_report_fab', e);
+    }
     return 'Inconnue';
   }
 

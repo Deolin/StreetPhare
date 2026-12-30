@@ -44,10 +44,7 @@ function generateStrongPassword(length = 20) {
   return out;
 }
 
-const log = (category, message) => {
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  console.log(`[${ts}] [${category}] ${message}`);
-};
+const { log } = require('../logger');
 
 class EventAdminService {
   constructor() {

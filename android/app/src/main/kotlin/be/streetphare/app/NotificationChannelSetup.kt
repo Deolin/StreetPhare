@@ -13,7 +13,7 @@
 // garantir l'affichage en pop-up (heads-up) et le son même en mode
 // Ne pas déranger (catégorie ALARM pour les alertes critiques).
 
-package com.example.flutter_streetphare
+package be.streetphare.app
 
 import android.app.NotificationChannel
 import android.app.NotificationManager

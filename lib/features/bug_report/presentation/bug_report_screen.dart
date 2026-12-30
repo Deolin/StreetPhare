@@ -3,7 +3,7 @@
 // Écran dédié au signalement de bug.
 // Wrapper autour de BugReportService pour l'intégration dans le routeur.
 //
-// Référence : docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md — Anomalie M9
+// Référence : audit v2.2.0 (document non conservé) — Anomalie M9
 
 import 'package:material_ui/material_ui.dart';
 

@@ -10,7 +10,6 @@
 // et le rate limiting). L'enjeu ici est d'empêcher un site tiers d'appeler
 // l'API avec les identifiants d'un administrateur connecté au dashboard.
 
-const cors = require('cors');
 const config = require('../config');
 
 /// Origines locales de développement : http://localhost:<port>,

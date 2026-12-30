@@ -11,7 +11,8 @@ const store = require('../store');
 const { broadcast } = require('./broadcast');
 const simulationGps = require('./simulationGps');
 
-const log = (category, message) => console.log(`[SIM] [${category}] ${message}`);
+const { logFor } = require('../logger');
+const log = logFor('SIM');
 
 const DEFAULT_CENTER = { lat: 50.4762, lng: 4.5422 };
 

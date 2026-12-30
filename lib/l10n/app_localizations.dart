@@ -1,11 +1,9 @@
 import 'dart:async';
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_localizations/flutter_localizations.dart'
-    hide GlobalCupertinoLocalizations, GlobalMaterialLocalizations;
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
-import 'package:material_ui/material_ui.dart';
 
 import 'app_localizations_de.dart';
 import 'app_localizations_en.dart';
@@ -71,8 +69,8 @@ abstract class AppLocalizations {
 
   final String localeName;
 
-  static AppLocalizations? of(BuildContext context) {
-    return Localizations.of<AppLocalizations>(context, AppLocalizations);
+  static AppLocalizations of(BuildContext context) {
+    return Localizations.of<AppLocalizations>(context, AppLocalizations)!;
   }
 
   static const LocalizationsDelegate<AppLocalizations> delegate =
@@ -82,8 +80,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -91,9 +88,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
     delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
+    ...GlobalMaterialLocalizations.delegates,
   ];
 
   /// A list of this localizations delegate's supported locales.
@@ -106,1508 +101,1508 @@ abstract class AppLocalizations {
 
   /// No description provided for @appTitle.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'StreetPhare'**
   String get appTitle;
 
   /// No description provided for @settingsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Settings'**
+  /// In fr, this message translates to:
+  /// **'Paramètres'**
   String get settingsTitle;
 
   /// No description provided for @mapTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Map'**
+  /// In fr, this message translates to:
+  /// **'Carte'**
   String get mapTitle;
 
   /// No description provided for @eventsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Events'**
+  /// In fr, this message translates to:
+  /// **'Événements'**
   String get eventsTitle;
 
   /// No description provided for @messagingTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Messaging'**
+  /// In fr, this message translates to:
+  /// **'Messagerie'**
   String get messagingTitle;
 
   /// No description provided for @startScreenWelcome.
   ///
-  /// In en, this message translates to:
-  /// **'Welcome to StreetPhare'**
+  /// In fr, this message translates to:
+  /// **'Bienvenue sur StreetPhare'**
   String get startScreenWelcome;
 
   /// No description provided for @startScreenSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Collaborative decentralized citizen mapping'**
+  /// In fr, this message translates to:
+  /// **'Cartographie citoyenne collaborative et décentralisée'**
   String get startScreenSubtitle;
 
   /// No description provided for @startScreenSelectLanguage.
   ///
-  /// In en, this message translates to:
-  /// **'Choose your language'**
+  /// In fr, this message translates to:
+  /// **'Choisissez votre langue'**
   String get startScreenSelectLanguage;
 
   /// No description provided for @startScreenButton.
   ///
-  /// In en, this message translates to:
-  /// **'Get Started'**
+  /// In fr, this message translates to:
+  /// **'Commencer'**
   String get startScreenButton;
 
   /// No description provided for @languageLabel.
   ///
-  /// In en, this message translates to:
-  /// **'English'**
+  /// In fr, this message translates to:
+  /// **'Français'**
   String get languageLabel;
 
   /// No description provided for @languageSectionTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Language Choice'**
+  /// In fr, this message translates to:
+  /// **'Choix de la langue'**
   String get languageSectionTitle;
 
   /// No description provided for @languageSectionDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Change the application language in real time.'**
+  /// In fr, this message translates to:
+  /// **'Modifiez la langue de l\'application en temps réel.'**
   String get languageSectionDescription;
 
   /// No description provided for @themeSectionTitle.
   ///
-  /// In en, this message translates to:
-  /// **'App Theme'**
+  /// In fr, this message translates to:
+  /// **'Thème de l\'application'**
   String get themeSectionTitle;
 
   /// No description provided for @themeDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Dark mode is optimized for OLED screens and stays discreet at night.'**
+  /// In fr, this message translates to:
+  /// **'Le mode sombre est optimisé pour les écrans OLED et reste discret la nuit.'**
   String get themeDescription;
 
   /// No description provided for @themeSystem.
   ///
-  /// In en, this message translates to:
-  /// **'System'**
+  /// In fr, this message translates to:
+  /// **'Système'**
   String get themeSystem;
 
   /// No description provided for @themeSystemSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Follows system setting'**
+  /// In fr, this message translates to:
+  /// **'Suit le réglage du système'**
   String get themeSystemSubtitle;
 
   /// No description provided for @themeLight.
   ///
-  /// In en, this message translates to:
-  /// **'Light'**
+  /// In fr, this message translates to:
+  /// **'Clair'**
   String get themeLight;
 
   /// No description provided for @themeLightSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Light background, daytime reading'**
+  /// In fr, this message translates to:
+  /// **'Fond clair, lecture diurne'**
   String get themeLightSubtitle;
 
   /// No description provided for @themeDark.
   ///
-  /// In en, this message translates to:
-  /// **'Dark'**
+  /// In fr, this message translates to:
+  /// **'Sombre'**
   String get themeDark;
 
   /// No description provided for @themeDarkSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'True OLED black, battery saving'**
+  /// In fr, this message translates to:
+  /// **'Vrai noir OLED, économie de batterie'**
   String get themeDarkSubtitle;
 
   /// No description provided for @batterySaverTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Battery Saver'**
+  /// In fr, this message translates to:
+  /// **'Mode Économe'**
   String get batterySaverTitle;
 
   /// No description provided for @batterySaverDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Reduces GPS/BLE scan frequency and extends battery life.'**
+  /// In fr, this message translates to:
+  /// **'Réduit la fréquence des scans GPS/BLE et prolonge l\'autonomie.'**
   String get batterySaverDescription;
 
   /// No description provided for @batterySaverSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Reduces GPS and BLE frequency to save battery'**
+  /// In fr, this message translates to:
+  /// **'Réduit la fréquence GPS et BLE pour économiser la batterie'**
   String get batterySaverSubtitle;
 
   /// No description provided for @batterySaverEnabledLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Battery Saver enabled'**
+  /// In fr, this message translates to:
+  /// **'Mode Économe activé'**
   String get batterySaverEnabledLabel;
 
   /// No description provided for @batterySaverDisabledLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Battery Saver disabled'**
+  /// In fr, this message translates to:
+  /// **'Mode Économe désactivé'**
   String get batterySaverDisabledLabel;
 
   /// No description provided for @batterySaverStatusEnabled.
   ///
-  /// In en, this message translates to:
-  /// **'Reduced scans, map suspended'**
+  /// In fr, this message translates to:
+  /// **'Scans réduits, carte suspendue'**
   String get batterySaverStatusEnabled;
 
   /// No description provided for @batterySaverStatusDisabled.
   ///
-  /// In en, this message translates to:
-  /// **'Normal operation'**
+  /// In fr, this message translates to:
+  /// **'Fonctionnement normal'**
   String get batterySaverStatusDisabled;
 
   /// No description provided for @backgroundAlertsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Background alerts'**
+  /// In fr, this message translates to:
+  /// **'Alertes en arrière-plan'**
   String get backgroundAlertsTitle;
 
   /// No description provided for @notificationFilterTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Notification Filter'**
+  /// In fr, this message translates to:
+  /// **'Filtre de notifications'**
   String get notificationFilterTitle;
 
   /// No description provided for @notificationFilterAllLabel.
   ///
-  /// In en, this message translates to:
-  /// **'All alerts'**
+  /// In fr, this message translates to:
+  /// **'Toutes les alertes'**
   String get notificationFilterAllLabel;
 
   /// No description provided for @notificationFilterAllDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Notifies every micro-event on the network'**
+  /// In fr, this message translates to:
+  /// **'Notifie chaque micro-événement du réseau'**
   String get notificationFilterAllDescription;
 
   /// No description provided for @notificationFilterNearbyLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Confirmed nearby dangers only'**
+  /// In fr, this message translates to:
+  /// **'Dangers proches confirmés uniquement'**
   String get notificationFilterNearbyLabel;
 
   /// No description provided for @notificationFilterNearbyDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Filter: danger ≥3 votes detected within 100 m'**
+  /// In fr, this message translates to:
+  /// **'Filtre : danger ≥3 votes détecté à moins de 100 m'**
   String get notificationFilterNearbyDescription;
 
   /// No description provided for @notificationFilterEventsLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Imminent event point changes'**
+  /// In fr, this message translates to:
+  /// **'Changements de points imminents'**
   String get notificationFilterEventsLabel;
 
   /// No description provided for @notificationFilterEventsDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Notifies if the next point is revealed in <3 min'**
+  /// In fr, this message translates to:
+  /// **'Notifie si le prochain point est révélé dans <3 min'**
   String get notificationFilterEventsDescription;
 
   /// No description provided for @lowVisionTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Low Vision Mode'**
+  /// In fr, this message translates to:
+  /// **'Mode Malvoyant'**
   String get lowVisionTitle;
 
   /// No description provided for @lowVisionSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Large text and adapted interface for better readability'**
+  /// In fr, this message translates to:
+  /// **'Grand texte et interface adaptée pour une meilleure lisibilité'**
   String get lowVisionSubtitle;
 
   /// No description provided for @lowVisionDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Enables very large characters, removes the StreetPhare title on the map and reorganizes the reporting menu into 2 columns (large touch buttons). Automatically enabled if TalkBack/VoiceOver is detected.'**
+  /// In fr, this message translates to:
+  /// **'Active de très grands caractères, supprime le titre StreetPhare sur la carte et réorganise le menu de signalement en 2 colonnes (grands boutons tactiles). Activé automatiquement si TalkBack/VoiceOver est détecté.'**
   String get lowVisionDescription;
 
   /// No description provided for @lowVisionEnabled.
   ///
-  /// In en, this message translates to:
-  /// **'Low Vision Mode enabled'**
+  /// In fr, this message translates to:
+  /// **'Mode Malvoyant activé'**
   String get lowVisionEnabled;
 
   /// No description provided for @lowVisionDisabled.
   ///
-  /// In en, this message translates to:
-  /// **'Low Vision Mode disabled'**
+  /// In fr, this message translates to:
+  /// **'Mode Malvoyant désactivé'**
   String get lowVisionDisabled;
 
   /// No description provided for @lowVisionStatusEnabled.
   ///
-  /// In en, this message translates to:
-  /// **'Large characters, 2 columns reporting'**
+  /// In fr, this message translates to:
+  /// **'Grands caractères, 2 colonnes signalement'**
   String get lowVisionStatusEnabled;
 
   /// No description provided for @lowVisionStatusDisabled.
   ///
-  /// In en, this message translates to:
-  /// **'Standard interface'**
+  /// In fr, this message translates to:
+  /// **'Interface standard'**
   String get lowVisionStatusDisabled;
 
   /// No description provided for @messageFilterTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Message Filter'**
+  /// In fr, this message translates to:
+  /// **'Filtre des messages'**
   String get messageFilterTitle;
 
   /// No description provided for @messageFilterDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Filter messages received on the decentralized network.'**
+  /// In fr, this message translates to:
+  /// **'Filtrez les messages reçus sur le réseau décentralisé.'**
   String get messageFilterDescription;
 
   /// No description provided for @messageFilterAllLabel.
   ///
-  /// In en, this message translates to:
-  /// **'All messages'**
+  /// In fr, this message translates to:
+  /// **'Tous les messages'**
   String get messageFilterAllLabel;
 
   /// No description provided for @messageFilterAllDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Receives all messages broadcast on the network'**
+  /// In fr, this message translates to:
+  /// **'Reçoit tous les messages'**
   String get messageFilterAllDescription;
 
   /// No description provided for @messageFilterNearbyLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Nearby messages only'**
+  /// In fr, this message translates to:
+  /// **'Messages proches uniquement'**
   String get messageFilterNearbyLabel;
 
   /// No description provided for @messageFilterNearbyDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Messages sent within a 300 m radius'**
+  /// In fr, this message translates to:
+  /// **'Messages émis dans un rayon de 300 m'**
   String get messageFilterNearbyDescription;
 
   /// No description provided for @messageFilterAdminLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Event administrators'**
+  /// In fr, this message translates to:
+  /// **'Administrateurs de l\'événement'**
   String get messageFilterAdminLabel;
 
   /// No description provided for @messageFilterAdminDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Messages signed by an event administrator'**
+  /// In fr, this message translates to:
+  /// **'Messages signés par un administrateur de l\'événement'**
   String get messageFilterAdminDescription;
 
   /// No description provided for @messageFilterAlertLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Alert messages only'**
+  /// In fr, this message translates to:
+  /// **'Messages d\'alerte uniquement'**
   String get messageFilterAlertLabel;
 
   /// No description provided for @messageFilterAlertDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Only critical alerts (ALERT type)'**
+  /// In fr, this message translates to:
+  /// **'Uniquement les alertes critiques (type ALERT)'**
   String get messageFilterAlertDescription;
 
   /// No description provided for @avoidanceFiltersTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoidance Filters (Safe Route)'**
+  /// In fr, this message translates to:
+  /// **'Filtres d\'évitement (Route Safe)'**
   String get avoidanceFiltersTitle;
 
   /// No description provided for @avoidanceFiltersDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Check the types of dangers to absolutely avoid. The routing engine will bypass these areas.'**
+  /// In fr, this message translates to:
+  /// **'Cochez les types de dangers à éviter absolument. Le moteur de routage contournera ces zones.'**
   String get avoidanceFiltersDescription;
 
   /// No description provided for @avoidBarragesTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid blockades'**
+  /// In fr, this message translates to:
+  /// **'Éviter les barrages'**
   String get avoidBarragesTitle;
 
   /// No description provided for @avoidBarragesSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Filtering or hard blockades'**
+  /// In fr, this message translates to:
+  /// **'Barrages filtrants ou durs'**
   String get avoidBarragesSubtitle;
 
   /// No description provided for @avoidNassesTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid kettling'**
+  /// In fr, this message translates to:
+  /// **'Éviter les nasses'**
   String get avoidNassesTitle;
 
   /// No description provided for @avoidNassesSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Traps, surrounded areas'**
+  /// In fr, this message translates to:
+  /// **'Pièges, zones encerclées'**
   String get avoidNassesSubtitle;
 
   /// No description provided for @avoidControlesTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid police checkpoints'**
+  /// In fr, this message translates to:
+  /// **'Éviter les contrôles de police'**
   String get avoidControlesTitle;
 
   /// No description provided for @avoidControlesSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Filtering, identity checks'**
+  /// In fr, this message translates to:
+  /// **'Filtrages, contrôles d\'identité'**
   String get avoidControlesSubtitle;
 
   /// No description provided for @avoidAccidentsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid accidents / water cannons'**
+  /// In fr, this message translates to:
+  /// **'Éviter les accidents / autopompes'**
   String get avoidAccidentsTitle;
 
   /// No description provided for @avoidAccidentsSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Fire trucks, accident areas'**
+  /// In fr, this message translates to:
+  /// **'Camions de pompiers, zones accidentées'**
   String get avoidAccidentsSubtitle;
 
   /// No description provided for @avoidRassemblementsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid risky gatherings'**
+  /// In fr, this message translates to:
+  /// **'Éviter les rassemblements à risque'**
   String get avoidRassemblementsTitle;
 
   /// No description provided for @avoidRassemblementsSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Public gathering areas at risk'**
+  /// In fr, this message translates to:
+  /// **'Zones de rassemblement public à risque'**
   String get avoidRassemblementsSubtitle;
 
   /// No description provided for @avoidAutresTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid \"other\" dangers'**
+  /// In fr, this message translates to:
+  /// **'Éviter les dangers « autres »'**
   String get avoidAutresTitle;
 
   /// No description provided for @avoidAutresSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Any other non-categorized report'**
+  /// In fr, this message translates to:
+  /// **'Tout autre signalement non catégorisé'**
   String get avoidAutresSubtitle;
 
   /// No description provided for @routeDestinationSection.
   ///
-  /// In en, this message translates to:
-  /// **'Destination Type'**
+  /// In fr, this message translates to:
+  /// **'Type de destination'**
   String get routeDestinationSection;
 
   /// No description provided for @routeDestEventPointLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Follow the current event point'**
+  /// In fr, this message translates to:
+  /// **'Suivre le point d\'événement actuel'**
   String get routeDestEventPointLabel;
 
   /// No description provided for @routeDestEventPointDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Default destination of the active event'**
+  /// In fr, this message translates to:
+  /// **'Destination par défaut de l\'événement actif'**
   String get routeDestEventPointDescription;
 
   /// No description provided for @routeDestSafeZoneLabel.
   ///
-  /// In en, this message translates to:
-  /// **'To the Safe Zone / Nearest care center'**
+  /// In fr, this message translates to:
+  /// **'Vers la Zone Safe / Centre de soins le plus proche'**
   String get routeDestSafeZoneLabel;
 
   /// No description provided for @routeDestSafeZoneDescription.
   ///
-  /// In en, this message translates to:
-  /// **'⭐ Absolute priority: nearest safety zone or street medic'**
+  /// In fr, this message translates to:
+  /// **'⭐ Priorité absolue : zone de sécurité ou médecin de rue le plus proche'**
   String get routeDestSafeZoneDescription;
 
   /// No description provided for @routeDestCareCenterLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Nearest care center'**
+  /// In fr, this message translates to:
+  /// **'Centre de soins le plus proche'**
   String get routeDestCareCenterLabel;
 
   /// No description provided for @routeDestCareCenterDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Nearest street medics or street help'**
+  /// In fr, this message translates to:
+  /// **'Street-medics ou secours de rue les plus proches'**
   String get routeDestCareCenterDescription;
 
   /// No description provided for @routeDestExitPointLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Nearest exit point'**
+  /// In fr, this message translates to:
+  /// **'Point de sortie le plus proche'**
   String get routeDestExitPointLabel;
 
   /// No description provided for @routeDestExitPointDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Evacuation zone defined in the event JSON'**
+  /// In fr, this message translates to:
+  /// **'Zone d\'évacuation définie dans le JSON de l\'événement'**
   String get routeDestExitPointDescription;
 
   /// No description provided for @routeDestUserPointLabel.
   ///
-  /// In en, this message translates to:
-  /// **'User point'**
+  /// In fr, this message translates to:
+  /// **'Point utilisateur'**
   String get routeDestUserPointLabel;
 
   /// No description provided for @routeDestUserPointDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Custom point placed manually (3s long press)'**
+  /// In fr, this message translates to:
+  /// **'Point personnalisé placé manuellement (appui long 3s)'**
   String get routeDestUserPointDescription;
 
   /// No description provided for @mapCacheTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Map Tile Cache'**
+  /// In fr, this message translates to:
+  /// **'Cache des tuiles cartographiques'**
   String get mapCacheTitle;
 
   /// No description provided for @mapCacheSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Maximum retention duration for local cache'**
+  /// In fr, this message translates to:
+  /// **'Durée maximale de rétention du cache local'**
   String get mapCacheSubtitle;
 
   /// No description provided for @mapCacheDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Map tiles are kept locally to save mobile data.'**
+  /// In fr, this message translates to:
+  /// **'Les tuiles de la carte sont conservées localement pour économiser les données mobiles.'**
   String get mapCacheDescription;
 
   /// No description provided for @mapCacheRetentionLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Retention duration: '**
+  /// In fr, this message translates to:
+  /// **'Durée de rétention : '**
   String get mapCacheRetentionLabel;
 
   /// No description provided for @mapCacheForceUpdate.
   ///
-  /// In en, this message translates to:
-  /// **'Force map update'**
+  /// In fr, this message translates to:
+  /// **'Forcer la mise à jour des cartes'**
   String get mapCacheForceUpdate;
 
   /// No description provided for @mapCacheCleaned.
   ///
-  /// In en, this message translates to:
-  /// **'Map cache cleared. Tiles will be reloaded on next display.'**
+  /// In fr, this message translates to:
+  /// **'Cache des cartes effacé. Les tuiles seront rechargées au prochain affichage.'**
   String get mapCacheCleaned;
 
   /// No description provided for @mapCacheDays.
   ///
-  /// In en, this message translates to:
-  /// **'days'**
+  /// In fr, this message translates to:
+  /// **'jours'**
   String get mapCacheDays;
 
   /// No description provided for @backgroundServiceTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Background Service'**
+  /// In fr, this message translates to:
+  /// **'Service arrière-plan'**
   String get backgroundServiceTitle;
 
   /// No description provided for @backgroundServiceSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Persistent \"StreetPhare active\" notification'**
+  /// In fr, this message translates to:
+  /// **'Notification persistante « StreetPhare actif »'**
   String get backgroundServiceSubtitle;
 
   /// No description provided for @backgroundServiceDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Allows StreetPhare to send alerts even when the application is in the background or asleep.'**
+  /// In fr, this message translates to:
+  /// **'Permet à StreetPhare d\'envoyer des alertes même quand l\'application est en tâche de fond ou en veille.'**
   String get backgroundServiceDescription;
 
   /// No description provided for @backgroundServiceEnable.
   ///
-  /// In en, this message translates to:
-  /// **'Enable monitoring'**
+  /// In fr, this message translates to:
+  /// **'Activer la surveillance'**
   String get backgroundServiceEnable;
 
   /// No description provided for @panicContactsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Emergency Contacts (Panic)'**
+  /// In fr, this message translates to:
+  /// **'Contacts d\'urgence (Panic)'**
   String get panicContactsTitle;
 
   /// No description provided for @panicContactsDescription.
   ///
-  /// In en, this message translates to:
-  /// **'These contacts will receive an alert SMS with your GPS position when you press PANIC.'**
+  /// In fr, this message translates to:
+  /// **'Ces contacts recevront un SMS d\'alerte avec votre position GPS quand vous appuierez sur PANIC.'**
   String get panicContactsDescription;
 
   /// No description provided for @panicContactsAdd.
   ///
-  /// In en, this message translates to:
-  /// **'Add contact'**
+  /// In fr, this message translates to:
+  /// **'Ajouter un contact'**
   String get panicContactsAdd;
 
   /// No description provided for @panicContactsEmpty.
   ///
-  /// In en, this message translates to:
-  /// **'No emergency contacts saved'**
+  /// In fr, this message translates to:
+  /// **'Aucun contact d\'urgence enregistré'**
   String get panicContactsEmpty;
 
   /// No description provided for @panicContactsConfigError.
   ///
-  /// In en, this message translates to:
-  /// **'No contacts configured.\nAdd at least one contact for the PANIC button.'**
+  /// In fr, this message translates to:
+  /// **'Aucun contact configuré.\nAjoutez au moins un contact pour le bouton PANIC.'**
   String get panicContactsConfigError;
 
   /// No description provided for @panicContactsDeleteTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Delete this contact?'**
+  /// In fr, this message translates to:
+  /// **'Supprimer ce contact ?'**
   String get panicContactsDeleteTitle;
 
   /// No description provided for @panicContactsDeleteMessage.
   ///
-  /// In en, this message translates to:
-  /// **'Will be removed from the list.'**
+  /// In fr, this message translates to:
+  /// **'Sera retiré de la liste.'**
   String get panicContactsDeleteMessage;
 
   /// No description provided for @panicContactsEditTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Edit contact'**
+  /// In fr, this message translates to:
+  /// **'Modifier le contact'**
   String get panicContactsEditTitle;
 
   /// No description provided for @panicContactsNewTitle.
   ///
-  /// In en, this message translates to:
-  /// **'New contact'**
+  /// In fr, this message translates to:
+  /// **'Nouveau contact'**
   String get panicContactsNewTitle;
 
   /// No description provided for @panicContactsFieldName.
   ///
-  /// In en, this message translates to:
-  /// **'Name'**
+  /// In fr, this message translates to:
+  /// **'Nom'**
   String get panicContactsFieldName;
 
   /// No description provided for @panicContactsFieldPhone.
   ///
-  /// In en, this message translates to:
-  /// **'Phone'**
+  /// In fr, this message translates to:
+  /// **'Téléphone'**
   String get panicContactsFieldPhone;
 
   /// No description provided for @panicContactsNameHint.
   ///
-  /// In en, this message translates to:
-  /// **'E.g. Mom, EMS 911'**
+  /// In fr, this message translates to:
+  /// **'Ex. Maman, Samu 112'**
   String get panicContactsNameHint;
 
   /// No description provided for @panicContactsPhoneHint.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'+32 4 XX XX XX XX'**
   String get panicContactsPhoneHint;
 
   /// No description provided for @panicContactsNameRequired.
   ///
-  /// In en, this message translates to:
-  /// **'Name required'**
+  /// In fr, this message translates to:
+  /// **'Nom requis'**
   String get panicContactsNameRequired;
 
   /// No description provided for @panicContactsPhoneRequired.
   ///
-  /// In en, this message translates to:
-  /// **'Number required'**
+  /// In fr, this message translates to:
+  /// **'Numéro requis'**
   String get panicContactsPhoneRequired;
 
   /// No description provided for @panicContactsPhoneTooShort.
   ///
-  /// In en, this message translates to:
-  /// **'Number too short'**
+  /// In fr, this message translates to:
+  /// **'Numéro trop court'**
   String get panicContactsPhoneTooShort;
 
   /// No description provided for @tutorialTitle.
   ///
-  /// In en, this message translates to:
-  /// **'App Guide'**
+  /// In fr, this message translates to:
+  /// **'Guide de l\'application'**
   String get tutorialTitle;
 
   /// No description provided for @tutorialButton.
   ///
-  /// In en, this message translates to:
-  /// **'View tutorial'**
+  /// In fr, this message translates to:
+  /// **'Voir le tutoriel'**
   String get tutorialButton;
 
   /// No description provided for @tutorialDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Consult StreetPhare features at any time.'**
+  /// In fr, this message translates to:
+  /// **'Consultez les fonctionnalités de StreetPhare à tout moment.'**
   String get tutorialDescription;
 
   /// No description provided for @aboutTitle.
   ///
-  /// In en, this message translates to:
-  /// **'About'**
+  /// In fr, this message translates to:
+  /// **'À propos'**
   String get aboutTitle;
 
   /// No description provided for @aboutApp.
   ///
-  /// In en, this message translates to:
-  /// **'About StreetPhare'**
+  /// In fr, this message translates to:
+  /// **'À propos de StreetPhare'**
   String get aboutApp;
 
   /// No description provided for @aboutVersion.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'Version'**
   String get aboutVersion;
 
   /// No description provided for @aboutPlatform.
   ///
-  /// In en, this message translates to:
-  /// **'Platform'**
+  /// In fr, this message translates to:
+  /// **'Plateforme'**
   String get aboutPlatform;
 
   /// No description provided for @aboutLicense.
   ///
-  /// In en, this message translates to:
-  /// **'License'**
+  /// In fr, this message translates to:
+  /// **'Licence'**
   String get aboutLicense;
 
   /// No description provided for @aboutEncryption.
   ///
-  /// In en, this message translates to:
-  /// **'Encryption'**
+  /// In fr, this message translates to:
+  /// **'Chiffrement'**
   String get aboutEncryption;
 
   /// No description provided for @aboutOpenSource.
   ///
-  /// In en, this message translates to:
-  /// **'Citizen open-source project'**
+  /// In fr, this message translates to:
+  /// **'Projet open-source citoyen'**
   String get aboutOpenSource;
 
   /// No description provided for @aboutDescription.
   ///
-  /// In en, this message translates to:
-  /// **'StreetPhare is a decentralized collaborative mapping application designed to strengthen collective safety during citizen gatherings. No personal data is collected or transmitted to third parties. All data remains local or passes through encrypted peer-to-peer relays.'**
+  /// In fr, this message translates to:
+  /// **'StreetPhare est une application de cartographie collaborative décentralisée conçue pour renforcer la sécurité collective lors de rassemblements citoyens. Aucune donnée personnelle n\'est collectée ni transmise à des tiers. Toutes les données restent locales ou transitent via des relais pair-à-pair chiffrés.'**
   String get aboutDescription;
 
   /// No description provided for @bugReportTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Bug Report'**
+  /// In fr, this message translates to:
+  /// **'Signalement de bugs'**
   String get bugReportTitle;
 
   /// No description provided for @bugReportButton.
   ///
-  /// In en, this message translates to:
-  /// **'Report a bug'**
+  /// In fr, this message translates to:
+  /// **'Signaler un bug'**
   String get bugReportButton;
 
   /// No description provided for @bugReportSuggest.
   ///
-  /// In en, this message translates to:
-  /// **'Suggest'**
+  /// In fr, this message translates to:
+  /// **'Suggérer'**
   String get bugReportSuggest;
 
   /// No description provided for @bugReportDescription.
   ///
-  /// In en, this message translates to:
-  /// **'💡 This form sends a technical report to the StreetPhare administration server. Reports help developers identify and fix issues quickly.'**
+  /// In fr, this message translates to:
+  /// **'💡 Ce formulaire envoie un rapport technique au serveur d\'administration de StreetPhare. Les rapports aident les développeurs à identifier et corriger les problèmes rapidement.'**
   String get bugReportDescription;
 
   /// No description provided for @bugReportPrivacy.
   ///
-  /// In en, this message translates to:
-  /// **'🔒 No personal data is transmitted. Only the title, description, category, and app version are sent.'**
+  /// In fr, this message translates to:
+  /// **'🔒 Aucune donnée personnelle n\'est transmise. Seuls le titre, la description, la catégorie et la version de l\'application sont envoyés.'**
   String get bugReportPrivacy;
 
   /// No description provided for @bugReportSectionTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Bug Reporting & Suggestions'**
+  /// In fr, this message translates to:
+  /// **'Signalement de bugs & Suggestions'**
   String get bugReportSectionTitle;
 
   /// No description provided for @bugReportSectionDescription.
   ///
-  /// In en, this message translates to:
-  /// **'Bug Button (bottom left of the map): report a bug or suggestion directly from the main interface without leaving the map.'**
+  /// In fr, this message translates to:
+  /// **'Bouton Bug (en bas à gauche de la carte) : signalez un bug ou une suggestion directement depuis l\'interface principale sans quitter la carte.'**
   String get bugReportSectionDescription;
 
   /// No description provided for @eventsJoin.
   ///
-  /// In en, this message translates to:
-  /// **'Join an event'**
+  /// In fr, this message translates to:
+  /// **'Rejoindre un événement'**
   String get eventsJoin;
 
   /// No description provided for @eventsNoEvent.
   ///
-  /// In en, this message translates to:
-  /// **'No active events at the moment'**
+  /// In fr, this message translates to:
+  /// **'Aucun événement actif pour le moment'**
   String get eventsNoEvent;
+
+  /// No description provided for @eventsQrScan.
+  ///
+  /// In fr, this message translates to:
+  /// **'Scanner un QR Code'**
+  String get eventsQrScan;
+
+  /// No description provided for @qrScanTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Scanner un QR Code'**
+  String get qrScanTitle;
 
   /// No description provided for @eventsMyEvents.
   ///
-  /// In en, this message translates to:
-  /// **'My events'**
+  /// In fr, this message translates to:
+  /// **'Mes événements'**
   String get eventsMyEvents;
 
   /// No description provided for @eventsEmptyTitle.
   ///
-  /// In en, this message translates to:
-  /// **'No event loaded'**
+  /// In fr, this message translates to:
+  /// **'Aucun événement chargé'**
   String get eventsEmptyTitle;
 
   /// No description provided for @eventsEmptySubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Enter an invitation code or scan a QR Code to join up to 3 events simultaneously.'**
+  /// In fr, this message translates to:
+  /// **'Saisissez un code d\'invitation ou scannez un QR Code pour rejoindre jusqu\'à 3 événements simultanément.'**
   String get eventsEmptySubtitle;
 
   /// No description provided for @eventsJoinTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Join an event'**
+  /// In fr, this message translates to:
+  /// **'Rejoindre un événement'**
   String get eventsJoinTitle;
 
   /// No description provided for @eventsJoinSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Enter the invitation code (e.g. MANIF-123) or scan a QR Code.'**
+  /// In fr, this message translates to:
+  /// **'Saisissez le code d\'invitation (ex. MANIF-123) ou scannez un QR Code.'**
   String get eventsJoinSubtitle;
 
   /// No description provided for @eventsSecurityTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Just-in-time security'**
+  /// In fr, this message translates to:
+  /// **'Sécurité juste-à-temps'**
   String get eventsSecurityTitle;
 
   /// No description provided for @eventsSecurityDescription.
   ///
-  /// In en, this message translates to:
-  /// **'To prevent an event route from being hijacked in advance, StreetPhare only reveals the route at the time set by the organizers.\n\nIn addition, each step (gathering point) automatically disappears from the map as soon as its time is exceeded by 5 minutes, or if you are within 30 m of that point.'**
+  /// In fr, this message translates to:
+  /// **'Pour éviter que le tracé d\'un événement ne soit détourné en amont, StreetPhare ne révèle le trajet qu à l\'heure paramétrée par les organisateurs.\n\nDe plus, chaque étape (point de rassemblement) disparaît automatiquement de la carte dès que son heure est dépassée de 5 minutes, ou que vous vous trouvez à moins de 30 m de ce point.'**
   String get eventsSecurityDescription;
 
   /// No description provided for @eventsEnterCodeError.
   ///
-  /// In en, this message translates to:
-  /// **'Please enter an invitation code.'**
+  /// In fr, this message translates to:
+  /// **'Veuillez saisir un code d\'invitation.'**
   String get eventsEnterCodeError;
 
   /// No description provided for @eventsMaxReachedError.
   ///
-  /// In en, this message translates to:
-  /// **'Maximum 3 simultaneous events. Remove one before adding a new one.'**
+  /// In fr, this message translates to:
+  /// **'Maximum 3 événements simultanés. Supprimez-en un avant d\'en ajouter un nouveau.'**
   String get eventsMaxReachedError;
 
   /// No description provided for @eventsUnknownCodeError.
   ///
-  /// In en, this message translates to:
-  /// **'Unknown code or event not found.'**
+  /// In fr, this message translates to:
+  /// **'Code inconnu ou événement introuvable.'**
   String get eventsUnknownCodeError;
 
   /// No description provided for @eventsFleurusCodes.
   ///
-  /// In en, this message translates to:
-  /// **'Fleurus codes: FLEURUS-TOUR, FLEURUS-ECOLES, FLEURUS-CORTEGE.'**
+  /// In fr, this message translates to:
+  /// **'Codes Fleurus : FLEURUS-TOUR, FLEURUS-ECOLES, FLEURUS-CORTEGE.'**
   String get eventsFleurusCodes;
 
   /// No description provided for @eventsQrMaxReached.
   ///
-  /// In en, this message translates to:
-  /// **'Maximum 3 simultaneous events. Remove one first.'**
+  /// In fr, this message translates to:
+  /// **'Maximum 3 événements simultanés. Supprimez-en un d\'abord.'**
   String get eventsQrMaxReached;
 
   /// No description provided for @eventsQrAddError.
   ///
-  /// In en, this message translates to:
-  /// **'Unable to add the event (already present or limit of 3 events reached).'**
+  /// In fr, this message translates to:
+  /// **'Impossible d\'ajouter l\'événement (déjà présent ou limite de 3 événements atteinte).'**
   String get eventsQrAddError;
 
   /// No description provided for @eventsQrAddSuccess.
   ///
-  /// In en, this message translates to:
-  /// **'Event added from QR Code!'**
+  /// In fr, this message translates to:
+  /// **'Événement ajouté depuis le QR Code !'**
   String get eventsQrAddSuccess;
 
   /// No description provided for @eventsRemoved.
   ///
-  /// In en, this message translates to:
-  /// **'Event removed.'**
+  /// In fr, this message translates to:
+  /// **'Événement retiré.'**
   String get eventsRemoved;
 
   /// No description provided for @eventsLoadButton.
   ///
-  /// In en, this message translates to:
-  /// **'Load'**
+  /// In fr, this message translates to:
+  /// **'Charger'**
   String get eventsLoadButton;
 
   /// No description provided for @eventsRemoveTooltip.
   ///
-  /// In en, this message translates to:
-  /// **'Remove event'**
+  /// In fr, this message translates to:
+  /// **'Retirer l\'événement'**
   String get eventsRemoveTooltip;
 
   /// No description provided for @eventsCodeLabel.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'Code'**
   String get eventsCodeLabel;
 
   /// No description provided for @eventsStartLabel.
   ///
-  /// In en, this message translates to:
-  /// **'Start'**
+  /// In fr, this message translates to:
+  /// **'Début'**
   String get eventsStartLabel;
 
   /// No description provided for @eventsRouteHidden.
   ///
-  /// In en, this message translates to:
-  /// **'Route hidden — revealed in:'**
+  /// In fr, this message translates to:
+  /// **'Trajet masqué — révélation dans :'**
   String get eventsRouteHidden;
 
-  /// Shows the current step out of the total steps of an event
+  /// Indique l'étape courante sur le total des étapes d'un événement
   ///
-  /// In en, this message translates to:
-  /// **'Step {index}/{total} active:'**
+  /// In fr, this message translates to:
+  /// **'Étape {index}/{total} active :'**
   String eventsStepActive(int index, int total);
 
   /// No description provided for @eventsStepTime.
   ///
-  /// In en, this message translates to:
-  /// **'Scheduled time:'**
+  /// In fr, this message translates to:
+  /// **'Heure prévue :'**
   String get eventsStepTime;
 
   /// No description provided for @eventsRouteVisible.
   ///
-  /// In en, this message translates to:
-  /// **'Route visible — all steps completed or event without steps.'**
+  /// In fr, this message translates to:
+  /// **'Trajet visible — toutes les étapes complétées ou événement sans étapes.'**
   String get eventsRouteVisible;
 
   /// No description provided for @mapRecenterTooltip.
   ///
-  /// In en, this message translates to:
-  /// **'Re-center the map'**
+  /// In fr, this message translates to:
+  /// **'Recentrer la carte'**
   String get mapRecenterTooltip;
 
   /// No description provided for @mapLoadingTiles.
   ///
-  /// In en, this message translates to:
-  /// **'Loading map…'**
+  /// In fr, this message translates to:
+  /// **'Chargement de la carte en cours…'**
   String get mapLoadingTiles;
 
   /// No description provided for @mapGpsOff.
   ///
-  /// In en, this message translates to:
-  /// **'GPS service disabled'**
+  /// In fr, this message translates to:
+  /// **'Service GPS désactivé'**
   String get mapGpsOff;
 
   /// No description provided for @mapGpsDenied.
   ///
-  /// In en, this message translates to:
-  /// **'GPS permission denied'**
+  /// In fr, this message translates to:
+  /// **'Autorisation GPS refusée'**
   String get mapGpsDenied;
 
   /// No description provided for @mapGpsDeniedForever.
   ///
-  /// In en, this message translates to:
-  /// **'GPS permission permanently denied'**
+  /// In fr, this message translates to:
+  /// **'Autorisation GPS refusée définitivement'**
   String get mapGpsDeniedForever;
 
   /// No description provided for @mapGpsError.
   ///
-  /// In en, this message translates to:
-  /// **'GPS error:'**
+  /// In fr, this message translates to:
+  /// **'Erreur GPS :'**
   String get mapGpsError;
 
   /// No description provided for @mapUserPointDefined.
   ///
-  /// In en, this message translates to:
-  /// **'User point defined — Safe Route launched…'**
+  /// In fr, this message translates to:
+  /// **'Point utilisateur défini — Route Safe lancée…'**
   String get mapUserPointDefined;
 
   /// No description provided for @mapDestinationEvent.
   ///
-  /// In en, this message translates to:
-  /// **'Event point'**
+  /// In fr, this message translates to:
+  /// **'Point d\'événement'**
   String get mapDestinationEvent;
 
   /// No description provided for @mapDestinationSafeZone.
   ///
-  /// In en, this message translates to:
-  /// **'Safe Zone'**
+  /// In fr, this message translates to:
+  /// **'Zone Safe'**
   String get mapDestinationSafeZone;
 
   /// No description provided for @mapDestinationCareCenter.
   ///
-  /// In en, this message translates to:
-  /// **'Care center'**
+  /// In fr, this message translates to:
+  /// **'Centre de soins'**
   String get mapDestinationCareCenter;
 
   /// No description provided for @mapDestinationExit.
   ///
-  /// In en, this message translates to:
-  /// **'Exit'**
+  /// In fr, this message translates to:
+  /// **'Sortie'**
   String get mapDestinationExit;
 
   /// No description provided for @mapDestinationUserPoint.
   ///
-  /// In en, this message translates to:
-  /// **'User point'**
+  /// In fr, this message translates to:
+  /// **'Point utilisateur'**
   String get mapDestinationUserPoint;
 
-  /// Message displayed while calculating a safe route to a destination
+  /// Message affiché pendant le calcul d'un itinéraire sécurisé vers une destination
   ///
-  /// In en, this message translates to:
-  /// **'Calculating Safe Route to {label}…'**
+  /// In fr, this message translates to:
+  /// **'Calcul de la Route Safe vers {label}…'**
   String mapRouteSafeCalculating(String label);
 
-  /// Message displayed during automatic fallback to a backup destination
+  /// Message affiché lors du repli automatique vers une destination de secours
   ///
-  /// In en, this message translates to:
-  /// **'Fallback to {label}…'**
+  /// In fr, this message translates to:
+  /// **'Repli vers {label}…'**
   String mapRouteSafeFailover(String label);
 
   /// No description provided for @mapNoDestinationError.
   ///
-  /// In en, this message translates to:
-  /// **'No destination available. Join an event or place a point manually (3s long press on the map).'**
+  /// In fr, this message translates to:
+  /// **'Aucune destination disponible. Rejoignez un événement ou placez un point manuellement (appui long 3 s sur la carte).'**
   String get mapNoDestinationError;
 
   /// No description provided for @mapAddEventButton.
   ///
-  /// In en, this message translates to:
-  /// **'Add an event'**
+  /// In fr, this message translates to:
+  /// **'Ajouter un événement'**
   String get mapAddEventButton;
 
   /// No description provided for @mapAddEventWarning.
   ///
-  /// In en, this message translates to:
-  /// **'Please add an event before starting tracking.'**
+  /// In fr, this message translates to:
+  /// **'Veuillez ajouter un événement avant de lancer le suivi.'**
   String get mapAddEventWarning;
 
   /// No description provided for @mapCollectivePanicTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Collective Panic Alert'**
+  /// In fr, this message translates to:
+  /// **'Alerte Panic Collective'**
   String get mapCollectivePanicTitle;
 
-  /// Alert displayed when a multi-device Collective Panic is triggered
+  /// Alerte affichée lors d'un déclenchement Panic Collectif multi-appareils
   ///
-  /// In en, this message translates to:
-  /// **'⚠️ {count} nearby devices triggered a Panic alert simultaneously.\n\nA \"High Tension\" point has been automatically created at the geographic center of these signals.\n\nStay vigilant and check the map.'**
+  /// In fr, this message translates to:
+  /// **'⚠️ {count} appareils proches ont déclenché une alerte Panic simultanément.\n\nUn point \"Tension importante\" a été créé automatiquement au centre géographique de ces signaux.\n\nRestez vigilant et consultez la carte.'**
   String mapCollectivePanicMessage(int count);
 
   /// No description provided for @mapViewOnMap.
   ///
-  /// In en, this message translates to:
-  /// **'View on map'**
+  /// In fr, this message translates to:
+  /// **'Voir sur la carte'**
   String get mapViewOnMap;
 
   /// No description provided for @mapIgnore.
   ///
-  /// In en, this message translates to:
-  /// **'Ignore'**
+  /// In fr, this message translates to:
+  /// **'Ignorer'**
   String get mapIgnore;
 
   /// No description provided for @mapNoPanicContactTitle.
   ///
-  /// In en, this message translates to:
-  /// **'No emergency contacts'**
+  /// In fr, this message translates to:
+  /// **'Aucun contact d\'urgence'**
   String get mapNoPanicContactTitle;
 
   /// No description provided for @mapNoPanicContactMessage.
   ///
-  /// In en, this message translates to:
-  /// **'You must first configure at least one contact in Settings to use the PANIC button.'**
+  /// In fr, this message translates to:
+  /// **'Vous devez d\'abord configurer au moins un contact dans les Paramètres pour pouvoir utiliser le bouton PANIC.'**
   String get mapNoPanicContactMessage;
 
   /// No description provided for @mapOpenSettings.
   ///
-  /// In en, this message translates to:
-  /// **'Open Settings'**
+  /// In fr, this message translates to:
+  /// **'Ouvrir les Paramètres'**
   String get mapOpenSettings;
 
   /// No description provided for @mapPanicModeTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Panic Mode'**
+  /// In fr, this message translates to:
+  /// **'Mode Panique'**
   String get mapPanicModeTitle;
 
-  /// Confirmation before activating panic mode, lists the contacts that will be notified
+  /// Confirmation avant activation du mode panique, liste les contacts qui seront notifiés
   ///
-  /// In en, this message translates to:
-  /// **'Activating panic mode will send an alert SMS with your GPS position to {count} contact(s):\n\n{list}\n\nContinue?'**
+  /// In fr, this message translates to:
+  /// **'Activer le mode panique enverra un SMS d\'alerte avec votre position GPS à {count} contact(s) :\n\n{list}\n\nContinuer ?'**
   String mapPanicModeMessage(int count, String list);
 
   /// No description provided for @mapPanicModeActivate.
   ///
-  /// In en, this message translates to:
-  /// **'ACTIVATE'**
+  /// In fr, this message translates to:
+  /// **'ACTIVER'**
   String get mapPanicModeActivate;
 
   /// No description provided for @mapPanicSmsPreparedTitle.
   ///
-  /// In en, this message translates to:
-  /// **'SMS prepared'**
+  /// In fr, this message translates to:
+  /// **'SMS préparé'**
   String get mapPanicSmsPreparedTitle;
 
-  /// Message displayed when the alert SMS has been copied to the clipboard
+  /// Message affiché quand le SMS d'alerte a été copié dans le presse-papier
   ///
-  /// In en, this message translates to:
-  /// **'Unable to open SMS app automatically.\nThe message has been copied to the clipboard:\n\n{message}'**
+  /// In fr, this message translates to:
+  /// **'Impossible d\'ouvrir l\'app SMS automatiquement.\nLe message a été copié dans le presse-papier :\n\n{message}'**
   String mapPanicSmsPreparedMessage(String message);
 
   /// No description provided for @mapPanicAlertReadyTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Alert ready'**
+  /// In fr, this message translates to:
+  /// **'Alerte prête'**
   String get mapPanicAlertReadyTitle;
 
-  /// Confirmation that the alert SMS will be sent to emergency contacts
+  /// Confirmation que le SMS d'alerte va être envoyé aux contacts d'urgence
   ///
-  /// In en, this message translates to:
-  /// **'An emergency SMS will be sent to {count} contact(s) with your GPS position.'**
+  /// In fr, this message translates to:
+  /// **'Un SMS d\'urgence va être envoyé à {count} contact(s) avec votre position GPS.'**
   String mapPanicAlertReadyMessage(int count);
 
-  /// Body of the alert SMS sent to emergency contacts
+  /// Corps du SMS d'alerte envoyé aux contacts d'urgence
   ///
-  /// In en, this message translates to:
-  /// **'[STREETPHARE] Emergency alert sent on {stamp} UTC.\nPosition: {coords}\nPlease contact me or notify emergency services.'**
+  /// In fr, this message translates to:
+  /// **'[STREETPHARE] Alerte d\'urgence envoyée le {stamp} UTC.\nPosition : {coords}\nMerci de me contacter ou de prévenir les secours.'**
   String mapPanicMessageBody(String stamp, String coords);
 
   /// No description provided for @mapPanicNoGps.
   ///
-  /// In en, this message translates to:
-  /// **'GPS position unavailable'**
+  /// In fr, this message translates to:
+  /// **'position GPS indisponible'**
   String get mapPanicNoGps;
 
   /// No description provided for @mapDestinationObjective.
   ///
-  /// In en, this message translates to:
-  /// **'Safe Route objective'**
+  /// In fr, this message translates to:
+  /// **'Objectif de la Route Safe'**
   String get mapDestinationObjective;
 
   /// No description provided for @mapDestinationLongPressHint.
   ///
-  /// In en, this message translates to:
-  /// **'3s long press on map → \"User point\"'**
+  /// In fr, this message translates to:
+  /// **'Appui long 3 s sur la carte → \"Point utilisateur\"'**
   String get mapDestinationLongPressHint;
 
   /// No description provided for @mapActiveEvent.
   ///
-  /// In en, this message translates to:
-  /// **'Active event'**
+  /// In fr, this message translates to:
+  /// **'Événement actif'**
   String get mapActiveEvent;
 
   /// No description provided for @mapPeersNearby.
   ///
-  /// In en, this message translates to:
-  /// **'Nearby devices'**
+  /// In fr, this message translates to:
+  /// **'Appareils proches'**
   String get mapPeersNearby;
 
   /// No description provided for @mapIsolatedTitle.
   ///
-  /// In en, this message translates to:
-  /// **'StreetPhare network unavailable'**
+  /// In fr, this message translates to:
+  /// **'Réseau StreetPhare indisponible'**
   String get mapIsolatedTitle;
 
   /// No description provided for @mapIsolatedMessage.
   ///
-  /// In en, this message translates to:
-  /// **'The application cannot operate at the moment due to lack of server connection or nearby peers (Hive).'**
+  /// In fr, this message translates to:
+  /// **'L\'application ne peut pas fonctionner pour le moment faute de connexion serveur ou de pairs (Hive) à proximité.'**
   String get mapIsolatedMessage;
-
-  /// No description provided for @eventsQrScan.
-  ///
-  /// In en, this message translates to:
-  /// **'Scan QR Code'**
-  String get eventsQrScan;
-
-  /// No description provided for @qrScanTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Scan a QR Code'**
-  String get qrScanTitle;
 
   /// No description provided for @searchTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Search'**
+  /// In fr, this message translates to:
+  /// **'Rechercher'**
   String get searchTitle;
 
   /// No description provided for @searchHint.
   ///
-  /// In en, this message translates to:
-  /// **'Search for a place, event…'**
+  /// In fr, this message translates to:
+  /// **'Rechercher un lieu, un événement…'**
   String get searchHint;
 
   /// No description provided for @searchNoResult.
   ///
-  /// In en, this message translates to:
-  /// **'No results found'**
+  /// In fr, this message translates to:
+  /// **'Aucun résultat trouvé'**
   String get searchNoResult;
 
   /// No description provided for @routeTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Route'**
+  /// In fr, this message translates to:
+  /// **'Itinéraire'**
   String get routeTitle;
 
   /// No description provided for @routeCalculate.
   ///
-  /// In en, this message translates to:
-  /// **'Calculate route'**
+  /// In fr, this message translates to:
+  /// **'Calculer l\'itinéraire'**
   String get routeCalculate;
 
   /// No description provided for @routeDestination.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'Destination'**
   String get routeDestination;
 
   /// No description provided for @routeAvoidLiked.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid reported danger zones'**
+  /// In fr, this message translates to:
+  /// **'Éviter les zones signalées dangereuses'**
   String get routeAvoidLiked;
 
   /// No description provided for @routeAvoidPolice.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid checkpoint areas'**
+  /// In fr, this message translates to:
+  /// **'Éviter les zones de contrôle'**
   String get routeAvoidPolice;
 
   /// No description provided for @routeAvoidCamera.
   ///
-  /// In en, this message translates to:
-  /// **'Avoid surveillance areas'**
+  /// In fr, this message translates to:
+  /// **'Éviter les zones sous surveillance'**
   String get routeAvoidCamera;
 
   /// No description provided for @splashInitializing.
   ///
-  /// In en, this message translates to:
-  /// **'Initializing…'**
+  /// In fr, this message translates to:
+  /// **'Initialisation…'**
   String get splashInitializing;
 
   /// No description provided for @splashCheckingVersion.
   ///
-  /// In en, this message translates to:
-  /// **'Checking version…'**
+  /// In fr, this message translates to:
+  /// **'Vérification de la version…'**
   String get splashCheckingVersion;
 
   /// No description provided for @splashCheckingCache.
   ///
-  /// In en, this message translates to:
-  /// **'Checking local cache…'**
+  /// In fr, this message translates to:
+  /// **'Vérification du cache local…'**
   String get splashCheckingCache;
 
   /// No description provided for @splashPurgingCache.
   ///
-  /// In en, this message translates to:
-  /// **'Cache expired, purging…'**
+  /// In fr, this message translates to:
+  /// **'Cache expiré, purge en cours…'**
   String get splashPurgingCache;
 
   /// No description provided for @splashLoadingMap.
   ///
-  /// In en, this message translates to:
-  /// **'Loading local map…'**
+  /// In fr, this message translates to:
+  /// **'Chargement de la carte locale…'**
   String get splashLoadingMap;
 
   /// No description provided for @splashCachingTiles.
   ///
-  /// In en, this message translates to:
-  /// **'Caching tiles…'**
+  /// In fr, this message translates to:
+  /// **'Mise en cache des tuiles…'**
   String get splashCachingTiles;
 
   /// No description provided for @splashReady.
   ///
-  /// In en, this message translates to:
-  /// **'Ready!'**
+  /// In fr, this message translates to:
+  /// **'Prêt !'**
   String get splashReady;
 
   /// No description provided for @splashError.
   ///
-  /// In en, this message translates to:
-  /// **'Error:'**
+  /// In fr, this message translates to:
+  /// **'Erreur :'**
   String get splashError;
 
   /// No description provided for @splashSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Real-time citizen mapping'**
+  /// In fr, this message translates to:
+  /// **'Cartographie citoyenne en temps réel'**
   String get splashSubtitle;
 
   /// No description provided for @splashCheckingConnectivity.
   ///
-  /// In en, this message translates to:
-  /// **'Checking connectivity…'**
+  /// In fr, this message translates to:
+  /// **'Vérification de la connectivité…'**
   String get splashCheckingConnectivity;
 
   /// No description provided for @panicButton.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'PANIC'**
   String get panicButton;
 
   /// No description provided for @panicAlertSent.
   ///
-  /// In en, this message translates to:
-  /// **'PANIC alert sent'**
+  /// In fr, this message translates to:
+  /// **'Alerte PANIC envoyée'**
   String get panicAlertSent;
 
   /// No description provided for @onlineStatus.
   ///
-  /// In en, this message translates to:
-  /// **'Online'**
+  /// In fr, this message translates to:
+  /// **'En ligne'**
   String get onlineStatus;
 
   /// No description provided for @offlineStatus.
   ///
-  /// In en, this message translates to:
-  /// **'Offline'**
+  /// In fr, this message translates to:
+  /// **'Hors ligne'**
   String get offlineStatus;
 
   /// No description provided for @meshStatus.
   ///
-  /// In en, this message translates to:
-  /// **'Mesh'**
+  /// In fr, this message translates to:
+  /// **'Maillage'**
   String get meshStatus;
 
   /// No description provided for @relayStatus.
   ///
-  /// In en, this message translates to:
-  /// **'Relay'**
+  /// In fr, this message translates to:
+  /// **'Relais'**
   String get relayStatus;
 
   /// No description provided for @connectedPeers.
   ///
-  /// In en, this message translates to:
-  /// **'Connected peers'**
+  /// In fr, this message translates to:
+  /// **'Pairs connectés'**
   String get connectedPeers;
 
   /// No description provided for @proximityValidationTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Proximity Validation'**
+  /// In fr, this message translates to:
+  /// **'Validation de proximité'**
   String get proximityValidationTitle;
 
   /// No description provided for @proximityValidationCheck.
   ///
-  /// In en, this message translates to:
-  /// **'Check proximity'**
+  /// In fr, this message translates to:
+  /// **'Vérifier la proximité'**
   String get proximityValidationCheck;
 
   /// No description provided for @proximityValid.
   ///
-  /// In en, this message translates to:
-  /// **'Proximity validated'**
+  /// In fr, this message translates to:
+  /// **'Proximité validée'**
   String get proximityValid;
 
   /// No description provided for @proximityInvalid.
   ///
-  /// In en, this message translates to:
-  /// **'Invalid proximity'**
+  /// In fr, this message translates to:
+  /// **'Proximité invalide'**
   String get proximityInvalid;
 
   /// No description provided for @geofenceEntered.
   ///
-  /// In en, this message translates to:
-  /// **'Event zone entered'**
+  /// In fr, this message translates to:
+  /// **'Zone d\'événement entrée'**
   String get geofenceEntered;
 
   /// No description provided for @geofenceExited.
   ///
-  /// In en, this message translates to:
-  /// **'Event zone exited'**
+  /// In fr, this message translates to:
+  /// **'Zone d\'événement quittée'**
   String get geofenceExited;
 
   /// No description provided for @dangerReported.
   ///
-  /// In en, this message translates to:
-  /// **'Danger reported'**
+  /// In fr, this message translates to:
+  /// **'Danger signalé'**
   String get dangerReported;
 
   /// No description provided for @dangerConfirmed.
   ///
-  /// In en, this message translates to:
-  /// **'Danger confirmed (≥3 votes)'**
+  /// In fr, this message translates to:
+  /// **'Danger confirmé (≥3 votes)'**
   String get dangerConfirmed;
 
   /// No description provided for @ok.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'OK'**
   String get ok;
 
   /// No description provided for @cancel.
   ///
-  /// In en, this message translates to:
-  /// **'Cancel'**
+  /// In fr, this message translates to:
+  /// **'Annuler'**
   String get cancel;
 
   /// No description provided for @save.
   ///
-  /// In en, this message translates to:
-  /// **'Save'**
+  /// In fr, this message translates to:
+  /// **'Enregistrer'**
   String get save;
 
   /// No description provided for @delete.
   ///
-  /// In en, this message translates to:
-  /// **'Delete'**
+  /// In fr, this message translates to:
+  /// **'Supprimer'**
   String get delete;
 
   /// No description provided for @confirm.
   ///
-  /// In en, this message translates to:
-  /// **'Confirm'**
+  /// In fr, this message translates to:
+  /// **'Confirmer'**
   String get confirm;
 
   /// No description provided for @close.
   ///
-  /// In en, this message translates to:
-  /// **'Close'**
+  /// In fr, this message translates to:
+  /// **'Fermer'**
   String get close;
 
   /// No description provided for @back.
   ///
-  /// In en, this message translates to:
-  /// **'Back'**
+  /// In fr, this message translates to:
+  /// **'Retour'**
   String get back;
 
   /// No description provided for @next.
   ///
-  /// In en, this message translates to:
-  /// **'Next'**
+  /// In fr, this message translates to:
+  /// **'Suivant'**
   String get next;
 
   /// No description provided for @done.
   ///
-  /// In en, this message translates to:
-  /// **'Done'**
+  /// In fr, this message translates to:
+  /// **'Terminé'**
   String get done;
 
   /// No description provided for @errorGeneric.
   ///
-  /// In en, this message translates to:
-  /// **'An error occurred'**
+  /// In fr, this message translates to:
+  /// **'Une erreur est survenue'**
   String get errorGeneric;
 
   /// No description provided for @loading.
   ///
-  /// In en, this message translates to:
-  /// **'Loading…'**
+  /// In fr, this message translates to:
+  /// **'Chargement…'**
   String get loading;
 
   /// No description provided for @retry.
   ///
-  /// In en, this message translates to:
-  /// **'Retry'**
+  /// In fr, this message translates to:
+  /// **'Réessayer'**
   String get retry;
 
   /// No description provided for @noInternet.
   ///
-  /// In en, this message translates to:
-  /// **'No internet connection'**
+  /// In fr, this message translates to:
+  /// **'Pas de connexion Internet'**
   String get noInternet;
 
   /// No description provided for @locationAccessTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Location Access'**
+  /// In fr, this message translates to:
+  /// **'Accès à la position'**
   String get locationAccessTitle;
 
   /// No description provided for @locationAccessMessage.
   ///
-  /// In en, this message translates to:
-  /// **'StreetPhare needs access to your location to display the map and nearby alerts.'**
+  /// In fr, this message translates to:
+  /// **'StreetPhare a besoin d\'accéder à votre position pour afficher la carte et les alertes à proximité.'**
   String get locationAccessMessage;
 
   /// No description provided for @locationAccessButton.
   ///
-  /// In en, this message translates to:
-  /// **'Allow'**
+  /// In fr, this message translates to:
+  /// **'Autoriser'**
   String get locationAccessButton;
 
   /// No description provided for @notificationPermissionTitle.
   ///
-  /// In en, this message translates to:
+  /// In fr, this message translates to:
   /// **'Notifications'**
   String get notificationPermissionTitle;
 
   /// No description provided for @notificationPermissionMessage.
   ///
-  /// In en, this message translates to:
-  /// **'StreetPhare needs to send notifications for alerts and events.'**
+  /// In fr, this message translates to:
+  /// **'StreetPhare a besoin d\'envoyer des notifications pour les alertes et les événements.'**
   String get notificationPermissionMessage;
 
   /// No description provided for @notificationPermissionButton.
   ///
-  /// In en, this message translates to:
-  /// **'Allow'**
+  /// In fr, this message translates to:
+  /// **'Autoriser'**
   String get notificationPermissionButton;
 
   /// No description provided for @androidChannelAlertsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Field alerts'**
+  /// In fr, this message translates to:
+  /// **'Alertes terrain'**
   String get androidChannelAlertsTitle;
 
   /// No description provided for @androidChannelAlertsSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Blockades, kettling, tension zones'**
+  /// In fr, this message translates to:
+  /// **'Barrages, nasses, zones de tension'**
   String get androidChannelAlertsSubtitle;
 
   /// No description provided for @androidChannelEventsTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Events & Trips'**
+  /// In fr, this message translates to:
+  /// **'Événements & Trajets'**
   String get androidChannelEventsTitle;
 
   /// No description provided for @androidChannelEventsSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Trip start, waypoints, end of demo'**
+  /// In fr, this message translates to:
+  /// **'Début de trajet, waypoints, fin de manif'**
   String get androidChannelEventsSubtitle;
 
   /// No description provided for @androidChannelPanicTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Collective Panic alerts'**
+  /// In fr, this message translates to:
+  /// **'Alertes Panic collectives'**
   String get androidChannelPanicTitle;
 
   /// No description provided for @androidChannelPanicSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'Multi-device panic triggering'**
+  /// In fr, this message translates to:
+  /// **'Déclenchement panic multi-appareils'**
   String get androidChannelPanicSubtitle;
 
   /// No description provided for @androidChannelMessagesTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Hive P2P Messages'**
+  /// In fr, this message translates to:
+  /// **'Messages Hive P2P'**
   String get androidChannelMessagesTitle;
 
   /// No description provided for @androidChannelMessagesSubtitle.
   ///
-  /// In en, this message translates to:
-  /// **'New messages on the local network'**
+  /// In fr, this message translates to:
+  /// **'Nouveaux messages sur le réseau local'**
   String get androidChannelMessagesSubtitle;
 
   /// No description provided for @androidChannelSectionTitle.
   ///
-  /// In en, this message translates to:
-  /// **'Android Notifications by Channel'**
+  /// In fr, this message translates to:
+  /// **'Notifications Android par canal'**
   String get androidChannelSectionTitle;
 
   /// No description provided for @androidChannelManageSystem.
   ///
-  /// In en, this message translates to:
-  /// **'Manage in Android Settings'**
+  /// In fr, this message translates to:
+  /// **'Gérer dans les Paramètres Android'**
   String get androidChannelManageSystem;
 }
 

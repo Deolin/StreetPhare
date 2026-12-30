@@ -13,6 +13,7 @@
 // Si aucun flag n'est défini, l'environnement par défaut est 'production'.
 
 import 'package:flutter/foundation.dart';
+import '../../debug/debug_log.dart';
 
 /// Environnement d'exécution de l'application.
 enum AppEnvironment {
@@ -94,7 +95,9 @@ class AppConfig {
       if (defaultTargetPlatform == TargetPlatform.android) {
         return '10.0.2.2'; // Android emulator gateway
       }
-    } catch (_) {}
+    } catch (e) {
+      debugIgnored('app_config', e);
+    }
     return '127.0.0.1';
   }
 
