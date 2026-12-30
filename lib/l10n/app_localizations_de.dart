@@ -836,4 +836,177 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get androidChannelManageSystem => 'In Android-Einstellungen verwalten';
+
+  @override
+  String blockedUsersCount(String count) {
+    return '$count blockierte(r) Benutzer';
+  }
+
+  @override
+  String get blockedUsersDescription =>
+      'Verwalten Sie Benutzer, deren Nachrichten Sie blockiert haben.';
+
+  @override
+  String get blockedUsersEmpty => 'Keine blockierten Benutzer.';
+
+  @override
+  String get blockedUsersTitle => 'Blockierte Benutzer';
+
+  @override
+  String get blockedUsersUnblock => 'Entsperren';
+
+  @override
+  String get emergencyWipeButton => 'JETZT LÖSCHEN';
+
+  @override
+  String get emergencyWipeConfirmMessage =>
+      'Endgültig gelöscht: Notfallkontakte (Namen und Nummern), vertrauenswürdige Freunde und ihre Positionen, Nachrichten, Fotos, lokale Meldungen und Debug-Protokoll. Das Netzwerk wird getrennt und die App startet beim nächsten Mal mit einer neuen Identität.';
+
+  @override
+  String get emergencyWipeConfirmTitle => 'Alles löschen?';
+
+  @override
+  String get emergencyWipeDescription =>
+      'Bei Festnahme oder Beschlagnahme des Geräts: löscht Notfallkontakte, die Vertrauensgruppe (Freunde, Positionen, Fotos), Nachrichten, Meldungen und das lokale Protokoll. Nicht umkehrbar.';
+
+  @override
+  String get emergencyWipeDoneMessage =>
+      'Ihre persönlichen Daten und die Ihrer Freunde wurden vom Gerät entfernt. Schließen und starten Sie die App neu, um mit einer neuen Identität zu beginnen.';
+
+  @override
+  String get emergencyWipeDoneTitle => 'Daten gelöscht';
+
+  @override
+  String get emergencyWipeTitle => 'Notfall-Löschung';
+
+  @override
+  String mapGpsUnreliableAccuracy(String accuracy) {
+    return 'Genauigkeit ± $accuracy m — Route und Warnungen können fehlerhaft sein.';
+  }
+
+  @override
+  String mapGpsUnreliableBadge(String accuracy) {
+    return 'GPS ungenau (± $accuracy m) — Fehlerrisiko';
+  }
+
+  @override
+  String get mapGpsUnreliableBadgeUnknown => 'GPS ungenau — Fehlerrisiko';
+
+  @override
+  String get mapGpsUnreliableTitle => 'Ungenauer GPS-Standort';
+
+  @override
+  String get mapGpsUnreliableUnknown =>
+      'GPS-Genauigkeit unbekannt — Route und Warnungen können fehlerhaft sein.';
+
+  @override
+  String get routeAccept => 'Akzeptieren';
+
+  @override
+  String get routeAlternativesError =>
+      'Alternativen konnten nicht berechnet werden.';
+
+  @override
+  String get routeCalculatingAlternatives => 'Alternativen werden berechnet…';
+
+  @override
+  String get routeItinerary => 'Route';
+
+  @override
+  String get routeNoAlternatives => 'Keine alternative Route verfügbar.';
+
+  @override
+  String get routeNotFound =>
+      'Keine Route gefunden.\nAktive Blockaden verhindern jegliches Durchkommen, oder die Position ist zu nah am Ziel.';
+
+  @override
+  String routeRecalculated(String distance, String duration) {
+    return 'Route neu berechnet: $distance • $duration';
+  }
+
+  @override
+  String get routeRecommended => 'Empfohlen';
+
+  @override
+  String get routeRisk => 'Risiko';
+
+  @override
+  String get routeShowAlternatives => 'Alternative Routen anzeigen';
+
+  @override
+  String get skinDescription => 'Wählen Sie das visuelle Profil der App.';
+
+  @override
+  String get skinSectionTitle => 'Skin / Erscheinungsbild';
+
+  @override
+  String get transitLine => 'Linie';
+
+  @override
+  String get transitStopsCount => 'Haltestellen';
+
+  @override
+  String get transitTowards => 'Richtung';
+
+  @override
+  String get transitWalkLeg => 'Fußweg';
+
+  @override
+  String get transportModeCar => 'Auto';
+
+  @override
+  String get transportModePedestrian => 'Zu Fuß';
+
+  @override
+  String get transportModeTransit => 'ÖPNV';
+
+  @override
+  String get validationRequestsDescription =>
+      'Wenn eine Meldung in der Nähe bestätigt werden muss, fragt die App nach (Karte auf den Punkt zentriert + Ja/Nein-Frage). Deaktiviere diese Option, um nicht mehr gefragt zu werden und ein passiver Empfänger zu bleiben.';
+
+  @override
+  String get validationRequestsDisabledLabel =>
+      'Bestätigungsanfragen deaktiviert';
+
+  @override
+  String get validationRequestsEnabledLabel => 'Bestätigungsanfragen aktiviert';
+
+  @override
+  String get validationRequestsStatusDisabled =>
+      'Keine Anfragen — nur passive Teilnahme';
+
+  @override
+  String get validationRequestsStatusEnabled =>
+      'Du kannst gebeten werden, eine Meldung zu bestätigen';
+
+  @override
+  String get validationRequestsTitle => 'Bestätigungsanfragen';
+
+  @override
+  String get whatsNewClose => 'Verstanden';
+
+  @override
+  String get whatsNewSubtitle => 'Überblick über die StreetPhare-Updates';
+
+  @override
+  String get whatsNewTitle => 'Neuerungen';
+
+  @override
+  String whatsNewVersionLabel(String version) {
+    return 'Version $version';
+  }
+
+  @override
+  String get skinDefaultLabel => 'Standard';
+
+  @override
+  String get skinDefaultSubtitle =>
+      'Klassisches StreetPhare-Design (Bernstein / Nacht)';
+
+  @override
+  String get skinMarsAttacksLabel => 'Mars Attacks';
+
+  @override
+  String get skinMarsAttacksSubtitle =>
+      'Retro-futuristischer Pulp: Dunkelgrün, kräftiges Rot, Tintenschwarz';
 }

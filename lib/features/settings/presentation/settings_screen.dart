@@ -25,7 +25,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/i18n/app_locale.dart';
-import '../../../core/i18n/strings.dart';
 import '../../../core/network/peer_counter_service.dart';
 import '../../../core/theme/app_skin.dart';
 import '../../../core/theme/skin_controller.dart';
@@ -33,6 +32,7 @@ import '../../../core/theme/skins/mars_background.dart';
 import '../../../core/theme/streetphare_theme.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_version.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../../network/bootstrap.dart';
 import '../../../services/app_share_service.dart';
 import '../../../services/background_surveillance.dart';
@@ -126,7 +126,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: ValueListenableBuilder<AppLanguage>(
           valueListenable: AppLocale.instance,
           builder: (context, _, child) => Text(
-            AppLocale.instance.strings.settingsTitle,
+            lookupAppLocalizations(AppLocale.instance.value.locale)
+                .settingsTitle,
             style: TextStyle(color: onSurface, fontWeight: FontWeight.w600),
           ),
         ),
@@ -137,7 +138,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ValueListenableBuilder<AppLanguage>(
           valueListenable: AppLocale.instance,
           builder: (context, language, child) {
-            final s = AppLocale.instance.strings;
+            final s = lookupAppLocalizations(AppLocale.instance.value.locale);
             final eventsSection = _EventsSection(strings: s);
             return _SettingsScrollView(
               children: [
@@ -331,7 +332,7 @@ class _SettingsCategoryScreen extends StatelessWidget {
         child: ValueListenableBuilder<AppLanguage>(
           valueListenable: AppLocale.instance,
           builder: (context, language, _) {
-            final s = AppLocale.instance.strings;
+            final s = lookupAppLocalizations(AppLocale.instance.value.locale);
             return _SettingsScrollView(
               children: [
                 _CategoryHeader(category: category, language: language),
@@ -477,7 +478,7 @@ class _CategoryHeader extends StatelessWidget {
 }
 
 /// Construit les widgets de section correspondant à [id].
-List<Widget> _sectionWidgetsFor(SettingsSectionId id, AppStrings s) {
+List<Widget> _sectionWidgetsFor(SettingsSectionId id, AppLocalizations s) {
   switch (id) {
     case SettingsSectionId.events:
       return [_EventsSection(strings: s)];
@@ -534,7 +535,7 @@ List<Widget> _sectionWidgetsFor(SettingsSectionId id, AppStrings s) {
 
 class _EventsSection extends StatelessWidget {
   const _EventsSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -740,7 +741,7 @@ class _MyIdentifierSectionState extends State<_MyIdentifierSection> {
 
 class _LanguageSection extends StatelessWidget {
   const _LanguageSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -816,7 +817,7 @@ class _LanguageSection extends StatelessWidget {
 
 class _LowVisionSection extends StatelessWidget {
   const _LowVisionSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -922,7 +923,7 @@ class _LowVisionSection extends StatelessWidget {
 
 class _MessageFilterSection extends StatelessWidget {
   const _MessageFilterSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -993,7 +994,7 @@ class _MessageFilterSection extends StatelessWidget {
 
 class _ThemeSection extends StatelessWidget {
   const _ThemeSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -1063,7 +1064,7 @@ class _ThemeSection extends StatelessWidget {
 
 class _SkinSection extends StatelessWidget {
   const _SkinSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -1136,7 +1137,7 @@ class _SkinSection extends StatelessWidget {
 /// l'utilisateur reste un simple récepteur des signalements.
 class _ValidationRequestsSection extends StatelessWidget {
   const _ValidationRequestsSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -1202,7 +1203,7 @@ class _ValidationRequestsSection extends StatelessWidget {
 
 class _BatterySaverSection extends StatelessWidget {
   const _BatterySaverSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -1404,7 +1405,7 @@ class _TransportModeSection extends StatelessWidget {
 
 class _AvoidanceFiltersSection extends StatelessWidget {
   const _AvoidanceFiltersSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -1599,7 +1600,7 @@ class _StreetMedicSection extends StatelessWidget {
 
 class _MapCacheSection extends StatelessWidget {
   const _MapCacheSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -1715,7 +1716,7 @@ class _MapCacheSection extends StatelessWidget {
 
 class _BackgroundServiceSection extends StatefulWidget {
   const _BackgroundServiceSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   State<_BackgroundServiceSection> createState() =>
@@ -1955,7 +1956,7 @@ class _TransitAlertsSection extends StatelessWidget {
 
 class _PanicContactsSection extends StatelessWidget {
   const _PanicContactsSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -2093,7 +2094,7 @@ class _PanicContactsSection extends StatelessWidget {
 class _EmergencyWipeBlock extends StatelessWidget {
   const _EmergencyWipeBlock({required this.strings});
 
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   Future<void> _confirmAndWipe(BuildContext context) async {
     final ok = await showDialog<bool>(
@@ -2216,7 +2217,7 @@ class _ContactTile extends StatelessWidget {
   });
 
   final PanicContact contact;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -2272,7 +2273,7 @@ class _ContactFormResult {
 class _ContactFormDialog extends StatefulWidget {
   const _ContactFormDialog({this.existing, required this.strings});
   final PanicContact? existing;
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   State<_ContactFormDialog> createState() => _ContactFormDialogState();
@@ -2376,7 +2377,7 @@ class _ContactFormDialogState extends State<_ContactFormDialog> {
 
 class _TutorialSection extends StatelessWidget {
   const _TutorialSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -2448,7 +2449,7 @@ class _TrustGroupSection extends StatelessWidget {
 
 class _AboutSection extends StatelessWidget {
   const _AboutSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -2616,7 +2617,7 @@ class _AboutRow extends StatelessWidget {
 
 class _AndroidNotificationSection extends StatelessWidget {
   const _AndroidNotificationSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   List<_AndroidChannel> get _channels => [
         _AndroidChannel(
@@ -2779,7 +2780,7 @@ class _AndroidChannelTile extends StatelessWidget {
 
 class _BlockedUsersSection extends StatelessWidget {
   const _BlockedUsersSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -2827,8 +2828,7 @@ class _BlockedUsersSection extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(left: 30, bottom: 4),
                   child: Text(
-                    strings.blockedUsersCount
-                        .replaceFirst('{count}', '${blockedIds.length}'),
+                    strings.blockedUsersCount('${blockedIds.length}'),
                     style: TextStyle(
                       color: onSurface.withValues(alpha: 0.6),
                       fontSize: 12,
@@ -2909,7 +2909,7 @@ class _BlockedUsersSection extends StatelessWidget {
 
 class _BugReportSection extends StatelessWidget {
   const _BugReportSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -2980,7 +2980,7 @@ class _BugReportSection extends StatelessWidget {
 
 class _ShareApkSection extends StatelessWidget {
   const _ShareApkSection({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {

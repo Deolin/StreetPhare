@@ -831,4 +831,180 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get androidChannelManageSystem => 'Gérer dans les Paramètres Android';
+
+  @override
+  String blockedUsersCount(String count) {
+    return '$count utilisateur(s) bloqué(s)';
+  }
+
+  @override
+  String get blockedUsersDescription =>
+      'Gérez les utilisateurs dont vous avez bloqué les messages.';
+
+  @override
+  String get blockedUsersEmpty => 'Aucun utilisateur bloqué.';
+
+  @override
+  String get blockedUsersTitle => 'Utilisateurs bloqués';
+
+  @override
+  String get blockedUsersUnblock => 'Débloquer';
+
+  @override
+  String get emergencyWipeButton => 'EFFACER MAINTENANT';
+
+  @override
+  String get emergencyWipeConfirmMessage =>
+      'Seront supprimés définitivement : contacts d\'urgence (noms et numéros), amis de confiance et leurs positions, messages, photos, alertes locales et journal de debug. Le réseau est coupé et l\'application repartira avec une nouvelle identité au prochain lancement.';
+
+  @override
+  String get emergencyWipeConfirmTitle => 'Tout effacer ?';
+
+  @override
+  String get emergencyWipeDescription =>
+      'En cas d\'arrestation ou de saisie de l\'appareil : efface vos contacts d\'urgence, le groupe de confiance (amis, positions, photos), les messages, les alertes et le journal local. Action irréversible.';
+
+  @override
+  String get emergencyWipeDoneMessage =>
+      'Vos informations personnelles et celles de vos amis ont été supprimées de l\'appareil. Fermez puis relancez l\'application pour repartir avec une nouvelle identité.';
+
+  @override
+  String get emergencyWipeDoneTitle => 'Données effacées';
+
+  @override
+  String get emergencyWipeTitle => 'Effacement d\'urgence';
+
+  @override
+  String mapGpsUnreliableAccuracy(String accuracy) {
+    return 'Précision ± $accuracy m — l\'itinéraire et les alertes peuvent être erronés.';
+  }
+
+  @override
+  String mapGpsUnreliableBadge(String accuracy) {
+    return 'GPS imprécis (± $accuracy m) — risque d\'erreur';
+  }
+
+  @override
+  String get mapGpsUnreliableBadgeUnknown => 'GPS imprécis — risque d\'erreur';
+
+  @override
+  String get mapGpsUnreliableTitle => 'Position GPS imprécise';
+
+  @override
+  String get mapGpsUnreliableUnknown =>
+      'Précision GPS inconnue — l\'itinéraire et les alertes peuvent être erronés.';
+
+  @override
+  String get routeAccept => 'Accepter';
+
+  @override
+  String get routeAlternativesError =>
+      'Impossible de calculer les alternatives.';
+
+  @override
+  String get routeCalculatingAlternatives =>
+      'Calcul des alternatives en cours…';
+
+  @override
+  String get routeItinerary => 'Itinéraire';
+
+  @override
+  String get routeNoAlternatives => 'Aucun itinéraire alternatif disponible.';
+
+  @override
+  String get routeNotFound =>
+      'Aucun itinéraire trouvé.\nLes blocages actifs empêchent tout passage, ou la position est trop proche de la destination.';
+
+  @override
+  String routeRecalculated(String distance, String duration) {
+    return 'Itinéraire recalculé : $distance • $duration';
+  }
+
+  @override
+  String get routeRecommended => 'Recommandé';
+
+  @override
+  String get routeRisk => 'risque';
+
+  @override
+  String get routeShowAlternatives => 'Voir les routes alternatives';
+
+  @override
+  String get skinDescription =>
+      'Choisissez le profil visuel de l\'application.';
+
+  @override
+  String get skinSectionTitle => 'Skin / Apparence';
+
+  @override
+  String get transitLine => 'Ligne';
+
+  @override
+  String get transitStopsCount => 'arrêts';
+
+  @override
+  String get transitTowards => 'vers';
+
+  @override
+  String get transitWalkLeg => 'Marche';
+
+  @override
+  String get transportModeCar => 'Voiture';
+
+  @override
+  String get transportModePedestrian => 'Piéton';
+
+  @override
+  String get transportModeTransit => 'Transports';
+
+  @override
+  String get validationRequestsDescription =>
+      'Quand un signalement proche a besoin d\'être confirmé, l\'application vous sollicite (carte centrée sur le point + question Oui/Non). Désactivez cette option pour ne plus être sollicité et rester un simple récepteur.';
+
+  @override
+  String get validationRequestsDisabledLabel =>
+      'Demandes de confirmation désactivées';
+
+  @override
+  String get validationRequestsEnabledLabel =>
+      'Demandes de confirmation activées';
+
+  @override
+  String get validationRequestsStatusDisabled =>
+      'Aucune sollicitation — participation passive';
+
+  @override
+  String get validationRequestsStatusEnabled =>
+      'Vous pouvez être sollicité pour confirmer un signalement';
+
+  @override
+  String get validationRequestsTitle => 'Demandes de confirmation';
+
+  @override
+  String get whatsNewClose => 'C\'est compris';
+
+  @override
+  String get whatsNewSubtitle => 'Résumé des mises à jour de StreetPhare';
+
+  @override
+  String get whatsNewTitle => 'Nouveautés';
+
+  @override
+  String whatsNewVersionLabel(String version) {
+    return 'Version $version';
+  }
+
+  @override
+  String get skinDefaultLabel => 'Par défaut';
+
+  @override
+  String get skinDefaultSubtitle =>
+      'Thème StreetPhare classique (ambre / nuit)';
+
+  @override
+  String get skinMarsAttacksLabel => 'Mars Attacks';
+
+  @override
+  String get skinMarsAttacksSubtitle =>
+      'Rétro-futuriste pulp : vert sombre, rouge vif, noir d\'encre';
 }

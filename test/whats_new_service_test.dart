@@ -6,7 +6,7 @@
 
 import 'package:flutter_streetphare/core/changelog/app_changelog.dart';
 import 'package:flutter_streetphare/core/i18n/app_locale.dart';
-import 'package:flutter_streetphare/core/i18n/strings.dart';
+import 'package:flutter_streetphare/l10n/app_localizations.dart';
 import 'package:flutter_streetphare/services/whats_new_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -100,15 +100,16 @@ void main() {
 
     Future<void> pumpPanel(
       WidgetTester tester,
-      AppStrings strings,
       AppLanguage language,
     ) {
       return tester.pumpWidget(
         MaterialApp(
+          locale: language.locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: WhatsNewPanel(
               entry: entry,
-              strings: strings,
               language: language,
             ),
           ),
@@ -117,7 +118,7 @@ void main() {
     }
 
     testWidgets('français : titre, version et points clés', (tester) async {
-      await pumpPanel(tester, AppStrings.fr(), AppLanguage.fr);
+      await pumpPanel(tester, AppLanguage.fr);
 
       expect(find.text('Nouveautés'), findsOneWidget);
       expect(
@@ -128,7 +129,7 @@ void main() {
     });
 
     testWidgets('anglais', (tester) async {
-      await pumpPanel(tester, AppStrings.en(), AppLanguage.en);
+      await pumpPanel(tester, AppLanguage.en);
 
       expect(find.text('What\'s new'), findsOneWidget);
       expect(find.text(entry.highlights['en']!.first), findsOneWidget);
@@ -136,7 +137,7 @@ void main() {
     });
 
     testWidgets('néerlandais', (tester) async {
-      await pumpPanel(tester, AppStrings.nl(), AppLanguage.nl);
+      await pumpPanel(tester, AppLanguage.nl);
 
       expect(find.text('Nieuwigheden'), findsOneWidget);
       expect(find.text('Versie 0.6.1-alpha'), findsOneWidget);
@@ -145,7 +146,7 @@ void main() {
     });
 
     testWidgets('allemand', (tester) async {
-      await pumpPanel(tester, AppStrings.de(), AppLanguage.de);
+      await pumpPanel(tester, AppLanguage.de);
 
       expect(find.text('Neuerungen'), findsOneWidget);
       expect(find.text(entry.highlights['de']!.first), findsOneWidget);
@@ -154,11 +155,21 @@ void main() {
   });
 
   group('WhatsNewService.showIfNeeded', () {
+    // Le panneau lit ses libellés via `AppLocalizations.of(context)` : le
+    // harnais doit donc fournir les délégués ET fixer la locale (par défaut
+    // `MaterialApp` suit la locale de la plateforme, `en_US` en test).
+    Widget appFr(Widget home) => MaterialApp(
+          locale: const Locale('fr'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: home,
+        );
+
     testWidgets('première installation : rien affiché, version mémorisée',
         (tester) async {
       late BuildContext ctx;
-      await tester.pumpWidget(MaterialApp(
-        home: Builder(builder: (context) {
+      await tester.pumpWidget(appFr(
+        Builder(builder: (context) {
           ctx = context;
           return const SizedBox.shrink();
         }),
@@ -178,8 +189,8 @@ void main() {
       });
 
       late BuildContext ctx;
-      await tester.pumpWidget(MaterialApp(
-        home: Builder(builder: (context) {
+      await tester.pumpWidget(appFr(
+        Builder(builder: (context) {
           ctx = context;
           return const SizedBox.shrink();
         }),
@@ -215,8 +226,8 @@ void main() {
       });
 
       late BuildContext ctx;
-      await tester.pumpWidget(MaterialApp(
-        home: Builder(builder: (context) {
+      await tester.pumpWidget(appFr(
+        Builder(builder: (context) {
           ctx = context;
           return const SizedBox.shrink();
         }),

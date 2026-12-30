@@ -834,4 +834,178 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get androidChannelManageSystem => 'Beheren in Android-instellingen';
+
+  @override
+  String blockedUsersCount(String count) {
+    return '$count geblokkeerde gebruiker(s)';
+  }
+
+  @override
+  String get blockedUsersDescription =>
+      'Beheer gebruikers van wie u berichten heeft geblokkeerd.';
+
+  @override
+  String get blockedUsersEmpty => 'Geen geblokkeerde gebruikers.';
+
+  @override
+  String get blockedUsersTitle => 'Geblokkeerde gebruikers';
+
+  @override
+  String get blockedUsersUnblock => 'Deblokkeren';
+
+  @override
+  String get emergencyWipeButton => 'NU WISSEN';
+
+  @override
+  String get emergencyWipeConfirmMessage =>
+      'Definitief verwijderd: noodcontacten (namen en nummers), vertrouwde vrienden en hun posities, berichten, foto\'s, lokale meldingen en debuglogboek. Het netwerk wordt afgesloten en de app start de volgende keer met een nieuwe identiteit.';
+
+  @override
+  String get emergencyWipeConfirmTitle => 'Alles wissen?';
+
+  @override
+  String get emergencyWipeDescription =>
+      'Bij arrestatie of inbeslagname van het toestel: wist je noodcontacten, de vertrouwensgroep (vrienden, posities, foto\'s), berichten, meldingen en het lokale logboek. Onomkeerbaar.';
+
+  @override
+  String get emergencyWipeDoneMessage =>
+      'Je persoonlijke gegevens en die van je vrienden zijn van het toestel verwijderd. Sluit de app en start opnieuw om met een nieuwe identiteit te beginnen.';
+
+  @override
+  String get emergencyWipeDoneTitle => 'Gegevens gewist';
+
+  @override
+  String get emergencyWipeTitle => 'Noodgeval wissen';
+
+  @override
+  String mapGpsUnreliableAccuracy(String accuracy) {
+    return 'Nauwkeurigheid ± $accuracy m — route en meldingen kunnen fout zijn.';
+  }
+
+  @override
+  String mapGpsUnreliableBadge(String accuracy) {
+    return 'GPS onnauwkeurig (± $accuracy m) — foutrisico';
+  }
+
+  @override
+  String get mapGpsUnreliableBadgeUnknown => 'GPS onnauwkeurig — foutrisico';
+
+  @override
+  String get mapGpsUnreliableTitle => 'Onnauwkeurige GPS-positie';
+
+  @override
+  String get mapGpsUnreliableUnknown =>
+      'GPS-nauwkeurigheid onbekend — route en meldingen kunnen fout zijn.';
+
+  @override
+  String get routeAccept => 'Accepteren';
+
+  @override
+  String get routeAlternativesError =>
+      'Onmogelijk om alternatieven te berekenen.';
+
+  @override
+  String get routeCalculatingAlternatives => 'Alternatieven berekenen…';
+
+  @override
+  String get routeItinerary => 'Routebeschrijving';
+
+  @override
+  String get routeNoAlternatives => 'Geen alternatief traject beschikbaar.';
+
+  @override
+  String get routeNotFound =>
+      'Geen route gevonden.\nActieve blokkades verhinderen elke doorgang, of de positie is te dicht bij de bestemming.';
+
+  @override
+  String routeRecalculated(String distance, String duration) {
+    return 'Route herberekend: $distance • $duration';
+  }
+
+  @override
+  String get routeRecommended => 'Aanbevolen';
+
+  @override
+  String get routeRisk => 'risico';
+
+  @override
+  String get routeShowAlternatives => 'Bekijk alternatieve routes';
+
+  @override
+  String get skinDescription => 'Kies het visuele profiel van de app.';
+
+  @override
+  String get skinSectionTitle => 'Skin / Uiterlijk';
+
+  @override
+  String get transitLine => 'Lijn';
+
+  @override
+  String get transitStopsCount => 'haltes';
+
+  @override
+  String get transitTowards => 'richting';
+
+  @override
+  String get transitWalkLeg => 'Wandelen';
+
+  @override
+  String get transportModeCar => 'Auto';
+
+  @override
+  String get transportModePedestrian => 'Te voet';
+
+  @override
+  String get transportModeTransit => 'OV';
+
+  @override
+  String get validationRequestsDescription =>
+      'Wanneer een melding in de buurt bevestigd moet worden, vraagt de app het je (kaart gecentreerd op het punt + Ja/Nee-vraag). Schakel deze optie uit om niet meer gevraagd te worden en een passieve ontvanger te blijven.';
+
+  @override
+  String get validationRequestsDisabledLabel =>
+      'Bevestigingsverzoeken uitgeschakeld';
+
+  @override
+  String get validationRequestsEnabledLabel =>
+      'Bevestigingsverzoeken ingeschakeld';
+
+  @override
+  String get validationRequestsStatusDisabled =>
+      'Geen verzoeken — passieve deelname';
+
+  @override
+  String get validationRequestsStatusEnabled =>
+      'Je kunt gevraagd worden een melding te bevestigen';
+
+  @override
+  String get validationRequestsTitle => 'Bevestigingsverzoeken';
+
+  @override
+  String get whatsNewClose => 'Begrepen';
+
+  @override
+  String get whatsNewSubtitle => 'Overzicht van de StreetPhare-updates';
+
+  @override
+  String get whatsNewTitle => 'Nieuwigheden';
+
+  @override
+  String whatsNewVersionLabel(String version) {
+    return 'Versie $version';
+  }
+
+  @override
+  String get skinDefaultLabel => 'Standaard';
+
+  @override
+  String get skinDefaultSubtitle =>
+      'Klassiek StreetPhare-thema (amber / nacht)';
+
+  @override
+  String get skinMarsAttacksLabel => 'Mars Attacks';
+
+  @override
+  String get skinMarsAttacksSubtitle =>
+      'Retro-futuristische pulp: donkergroen, fel rood, inktzwart';
 }

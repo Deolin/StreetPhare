@@ -6,15 +6,20 @@
 //   - La détection de la langue système (avec fallback vers FR)
 //   - La persistance du choix utilisateur via SharedPreferences
 //   - La reconstruction des vues via ValueNotifier
-//   - La résolution des chaînes traduites via AppStrings
+//
+// ⚠️ Les CHAÎNES traduites ne vivent plus ici : elles sont dans les ARB
+// (`lib/l10n/*.arb`) et exposées par `AppLocalizations`
+// (`l10n/app_localizations.dart`) — option A, cf. docs/I18N.md.
+// Les anciens caches `AppStrings` (lib/core/i18n/strings.dart) ont été
+// supprimés le 30/12/2026 : pour lire une traduction depuis un `State`
+// (sans BuildContext), utiliser
+// `lookupAppLocalizations(AppLocale.instance.value.locale)`.
 
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import 'strings.dart';
 
 /// Langues supportées par l'application.
 enum AppLanguage {
@@ -65,12 +70,6 @@ class AppLocale extends ValueNotifier<AppLanguage> {
   static const String _prefsKey = 'streetphare_app_locale_v1';
   SharedPreferences? _prefs;
 
-  // Cache de l'instance AppStrings pour la langue courante.
-  AppStrings _strings = AppStrings.fr();
-
-  /// Retourne les chaînes traduites pour la langue courante.
-  AppStrings get strings => _strings;
-
   /// Charge la langue persistée ou détecte la langue système.
   Future<void> load() async {
     _prefs ??= await SharedPreferences.getInstance();
@@ -82,7 +81,6 @@ class AppLocale extends ValueNotifier<AppLanguage> {
       // Premier lancement : détection système
       value = AppLanguage.system();
     }
-    _updateStrings();
     if (kDebugMode) {
       debugPrint('[AppLocale] loaded: ${value.code}');
     }
@@ -92,21 +90,10 @@ class AppLocale extends ValueNotifier<AppLanguage> {
   Future<void> setLanguage(AppLanguage language) async {
     if (language == value) return;
     value = language;
-    _updateStrings();
     _prefs ??= await SharedPreferences.getInstance();
     await _prefs!.setString(_prefsKey, language.code);
     if (kDebugMode) {
       debugPrint('[AppLocale] changed to: ${language.code}');
     }
-  }
-
-  /// Met à jour le cache des chaînes traduites.
-  void _updateStrings() {
-    _strings = switch (value) {
-      AppLanguage.fr => AppStrings.fr(),
-      AppLanguage.en => AppStrings.en(),
-      AppLanguage.nl => AppStrings.nl(),
-      AppLanguage.de => AppStrings.de(),
-    };
   }
 }

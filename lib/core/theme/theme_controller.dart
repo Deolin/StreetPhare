@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../i18n/app_locale.dart';
 
 /// Wrapper typé autour du mode de thème pour pouvoir l'utiliser
@@ -30,7 +31,7 @@ enum AppThemeMode {
 
   /// Libellé affiché dans l'UI des paramètres.
   String get label {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case AppThemeMode.system:
         return s.themeSystem;
@@ -42,7 +43,7 @@ enum AppThemeMode {
   }
 
   String get subtitle {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case AppThemeMode.system:
         return s.themeSystemSubtitle;

@@ -17,11 +17,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/i18n/app_locale.dart';
-import '../../../core/i18n/strings.dart';
 import '../../../core/theme/skins/mars_background.dart';
 import '../../../core/theme/streetphare_theme.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../../services/app_share_service.dart';
 import '../../map/map_cache_manager.dart';
+import '../../map/presentation/widgets/map_event_colors.dart';
 import '../domain/models/event_model.dart';
 import 'event_manager.dart';
 import 'qr_scanner_screen.dart';
@@ -31,11 +32,7 @@ const int _maxAdvanceDays = 30;
 
 /// Couleurs distinctives pour les 3 événements simultanés.
 /// (alignées sur la carte : aucun ambre/jaune — réservés à la « Route Safe »)
-const _kEventColors = [
-  Color(0xFF9C27B0), // Violet
-  Color(0xFF2196F3), // Bleu
-  Color(0xFF4CAF50), // Vert
-];
+/// Source unique : `kMapEventColors` (map_event_colors.dart).
 
 class EventsScreen extends StatefulWidget {
   const EventsScreen({super.key});
@@ -60,7 +57,7 @@ class _EventsScreenState extends State<EventsScreen> {
   // --------------------------------------------------------------------------
 
   Future<void> _loadCode() async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final code = _codeController.text.trim().toUpperCase();
     if (code.isEmpty) {
       setState(() => _error = s.eventsEnterCodeError);
@@ -108,7 +105,7 @@ class _EventsScreenState extends State<EventsScreen> {
   }
 
   Future<void> _openQrScanner() async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     if (EventManager.instance.count >= EventManager.maxEvents) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -147,7 +144,7 @@ class _EventsScreenState extends State<EventsScreen> {
   }
 
   Future<void> _removeEvent(String code) async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -212,7 +209,7 @@ class _EventsScreenState extends State<EventsScreen> {
     return ValueListenableBuilder<AppLanguage>(
         valueListenable: AppLocale.instance,
         builder: (context, _, child) {
-          final s = AppLocale.instance.strings;
+          final s = lookupAppLocalizations(AppLocale.instance.value.locale);
           return Scaffold(
             appBar: AppBar(
               title: Text(s.eventsTitle),
@@ -252,8 +249,8 @@ class _EventsScreenState extends State<EventsScreen> {
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: _EventCard(
                                   event: e.value,
-                                  color: _kEventColors[
-                                      e.key % _kEventColors.length],
+                                  color: kMapEventColors[
+                                      e.key % kMapEventColors.length],
                                   strings: s,
                                   onRemove: () => _removeEvent(e.value.code),
                                 ),
@@ -359,7 +356,7 @@ class _InfoCard extends StatelessWidget {
 
 class _EmptyEventsCard extends StatelessWidget {
   const _EmptyEventsCard({required this.strings});
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   Widget build(BuildContext context) {
@@ -406,7 +403,7 @@ class _EventCard extends StatelessWidget {
 
   final EventModel event;
   final Color color;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final VoidCallback onRemove;
 
   @override
@@ -573,9 +570,10 @@ class _EventCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      strings.eventsStepActive
-                          .replaceFirst('{index}', '${activeStep + 1}')
-                          .replaceFirst('{total}', '${event.waypoints.length}'),
+                      strings.eventsStepActive(
+                        activeStep + 1,
+                        event.waypoints.length,
+                      ),
                       style: TextStyle(
                         color: StreetPhareTheme.textSecondary,
                         fontSize: 12,
@@ -761,7 +759,7 @@ class _JoinCard extends StatelessWidget {
   final TextEditingController codeController;
   final bool loading;
   final String? error;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final VoidCallback onLoadCode;
   final VoidCallback onScanQr;
 

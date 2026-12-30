@@ -20,9 +20,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/i18n/app_locale.dart';
-import '../../../core/i18n/strings.dart';
 import '../../../core/network/osm_tile_headers.dart';
 import '../../../core/theme/streetphare_theme.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../../network/network_config.dart';
 import '../../map/local_first_tile_provider.dart';
 import '../core/models/routing_profile.dart';
@@ -53,7 +53,7 @@ enum TransportMode {
     }
   }
 
-  String label(AppStrings s) {
+  String label(AppLocalizations s) {
     switch (this) {
       case TransportMode.pedestrian:
         return s.transportModePedestrian;
@@ -170,7 +170,7 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
   /// Charge les alternatives à la demande (JIT) lorsque l'utilisateur
   /// appuie sur "Routes alternatives".
   Future<void> _loadAlternatives() async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     if (_loadingAlternatives) return;
 
     final loader = widget.onRequestAlternatives;
@@ -214,7 +214,7 @@ class _RouteResultSheetState extends State<RouteResultSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     if (widget.routes.isEmpty) {
       return _wrap(
         Padding(
@@ -422,7 +422,7 @@ class _RouteTile extends StatelessWidget {
   });
 
   final RouteResult route;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final bool isSelected;
   final VoidCallback onTap;
   final String? badge;
@@ -601,7 +601,7 @@ class _TransitLegsList extends StatelessWidget {
   const _TransitLegsList({required this.legs, required this.strings});
 
   final List<RouteTransitLeg> legs;
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   static IconData _iconFor(String mode, bool isWalk) {
     if (isWalk) return Icons.directions_walk;
@@ -810,7 +810,7 @@ class _MiniRouteMapState extends State<_MiniRouteMap> {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final pts = widget.route.points;
     final hasRoute = pts.length >= 2;
 

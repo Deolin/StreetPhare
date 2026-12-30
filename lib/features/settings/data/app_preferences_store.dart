@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/i18n/app_locale.dart';
+import '../../../l10n/app_localizations.dart';
 
 // ============================================================================
 // Énumérations des préférences
@@ -36,7 +37,7 @@ enum NotificationFilter {
 
 extension NotificationFilterExt on NotificationFilter {
   String get label {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case NotificationFilter.all:
         return s.notificationFilterAllLabel;
@@ -48,7 +49,7 @@ extension NotificationFilterExt on NotificationFilter {
   }
 
   String get description {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case NotificationFilter.all:
         return s.notificationFilterAllDescription;
@@ -73,7 +74,7 @@ enum RouteDestinationType {
 
 extension RouteDestinationTypeExt on RouteDestinationType {
   String get label {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case RouteDestinationType.eventPoint:
         return s.routeDestEventPointLabel;
@@ -89,7 +90,7 @@ extension RouteDestinationTypeExt on RouteDestinationType {
   }
 
   String get description {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case RouteDestinationType.eventPoint:
         return s.routeDestEventPointDescription;
@@ -122,7 +123,7 @@ enum MessageFilter {
 
 extension MessageFilterExt on MessageFilter {
   String get label {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case MessageFilter.all:
         return s.messageFilterAllLabel;
@@ -136,7 +137,7 @@ extension MessageFilterExt on MessageFilter {
   }
 
   String get description {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     switch (this) {
       case MessageFilter.all:
         return s.messageFilterAllDescription;

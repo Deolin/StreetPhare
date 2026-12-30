@@ -825,4 +825,175 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get androidChannelManageSystem => 'Manage in Android Settings';
+
+  @override
+  String blockedUsersCount(String count) {
+    return '$count blocked user(s)';
+  }
+
+  @override
+  String get blockedUsersDescription =>
+      'Manage users whose messages you have blocked.';
+
+  @override
+  String get blockedUsersEmpty => 'No blocked users.';
+
+  @override
+  String get blockedUsersTitle => 'Blocked users';
+
+  @override
+  String get blockedUsersUnblock => 'Unblock';
+
+  @override
+  String get emergencyWipeButton => 'WIPE NOW';
+
+  @override
+  String get emergencyWipeConfirmMessage =>
+      'Permanently deleted: emergency contacts (names and numbers), trusted friends and their positions, messages, photos, local alerts and debug log. The network is cut and the app will restart with a new identity next time.';
+
+  @override
+  String get emergencyWipeConfirmTitle => 'Erase everything?';
+
+  @override
+  String get emergencyWipeDescription =>
+      'If you are arrested or your phone is seized: erases your emergency contacts, the trust group (friends, positions, photos), messages, alerts and the local log. This cannot be undone.';
+
+  @override
+  String get emergencyWipeDoneMessage =>
+      'Your personal data and your friends\' data have been removed from this device. Close and reopen the app to start with a new identity.';
+
+  @override
+  String get emergencyWipeDoneTitle => 'Data erased';
+
+  @override
+  String get emergencyWipeTitle => 'Emergency wipe';
+
+  @override
+  String mapGpsUnreliableAccuracy(String accuracy) {
+    return 'Accuracy ± $accuracy m — route and alerts may be wrong.';
+  }
+
+  @override
+  String mapGpsUnreliableBadge(String accuracy) {
+    return 'Inaccurate GPS (± $accuracy m) — risk of error';
+  }
+
+  @override
+  String get mapGpsUnreliableBadgeUnknown => 'Inaccurate GPS — risk of error';
+
+  @override
+  String get mapGpsUnreliableTitle => 'Inaccurate GPS position';
+
+  @override
+  String get mapGpsUnreliableUnknown =>
+      'Unknown GPS accuracy — route and alerts may be wrong.';
+
+  @override
+  String get routeAccept => 'Accept';
+
+  @override
+  String get routeAlternativesError => 'Impossible to calculate alternatives.';
+
+  @override
+  String get routeCalculatingAlternatives => 'Calculating alternatives…';
+
+  @override
+  String get routeItinerary => 'Itinerary';
+
+  @override
+  String get routeNoAlternatives => 'No alternative route available.';
+
+  @override
+  String get routeNotFound =>
+      'No itinerary found.\nActive blockades prevent any passage, or the position is too close to the destination.';
+
+  @override
+  String routeRecalculated(String distance, String duration) {
+    return 'Route recalculated: $distance • $duration';
+  }
+
+  @override
+  String get routeRecommended => 'Recommended';
+
+  @override
+  String get routeRisk => 'risk';
+
+  @override
+  String get routeShowAlternatives => 'See alternative routes';
+
+  @override
+  String get skinDescription => 'Choose the visual profile of the app.';
+
+  @override
+  String get skinSectionTitle => 'Skin / Appearance';
+
+  @override
+  String get transitLine => 'Line';
+
+  @override
+  String get transitStopsCount => 'stops';
+
+  @override
+  String get transitTowards => 'towards';
+
+  @override
+  String get transitWalkLeg => 'Walk';
+
+  @override
+  String get transportModeCar => 'Car';
+
+  @override
+  String get transportModePedestrian => 'Walking';
+
+  @override
+  String get transportModeTransit => 'Transit';
+
+  @override
+  String get validationRequestsDescription =>
+      'When a nearby report needs confirmation, the app asks you (map centered on the point + Yes/No question). Disable this option to stop being asked and remain a passive receiver.';
+
+  @override
+  String get validationRequestsDisabledLabel =>
+      'Confirmation requests disabled';
+
+  @override
+  String get validationRequestsEnabledLabel => 'Confirmation requests enabled';
+
+  @override
+  String get validationRequestsStatusDisabled =>
+      'No requests — passive participation only';
+
+  @override
+  String get validationRequestsStatusEnabled =>
+      'You may be asked to confirm a report';
+
+  @override
+  String get validationRequestsTitle => 'Confirmation requests';
+
+  @override
+  String get whatsNewClose => 'Got it';
+
+  @override
+  String get whatsNewSubtitle => 'Summary of StreetPhare updates';
+
+  @override
+  String get whatsNewTitle => 'What\'s new';
+
+  @override
+  String whatsNewVersionLabel(String version) {
+    return 'Version $version';
+  }
+
+  @override
+  String get skinDefaultLabel => 'Default';
+
+  @override
+  String get skinDefaultSubtitle => 'Classic StreetPhare theme (amber / night)';
+
+  @override
+  String get skinMarsAttacksLabel => 'Mars Attacks';
+
+  @override
+  String get skinMarsAttacksSubtitle =>
+      'Retro-futuristic pulp: dark green, vivid red, ink black';
 }

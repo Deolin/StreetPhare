@@ -13,8 +13,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/i18n/app_locale.dart';
-import '../../../core/i18n/strings.dart';
 import '../../../core/theme/streetphare_theme.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../map/presentation/map_screen.dart';
 import '../data/start_screen_store.dart';
 
@@ -99,14 +99,12 @@ class _StartScreenState extends State<StartScreen>
   }
 
   /// Retourne les chaînes traduites pour la langue actuellement affichée.
-  AppStrings get _displayStrings {
-    final lang = _selectedLanguage ?? _carouselLanguages[_carouselIndex];
-    return switch (lang) {
-      AppLanguage.fr => AppStrings.fr(),
-      AppLanguage.en => AppStrings.en(),
-      AppLanguage.nl => AppStrings.nl(),
-      AppLanguage.de => AppStrings.de(),
-    };
+  ///
+  /// `lookupAppLocalizations` (généré par `flutter gen-l10n`) donne accès de
+  /// façon SYNCHRONE aux traductions d'une locale arbitraire — nécessaire ici
+  /// car l'écran affiche plusieurs langues en même temps (carrousel + menu).
+  AppLocalizations get _displayStrings {
+    return lookupAppLocalizations(_displayLanguage.locale);
   }
 
   /// Retourne la langue actuellement affichée.
@@ -257,12 +255,7 @@ class _StartScreenState extends State<StartScreen>
                         fontSize: 16,
                       ),
                       items: _carouselLanguages.map((lang) {
-                        final langStrings = switch (lang) {
-                          AppLanguage.fr => AppStrings.fr(),
-                          AppLanguage.en => AppStrings.en(),
-                          AppLanguage.nl => AppStrings.nl(),
-                          AppLanguage.de => AppStrings.de(),
-                        };
+                        final langStrings = lookupAppLocalizations(lang.locale);
                         return DropdownMenuItem(
                           value: lang,
                           child: Row(

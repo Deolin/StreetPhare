@@ -36,7 +36,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../../core/i18n/app_locale.dart';
-import '../../../core/i18n/strings.dart';
 import '../../../core/models/alert_model.dart';
 import '../../../core/network/osm_tile_headers.dart';
 import '../../../core/network/peer_counter_service.dart';
@@ -48,13 +47,11 @@ import '../../../core/utils/app_version.dart';
 import '../../../database/alert_ttl_policy.dart';
 import '../../../database/alert_visibility_policy.dart';
 import '../../../database/hive_alert_database.dart';
-import '../../../debug/client_debug_logger.dart';
 import '../../../debug/debug_log.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../../network/collective_panic_service.dart';
 import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
-import '../../../network/server_heartbeat_service.dart';
-import '../../../services/connectivity_service.dart';
 import '../../../services/emergency_wipe_service.dart';
 import '../../../services/version_check_service.dart';
 import '../../events/domain/models/event_model.dart';
@@ -84,24 +81,31 @@ import '../../streetmedic/presentation/streetmedic_service.dart';
 import '../../trust_group/presentation/trust_friend_avatar.dart';
 import '../../trust_group/presentation/trust_group_service.dart';
 import '../local_first_tile_provider.dart';
+import 'controllers/arrival_monitor.dart';
+import 'controllers/gps_reliability_monitor.dart';
+import 'controllers/off_route_monitor.dart';
+import 'event_layer_signature.dart';
 import 'heading_fusion.dart';
 import 'map_focus_service.dart';
+import 'map_geo_utils.dart';
+import 'memoized_value.dart';
 import 'navigation_smoothing.dart';
 import 'navigation_zoom.dart';
 import 'validation_focus.dart';
 import 'widgets/long_press_detector.dart';
+import 'widgets/map_alert_style.dart';
+import 'widgets/map_controls.dart';
+import 'widgets/map_dialogs.dart';
+import 'widgets/map_event_colors.dart';
+import 'widgets/map_markers.dart';
+import 'widgets/map_overlays.dart';
+import 'widgets/map_snacks.dart';
 import 'widgets/restricted_segment_layer.dart';
 import 'widgets/safe_route_layer.dart';
 import 'widgets/user_heading_marker.dart';
 
-// ── Couleurs des 3 événements ─────────────────────────────────────────────────
-// ⚠️ Ne doivent JAMAIS utiliser l'ambre (`StreetPhareTheme.primary`) ni le
-// jaune (`0xFFFFEB3B`) : ces tons sont RÉSERVÉS à la « Route Safe ».
-const _kEventColors = [
-  Color(0xFF9C27B0), // Violet
-  Color(0xFF2196F3), // Bleu
-  Color(0xFF4CAF50), // Vert
-];
+// ── Couleurs des 3 événements : voir `widgets/map_event_colors.dart` ─────────
+// (`kMapEventColors` — partagées avec l'écran Événements et `map_dialogs`.)
 
 // Tuiles OpenStreetMap servies par le serveur StreetPhare (proxy /tiles).
 // Conforme à la politique d'utilisation des tuiles OSM :
@@ -131,7 +135,7 @@ class _MapScreenState extends State<MapScreen>
   /// recréer/déposer les streams d'images de tuiles à chaque rebuild.
   late final LocalFirstTileProvider _tileProvider = LocalFirstTileProvider(
     headers: kStreetPhareTileHeaders,
-    onTileRateLimited: _onTileRateLimited,
+    onTileRateLimited: (waitFor) => showTileRateLimitedSnack(context, waitFor),
   );
   static const LatLng _defaultCenter = LatLng(48.8566, 2.3522);
   static const double _defaultZoom = 13.0;
@@ -144,50 +148,27 @@ class _MapScreenState extends State<MapScreen>
   /// définie dans `features/reports/domain/models/report_zone.dart`.)
   static const double _kOffRouteThresholdMeters = 10.0;
 
-  /// Durée minimale d'écart confirmé avant de proposer un recalcul : évite
-  /// les fausses alertes d'un fix GPS isolé / imprécis (perte de signal).
-  static const Duration _kOffRouteConfirmDelay = Duration(seconds: 4);
-
-  /// Délai minimal entre deux propositions « hors itinéraire » (anti-spam).
-  static const Duration _kOffRoutePromptCooldown = Duration(seconds: 45);
-
   /// Précision GPS (m) au-delà de laquelle un fix est ignoré pour la
   /// détection « hors itinéraire » (signal dégradé / reprise après coupure).
   static const double _kMaxAccuracyForOffRouteMeters = 40.0;
-
-  /// Nombre de fixes consécutifs jugés peu fiables avant de prévenir
-  /// l'utilisateur du risque d'erreur (évite un clignotement sur un fix
-  /// isolé / bruité).
-  static const int _kGpsUnreliableConfirmFixes = 2;
-
-  /// Intervalle minimal entre deux avertissements « position GPS imprécise »
-  /// tant que la situation persiste (anti-spam).
-  static const Duration _kGpsUnreliableWarnCooldown = Duration(seconds: 60);
-
-  /// Durée de grâce après le lancement d'un itinéraire avant de pouvoir
-  /// déclencher l'arrivée (évite une félicitation immédiate si la
-  /// destination est déjà à portée au moment du calcul).
-  static const Duration _kArrivalGracePeriod = Duration(seconds: 8);
 
   Position? _userPosition;
   String? _positionError;
   bool _locating = true;
   StreamSubscription<Position>? _positionSub;
 
+  /// Fiabilité de la position GPS courante : hystérésis de l'alerte et
+  /// anti-spam (voir [GpsReliabilityMonitor]).
+  final GpsReliabilityMonitor _gpsReliability = GpsReliabilityMonitor();
+
   /// Vrai quand la position GPS courante est jugée peu fiable (précision
   /// inconnue ou > `kMaxTrustedAccuracyMeters`) : la navigation (écart de
   /// route, arrivée, alerte de descente TC) est suspendue et l'utilisateur
   /// est prévenu du risque d'erreur.
-  bool _gpsUnreliable = false;
+  bool get _gpsUnreliable => _gpsReliability.unreliable;
 
-  /// Précision (m) du dernier fix peu fiable (null si non mesurée).
-  double? _gpsUnreliableAccuracy;
-
-  /// Fixes consécutifs peu fiables (hystérésis d'affichage de l'alerte).
-  int _gpsUnreliableStreak = 0;
-
-  /// Dernier avertissement « position GPS imprécise » affiché (anti-spam).
-  DateTime? _lastGpsUnreliableWarnAt;
+  /// Précision (m) du dernier fix peu fiable (`null` si non mesurée).
+  double? get _gpsUnreliableAccuracy => _gpsReliability.accuracyMeters;
 
   /// [3] Tracking actif — `false` dès que l'utilisateur clique X.
   bool _isTracking = false;
@@ -278,34 +259,20 @@ class _MapScreenState extends State<MapScreen>
   /// itinéraire) dans le même mode, sans re-proposer la popup de choix.
   String? _activeRouteMode;
 
-  /// Détection d'écart : `true` quand on attend un retour sur le tracé avant
-  /// de pouvoir re-déclencher un avertissement « hors itinéraire ».
-  bool _offRouteArmed = true;
+  /// Détection d'écart au tracé : debounce, armement et anti-spam
+  /// (voir [OffRouteMonitor]).
+  final OffRouteMonitor _offRoute = OffRouteMonitor();
 
   /// `true` pendant l'affichage du dialogue « hors itinéraire ».
   bool _offRoutePromptActive = false;
-
-  /// Premier fix GPS (fiable) constaté hors de l'itinéraire : sert de
-  /// debounce avant de solliciter l'utilisateur (écart confirmé sur ~4 s).
-  DateTime? _offRouteSince;
-
-  /// Nombre de fixes GPS consécutifs constatés hors itinéraire (remis à zéro
-  /// dès qu'un fix est sur l'itinéraire, ignoré ou qu'un trou de signal
-  /// survient). En voiture, l'écart n'est validé qu'après plusieurs fixes
-  /// réels successifs — jamais sur une position extrapolée entre deux fixes.
-  int _offRouteConsecutiveFixes = 0;
-
-  /// Dernière fois où l'utilisateur a été sollicité pour un recalcul
-  /// (cooldown anti-spam).
-  DateTime? _lastOffRoutePromptAt;
 
   /// Horodatage d'acceptation de l'itinéraire courant (délai de grâce avant
   /// la détection d'arrivée).
   DateTime? _routeStartedAt;
 
-  /// Vrai quand l'utilisateur a déjà été félicité pour son arrivée sur
-  /// l'itinéraire courant (évite de répéter le message à chaque fix).
-  bool _arrivalPromptShown = false;
+  /// Détection d'arrivée à destination : rayon, délai de grâce et
+  /// « une seule félicitation par itinéraire » (voir [ArrivalMonitor]).
+  final ArrivalMonitor _arrival = ArrivalMonitor();
 
   /// Vrai pendant l'affichage du dialogue « Vous êtes arrivé(e) ».
   bool _arrivalPromptActive = false;
@@ -605,6 +572,7 @@ class _MapScreenState extends State<MapScreen>
     _smoothTicker?.dispose();
     _displayPositionNotifier.dispose();
     _displayHeadingNotifier.dispose();
+    _gpsReliability.dispose();
     _localReportTimer?.cancel();
     unawaited(WakelockPlus.disable());
     _collectivePanicSub?.cancel();
@@ -632,7 +600,7 @@ class _MapScreenState extends State<MapScreen>
   // --------------------------------------------------------------------------
 
   Future<void> _initUserLocation() async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     setState(() {
       _locating = true;
       _positionError = null;
@@ -769,8 +737,7 @@ class _MapScreenState extends State<MapScreen>
     // Trous de signal GPS (> 4 s) : on réinitialise les debounces et on ne
     // dérive pas de cap à partir de deux fixes trop éloignés dans le temps.
     if (dtPrev > 4.0) {
-      _offRouteSince = null;
-      _offRouteConsecutiveFixes = 0;
+      _offRoute.clearDebounce();
       _movementAccumulator = 0.0;
     }
 
@@ -792,14 +759,14 @@ class _MapScreenState extends State<MapScreen>
         if (p.heading >= 0) {
           _gpsBearing = p.heading;
         } else if (plausibleJump && distFromPrev > 2.0) {
-          _gpsBearing = _computeBearingDeg(prev, p);
+          _gpsBearing = computeBearingDeg(prev, p);
         }
         if (_gpsBearing >= 0) {
           _headingFusion.feedAbsolute(_gpsBearing, 0.7);
         }
       } else if (plausibleJump && distFromPrev > 2.0 && speed > 1.0) {
         // À pied / vélo : le cap GPS corrige en douceur le cap fusionné.
-        _gpsBearing = _computeBearingDeg(prev, p);
+        _gpsBearing = computeBearingDeg(prev, p);
         _headingFusion.feedAbsolute(_gpsBearing, 0.35);
       }
     } else {
@@ -1025,18 +992,6 @@ class _MapScreenState extends State<MapScreen>
     } catch (e) {
       debugIgnored('map_screen', e);
     }
-  }
-
-  /// Cap GPS (boussole réelle calculée depuis les positions satellites),
-  /// en degrés [0, 360), 0 = Nord.
-  double _computeBearingDeg(Position from, Position to) {
-    final lat1 = from.latitude * math.pi / 180.0;
-    final lat2 = to.latitude * math.pi / 180.0;
-    final dLng = (to.longitude - from.longitude) * math.pi / 180.0;
-    final y = math.sin(dLng) * math.cos(lat2);
-    final x = math.cos(lat1) * math.sin(lat2) -
-        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
-    return normalizeDeg360(math.atan2(y, x) * 180.0 / math.pi);
   }
 
   /// Démarre le ticker de lissage (rotation + centrage interpolés par frame).
@@ -1459,7 +1414,7 @@ class _MapScreenState extends State<MapScreen>
   List<CircleMarker> _buildValidationHighlightCircles() {
     final alert = _validationHighlightAlert;
     if (alert == null) return const [];
-    final color = _alertColor(alert.type);
+    final color = alertMarkerColor(alert.type);
     return [
       CircleMarker(
         point: alert.position,
@@ -1477,7 +1432,7 @@ class _MapScreenState extends State<MapScreen>
   // --------------------------------------------------------------------------
 
   void _onMapLongPress(TapPosition tapPos, LatLng latlng) {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     HapticFeedback.heavyImpact();
     AppPreferencesStore.instance.setUserPoint(
       latlng.latitude,
@@ -1516,7 +1471,7 @@ class _MapScreenState extends State<MapScreen>
   // --------------------------------------------------------------------------
 
   Future<void> _triggerRouteSafe({LatLng? overrideDestination}) async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final prefs = AppPreferencesStore.instance.value;
     final events = EventManager.instance.value;
 
@@ -1532,7 +1487,7 @@ class _MapScreenState extends State<MapScreen>
         case RouteDestinationType.eventPoint:
           // [1] Verrouillage : aucun événement chargé → avertissement
           if (events.isEmpty) {
-            _showEventNoEventWarning();
+            showEventNoEventWarningDialog(context);
             return;
           }
           final idx0 = prefs.activeEventIndex.clamp(0, events.length - 1);
@@ -1599,7 +1554,7 @@ class _MapScreenState extends State<MapScreen>
   }
 
   Future<void> _triggerRouteSafeFailover() async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final prefs = AppPreferencesStore.instance.value;
     final events = EventManager.instance.value;
     final userLatLng = _userPosition != null
@@ -1607,7 +1562,7 @@ class _MapScreenState extends State<MapScreen>
         : null;
 
     if (userLatLng == null || events.isEmpty) {
-      _showNoDestinationError();
+      showNoDestinationErrorSnack(context);
       return;
     }
 
@@ -1634,134 +1589,7 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
 
-    _showNoDestinationError();
-  }
-
-  void _showRouteSafeProgress(String message, {bool isFailover = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor:
-              isFailover ? const Color(0xFFFF6F00) : StreetPhareTheme.surface,
-          duration: const Duration(seconds: 4),
-          behavior: SnackBarBehavior.floating,
-          content: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    isFailover ? Colors.white : StreetPhareTheme.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Text(
-                  message,
-                  style: TextStyle(
-                    color: isFailover
-                        ? Colors.white
-                        : StreetPhareTheme.textPrimary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-  }
-
-  // --------------------------------------------------------------------------
-  // [1] Dialogue de verrouillage événement — aucun événement chargé
-  // --------------------------------------------------------------------------
-
-  void _showEventNoEventWarning() {
-    final s = AppLocale.instance.strings;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: StreetPhareTheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Icon(Icons.event_busy, color: StreetPhareTheme.primary, size: 26),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                s.mapAddEventWarning,
-                style: TextStyle(
-                  color: StreetPhareTheme.textPrimary,
-                  fontSize: 16,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          s.mapAddEventWarning,
-          style: TextStyle(
-            color: StreetPhareTheme.textSecondary,
-            fontSize: 14,
-          ),
-        ),
-        actions: [
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: StreetPhareTheme.primary,
-            ),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              // Raccourci direct : Paramètres (accueil) avec surbrillance
-              // clignotante sur la section « Événements ».
-              unawaited(SettingsScreen.openAt(
-                context,
-                section: SettingsSectionId.events,
-              ));
-            },
-            child: Text(
-              s.mapAddEventButton,
-              style: const TextStyle(color: Colors.black),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(s.cancel,
-                style: TextStyle(color: StreetPhareTheme.textSecondary)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showNoDestinationError({String? message}) {
-    final s = AppLocale.instance.strings;
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: StreetPhareTheme.danger,
-          duration: const Duration(seconds: 4),
-          behavior: SnackBarBehavior.floating,
-          content: Row(
-            children: [
-              const Icon(Icons.error_outline, color: Colors.white, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  message ?? s.mapNoDestinationError,
-                  style: const TextStyle(color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+    showNoDestinationErrorSnack(context);
   }
 
   /// Met à jour la fiabilité de la position GPS courante et prévient
@@ -1770,66 +1598,46 @@ class _MapScreenState extends State<MapScreen>
   ///     met `0.0` par défaut), non finie ou ≤ 0 ;
   ///   - ou précision > `kMaxTrustedAccuracyMeters` (40 m).
   ///
-  /// L'avertissement (SnackBar) n'est affiché qu'après
-  /// [_kGpsUnreliableConfirmFixes] fixes peu fiables consécutifs (évite un
-  /// clignotement sur un fix isolé) puis au plus une fois par
-  /// [_kGpsUnreliableWarnCooldown] tant que la situation persiste. Un bandeau
-  /// discret reste affiché sur la carte tant que la position est peu fiable.
+  /// La décision (hystérésis de 2 fixes, anti-spam d'une alerte par minute,
+  /// levée de l'état sur un fix fiable) est prise par [GpsReliabilityMonitor] ;
+  /// cet écran se contente d'afficher l'avertissement demandé et de
+  /// journaliser les changements d'état en debug. Un bandeau discret reste
+  /// affiché sur la carte tant que la position est peu fiable.
   ///
   /// Les décisions de navigation (écart de route, arrivée, alerte TC) sont
   /// déjà suspendues pour ces fixes par les gardes `isGpsAccuracyReliable`.
   void _updateGpsReliability(Position p) {
-    final reliable = isGpsAccuracyReliable(
-      gpsAccuracyMeters: p.accuracy,
+    final event = _gpsReliability.registerFix(
+      accuracyMeters: p.accuracy,
       hasAccuracy: p.hasAccuracy,
     );
-    if (reliable) {
-      _gpsUnreliableStreak = 0;
-      if (_gpsUnreliable) {
-        _gpsUnreliable = false;
-        _gpsUnreliableAccuracy = null;
-        if (kDebugMode) {
+    if (kDebugMode) {
+      switch (event) {
+        case GpsReliabilityEvent.recovered:
           debugPrint('[MapScreen] position GPS fiable rétablie '
               '(± ${p.accuracy.toStringAsFixed(1)} m)');
-        }
+        case GpsReliabilityEvent.warn:
+          final accuracy = _gpsReliability.accuracyMeters;
+          debugPrint('[MapScreen] position GPS peu fiable — '
+              '${accuracy != null ? '± ${accuracy.toStringAsFixed(1)} m' : 'précision inconnue'}');
+        case GpsReliabilityEvent.reliable:
+        case GpsReliabilityEvent.pending:
+        case GpsReliabilityEvent.throttled:
+          break;
       }
-      return;
     }
-
-    _gpsUnreliableStreak++;
-    final accuracyKnown =
-        p.hasAccuracy && p.accuracy.isFinite && p.accuracy > 0;
-    _gpsUnreliableAccuracy = accuracyKnown ? p.accuracy : null;
-
-    final wasUnreliable = _gpsUnreliable;
-    if (!wasUnreliable && _gpsUnreliableStreak < _kGpsUnreliableConfirmFixes) {
-      return; // attend un 2e fix peu fiable avant de prévenir l'utilisateur
+    if (event == GpsReliabilityEvent.warn) {
+      unawaited(
+          _warnGpsUnreliable(accuracyMeters: _gpsReliability.accuracyMeters));
     }
-    _gpsUnreliable = true;
-
-    final now = DateTime.now();
-    final cooldownOk = _lastGpsUnreliableWarnAt == null ||
-        now.difference(_lastGpsUnreliableWarnAt!) >=
-            _kGpsUnreliableWarnCooldown;
-    if (wasUnreliable && !cooldownOk) return;
-
-    _lastGpsUnreliableWarnAt = now;
-    if (kDebugMode) {
-      debugPrint('[MapScreen] position GPS peu fiable — '
-          '${accuracyKnown ? '± ${p.accuracy.toStringAsFixed(1)} m' : 'précision inconnue'}');
-    }
-    unawaited(_warnGpsUnreliable(accuracyMeters: _gpsUnreliableAccuracy));
   }
 
   /// Libellé du bandeau « position GPS peu fiable » (précision réelle si
   /// connue, sinon « précision inconnue »).
-  String _gpsUnreliableBadge(AppStrings s) {
+  String _gpsUnreliableBadge(AppLocalizations s) {
     final accuracy = _gpsUnreliableAccuracy;
     if (accuracy == null) return s.mapGpsUnreliableBadgeUnknown;
-    return s.mapGpsUnreliableBadge.replaceFirst(
-      '{accuracy}',
-      accuracy.round().toString(),
-    );
+    return s.mapGpsUnreliableBadge(accuracy.round().toString());
   }
 
   /// Recalcule la cible de zoom automatique de navigation (à chaque fix GPS) :
@@ -1889,10 +1697,9 @@ class _MapScreenState extends State<MapScreen>
   /// erronés tant que la précision n'est pas rétablie.
   Future<void> _warnGpsUnreliable({double? accuracyMeters}) async {
     if (!mounted) return;
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final message = accuracyMeters != null
-        ? s.mapGpsUnreliableAccuracy
-            .replaceFirst('{accuracy}', accuracyMeters.round().toString())
+        ? s.mapGpsUnreliableAccuracy(accuracyMeters.round().toString())
         : s.mapGpsUnreliableUnknown;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -1948,9 +1755,7 @@ class _MapScreenState extends State<MapScreen>
     final route = _safeRoutePoints;
     if (!_isTracking || route == null || route.length < 2) {
       _passedRoutePoints = null;
-      _offRouteArmed = true;
-      _offRouteSince = null;
-      _offRouteConsecutiveFixes = 0;
+      _offRoute.rearm();
       _routeAlongAtFixMeters = null;
       _routeDistanceAtFixMeters = null;
       return;
@@ -1963,7 +1768,8 @@ class _MapScreenState extends State<MapScreen>
     if (_checkArrival(p)) return;
 
     final user = LatLng(p.latitude, p.longitude);
-    final split = _splitRouteAtUser(user, route);
+    final split = splitRouteAtUser(
+        user: user, route: route, cumulative: _routeCumulativeFor(route));
     _passedRoutePoints = split.passed;
     // Ancre de l'extrapolation le long du tracé (ticker de suivi) : la
     // progression et l'écart à la route sont issus du fix GPS brut.
@@ -1988,51 +1794,32 @@ class _MapScreenState extends State<MapScreen>
       maxAccuracyMeters: _kMaxAccuracyForOffRouteMeters,
     );
     if (offRoute == null) {
-      _offRouteSince = null;
-      _offRouteConsecutiveFixes = 0;
+      _offRoute.registerFix(offRoute: null);
       return;
     }
 
-    if (offRoute) {
-      // Debounce : l'écart doit persister sur plusieurs fixes GPS réels
-      // successifs (≥ kOffRouteMinConsecutiveFixes) et pendant au moins
-      // _kOffRouteConfirmDelay avant de solliciter l'utilisateur.
-      _offRouteConsecutiveFixes++;
-      final now = DateTime.now();
-      _offRouteSince ??= now;
-      final confirmed =
-          now.difference(_offRouteSince!) >= _kOffRouteConfirmDelay &&
-              _offRouteConsecutiveFixes >= kOffRouteMinConsecutiveFixes;
-      final cooldownOk = _lastOffRoutePromptAt == null ||
-          now.difference(_lastOffRoutePromptAt!) >= _kOffRoutePromptCooldown;
-      if (_offRouteArmed &&
-          confirmed &&
-          cooldownOk &&
-          !_offRoutePromptActive &&
-          !_routeRecalculating) {
-        _offRouteArmed = false;
-        _lastOffRoutePromptAt = now;
-        if (_vehicleMode) {
-          // En voiture : le recalcul est AUTOMATIQUE dès que la sortie de
-          // trajet est confirmée (aucune action demandée au conducteur) ;
-          // le nouvel itinéraire recommandé est appliqué directement.
-          if (kDebugMode) {
-            debugPrint('[Navigation] hors itinéraire (voiture) → '
-                'recalcul automatique');
-          }
-          unawaited(_recalculateRouteFromCurrentPosition(
-            autoSelectRecommended: true,
-          ));
-        } else {
-          unawaited(_promptOffRoute());
-        }
+    // Debounce (≥ 4 s et plusieurs fixes réels consécutifs), armement et
+    // anti-spam : la décision est prise par [OffRouteMonitor].
+    final offRouteConfirmed = _offRoute.registerFix(
+      offRoute: offRoute,
+      promptActive: _offRoutePromptActive,
+      recalculating: _routeRecalculating,
+    );
+    if (!offRouteConfirmed) return;
+
+    if (_vehicleMode) {
+      // En voiture : le recalcul est AUTOMATIQUE dès que la sortie de
+      // trajet est confirmée (aucune action demandée au conducteur) ;
+      // le nouvel itinéraire recommandé est appliqué directement.
+      if (kDebugMode) {
+        debugPrint('[Navigation] hors itinéraire (voiture) → '
+            'recalcul automatique');
       }
+      unawaited(_recalculateRouteFromCurrentPosition(
+        autoSelectRecommended: true,
+      ));
     } else {
-      // Retour sur l'itinéraire : on réarme la détection et on réinitialise
-      // le debounce.
-      _offRouteArmed = true;
-      _offRouteSince = null;
-      _offRouteConsecutiveFixes = 0;
+      unawaited(_promptOffRoute());
     }
   }
 
@@ -2048,26 +1835,19 @@ class _MapScreenState extends State<MapScreen>
             : null);
     if (dest == null) return false;
 
-    final pos = LatLng(p.latitude, p.longitude);
-    if (!isWithinArrivalRadius(
-      position: pos,
+    // Rayon d'arrivée (fix fiable), délai de grâce et « une seule
+    // félicitation par itinéraire » : la décision est prise par
+    // [ArrivalMonitor].
+    final outcome = _arrival.checkArrival(
+      position: LatLng(p.latitude, p.longitude),
       destination: dest,
-      gpsAccuracyMeters: p.accuracy,
+      accuracyMeters: p.accuracy,
       hasAccuracy: p.hasAccuracy,
-    )) {
-      return false;
-    }
-
-    // Délai de grâce : évite une félicitation immédiate quand la destination
-    // était déjà à portée au moment du calcul de l'itinéraire.
-    final startedAt = _routeStartedAt;
-    if (startedAt != null &&
-        DateTime.now().difference(startedAt) < _kArrivalGracePeriod) {
-      return false;
-    }
-
-    if (!_arrivalPromptShown && !_arrivalPromptActive) {
-      _arrivalPromptShown = true;
+      routeStartedAt: _routeStartedAt,
+      promptActive: _arrivalPromptActive,
+    );
+    if (outcome == ArrivalOutcome.notArrived) return false;
+    if (outcome == ArrivalOutcome.arrivedWithPrompt) {
       unawaited(_promptArrival());
     }
     return true;
@@ -2133,16 +1913,13 @@ class _MapScreenState extends State<MapScreen>
     _routeDestination = null;
     _routeDestinationLabel = '';
     _routeStartedAt = null;
-    _arrivalPromptShown = false;
+    _arrival.reset();
     _transitMonitor = null;
     _routeManeuvers = const [];
     _navigationTargetZoom = null;
     _activeRouteMode = null;
     _resetRouteFollowState();
-    _offRouteArmed = true;
-    _offRouteSince = null;
-    _offRouteConsecutiveFixes = 0;
-    _lastOffRoutePromptAt = null;
+    _offRoute.reset();
     _applyWakelock();
     _stopSmoothTickerIfIdle();
     if (kDebugMode) {
@@ -2215,17 +1992,19 @@ class _MapScreenState extends State<MapScreen>
         // Alerte forte : message visuel + vibration insistante + son.
         _vibrateTransit(3);
         _playTransitSound(3, enabled: audio);
-        _showTransitAlightDialog(leg);
+        showTransitAlightDialog(context, leg);
         break;
       case TransitAlightEvent.arrivalIn20s:
         _vibrateTransit(1);
         _playTransitSound(1, enabled: audio);
-        _showTransitSnack('Arrivée dans ~20 s — descendez à : $alightName');
+        showTransitSnack(
+            context, 'Arrivée dans ~20 s — descendez à : $alightName');
         break;
       case TransitAlightEvent.arrivalIn5s:
         _vibrateTransit(2);
         _playTransitSound(2, enabled: audio);
-        _showTransitSnack(
+        showTransitSnack(
+          context,
           'Descendez maintenant : $alightName',
           strong: true,
         );
@@ -2253,161 +2032,6 @@ class _MapScreenState extends State<MapScreen>
         SystemSound.play(SystemSoundType.alert);
       });
     }
-  }
-
-  /// Dialogue fort « Descendez à l'arrêt suivant » (avant-dernier arrêt).
-  void _showTransitAlightDialog(RouteTransitLeg leg) {
-    if (!mounted) return;
-    final alight = (leg.toName ?? '').trim();
-    final penultimate = leg.penultimateStop?.name.trim() ?? '';
-    final line = leg.lineName?.trim() ?? '';
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.directions_bus, color: Color(0xFFE65100), size: 28),
-            SizedBox(width: 10),
-            Expanded(child: Text('Descendez à l\'arrêt suivant')),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              alight.isEmpty ? 'Arrêt suivant' : alight,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              penultimate.isEmpty
-                  ? 'Vous êtes à l\'avant-dernier arrêt du trajet.'
-                  : 'Vous venez de passer : $penultimate.',
-            ),
-            if (line.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text('Ligne $line — préparez-vous à descendre.'),
-            ],
-          ],
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Message visuel (SnackBar) pour l'approche de l'arrivée de descente.
-  void _showTransitSnack(String message, {bool strong = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor:
-              strong ? StreetPhareTheme.danger : const Color(0xFFE65100),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 5),
-          content: Row(
-            children: [
-              Icon(
-                strong ? Icons.directions_bus : Icons.notifications_active,
-                color: Colors.white,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  message,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-  }
-
-  /// Projette [user] sur la polyline [route] et renvoie :
-  ///   - [passed] : sous-polyline déjà parcourue (départ → point projeté) ;
-  ///   - [distanceMeters] : distance de l'utilisateur au tracé ;
-  ///   - [alongMeters] : distance cumulée (m) du point projeté depuis le début
-  ///     du tracé (ancre de l'extrapolation le long de l'itinéraire).
-  ({List<LatLng> passed, double distanceMeters, double alongMeters})
-      _splitRouteAtUser(
-    LatLng user,
-    List<LatLng> route,
-  ) {
-    // Projection équirectangulaire locale (plan XY en mètres autour du point).
-    final refLat = user.latitude;
-    const mPerDegLat = 111132.0;
-    final mPerDegLng = 111320.0 * math.cos(refLat * math.pi / 180.0);
-    final px = user.longitude * mPerDegLng;
-    final py = user.latitude * mPerDegLat;
-
-    int bestSeg = 0;
-    double bestT = 0.0;
-    double bestDist = double.infinity;
-
-    for (var i = 0; i < route.length - 1; i++) {
-      final a = route[i];
-      final b = route[i + 1];
-      final ax = a.longitude * mPerDegLng;
-      final ay = a.latitude * mPerDegLat;
-      final bx = b.longitude * mPerDegLng;
-      final by = b.latitude * mPerDegLat;
-
-      final dx = bx - ax;
-      final dy = by - ay;
-      double t;
-      if (dx == 0.0 && dy == 0.0) {
-        t = 0.0;
-      } else {
-        t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))
-            .clamp(0.0, 1.0);
-      }
-      final cx = ax + t * dx;
-      final cy = ay + t * dy;
-      final d = math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
-      if (d < bestDist) {
-        bestDist = d;
-        bestSeg = i;
-        bestT = t;
-      }
-    }
-
-    // Point projeté (position utilisateur ramenée sur le tracé).
-    final a = route[bestSeg];
-    final b = route[bestSeg + 1];
-    final proj = LatLng(
-      a.latitude + (b.latitude - a.latitude) * bestT,
-      a.longitude + (b.longitude - a.longitude) * bestT,
-    );
-
-    // Sous-polyline « déjà parcourue » : départ → … → point projeté.
-    final passed = <LatLng>[route.first];
-    for (var i = 1; i <= bestSeg; i++) {
-      passed.add(route[i]);
-    }
-    passed.add(proj);
-
-    return (
-      passed: passed,
-      distanceMeters: bestDist,
-      alongMeters: _routeCumulativeFor(route)[bestSeg] +
-          const Distance().distance(a, proj),
-    );
   }
 
   /// Active/désactive le maintien d'écran allumé selon qu'une Route Safe est
@@ -2473,7 +2097,7 @@ class _MapScreenState extends State<MapScreen>
         AppPreferencesStore.instance.value.defaultTransportMode ??
         AppPreferencesStore.instance.value.lastTransportMode ??
         'pedestrian';
-    _offRouteArmed = true;
+    _offRoute.rearm();
     _routeRecalculating = true;
     try {
       await _computeAndShowRoute(
@@ -2522,13 +2146,13 @@ class _MapScreenState extends State<MapScreen>
     String? transportMode,
     bool autoSelectRecommended = false,
   }) async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final start = _userPosition != null
         ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
         : null;
 
     if (start == null) {
-      _showNoDestinationError();
+      showNoDestinationErrorSnack(context);
       return;
     }
 
@@ -2562,7 +2186,7 @@ class _MapScreenState extends State<MapScreen>
     }
 
     // Détermine le profil de routage selon le mode choisi.
-    final routingProfile = _transportModeToRoutingProfile(chosenMode);
+    final routingProfile = transportModeToRoutingProfile(chosenMode);
 
     // ── Log diagnostic horodaté ────────────────────────────────────────
     final now = DateTime.now();
@@ -2578,10 +2202,12 @@ class _MapScreenState extends State<MapScreen>
         ' Profil: $profileLabel');
     // ────────────────────────────────────────────────────────────────────
 
-    _showRouteSafeProgress(
+    if (!mounted) return;
+    showRouteSafeProgressSnack(
+      context,
       isFailover
-          ? s.mapRouteSafeFailover.replaceFirst('{label}', destinationLabel)
-          : s.mapRouteSafeCalculating.replaceFirst('{label}', destinationLabel),
+          ? s.mapRouteSafeFailover(destinationLabel)
+          : s.mapRouteSafeCalculating(destinationLabel),
       isFailover: isFailover,
     );
 
@@ -2648,12 +2274,9 @@ class _MapScreenState extends State<MapScreen>
       // Nouvelle navigation : réinitialise les garde-fous d'arrivée et
       // d'écart « hors itinéraire » (délai de grâce avant l'arrivée).
       _routeStartedAt = DateTime.now();
-      _arrivalPromptShown = false;
+      _arrival.reset();
       _arrivalPromptActive = false;
-      _offRouteArmed = true;
-      _offRouteSince = null;
-      _offRouteConsecutiveFixes = 0;
-      _lastOffRoutePromptAt = null;
+      _offRoute.reset();
       _activeRouteMode = chosenMode;
       _routeManeuvers = navigationManeuvers(
         route: route.points,
@@ -2678,9 +2301,10 @@ class _MapScreenState extends State<MapScreen>
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    s.routeRecalculated
-                        .replaceFirst('{distance}', route.distanceLabel)
-                        .replaceFirst('{duration}', route.durationLabel),
+                    s.routeRecalculated(
+                      route.distanceLabel,
+                      route.durationLabel,
+                    ),
                     style: TextStyle(color: StreetPhareTheme.textPrimary),
                   ),
                 ),
@@ -2706,22 +2330,13 @@ class _MapScreenState extends State<MapScreen>
     if (mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
     }
-    _showNoDestinationError(message: s.routeNotFound);
+    showNoDestinationErrorSnack(context, message: s.routeNotFound);
   }
-
-  /// Convertit le mode de transport (String) en profil de routage.
-  ///
-  /// Délègue au type canonique [TransportMode] (3 modes : piéton / voiture /
-  /// transports en commun). Les transports en commun sont calculés par
-  /// OpenTripPlanner ; si OTP est indisponible, le RoutingEngine retombe sur
-  /// un tracé piéton de rabattement, jamais sur un profil voiture.
-  RoutingProfile _transportModeToRoutingProfile(String mode) =>
-      TransportMode.fromWire(mode).toRoutingProfile();
 
   /// Affiche un popup bloquant demandant le mode de transport.
   /// Retourne le mode choisi sous forme de String ('pedestrian', 'car', 'transit').
   Future<String?> _showTransportModePopup({String? currentMode}) async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     return showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -2754,19 +2369,19 @@ class _MapScreenState extends State<MapScreen>
               ),
             ),
             const SizedBox(height: 16),
-            _TransportOption(
+            MapTransportOption(
               icon: Icons.directions_walk,
               label: s.transportModePedestrian,
               onTap: () => Navigator.of(ctx).pop('pedestrian'),
             ),
             const SizedBox(height: 8),
-            _TransportOption(
+            MapTransportOption(
               icon: Icons.directions_car,
               label: s.transportModeCar,
               onTap: () => Navigator.of(ctx).pop('car'),
             ),
             const SizedBox(height: 8),
-            _TransportOption(
+            MapTransportOption(
               icon: Icons.directions_bus,
               label: s.transportModeTransit,
               onTap: () => Navigator.of(ctx).pop('transit'),
@@ -2870,75 +2485,8 @@ class _MapScreenState extends State<MapScreen>
     HapticFeedback.vibrate();
 
     if (mounted) {
-      _showRoadViolationWarning(segments);
+      showRoadViolationWarningDialog(context, segments);
     }
-  }
-
-  /// Popup d'avertissement « entorse au code de la route ».
-  void _showRoadViolationWarning(List<RestrictedSegment> segments) {
-    final reasons = segments.map((s) => s.reason).toSet().join(', ');
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: StreetPhareTheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.warning_amber, color: Color(0xFFFF6F00), size: 26),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Entorse au code de la route',
-                style: TextStyle(
-                  color: StreetPhareTheme.textPrimary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          'L\'itinéraire calculé franchit ${segments.length} portion(s) '
-          'restreinte(s) : $reasons.\n\n'
-          'Ces portions sont surlignées en rouge sur la carte.',
-          style: TextStyle(
-            color: StreetPhareTheme.textSecondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(
-              'Compris',
-              style: TextStyle(color: StreetPhareTheme.primary),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Affiche un message quand la limite serveur de chargement des tuiles est
-  /// atteinte pour cet utilisateur (429 TILE_RATE_LIMITED).
-  void _onTileRateLimited(Duration? waitFor) {
-    if (!mounted) return;
-    final String message = waitFor != null
-        ? 'Limite de chargement de carte atteinte. Patientez environ '
-            '${waitFor.inMinutes} minute(s) avant de charger de nouvelles '
-            'zones de la carte.'
-        : 'Limite de chargement de carte atteinte. Patientez quelques '
-            'minutes avant de charger de nouvelles zones de la carte.';
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          duration: const Duration(seconds: 8),
-        ),
-      );
   }
 
   /// Calcule et trace une « route safe » vers un point (icône d'événement),
@@ -2960,9 +2508,9 @@ class _MapScreenState extends State<MapScreen>
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => _DestinationSelectorSheet(
+      builder: (_) => MapDestinationSelectorSheet(
         events: EventManager.instance.value,
-        strings: AppLocale.instance.strings,
+        strings: lookupAppLocalizations(AppLocale.instance.value.locale),
       ),
     );
 
@@ -3055,7 +2603,8 @@ class _MapScreenState extends State<MapScreen>
     // réellement la zone en vue.
     final userPos = _userPosition;
     if (userPos == null) {
-      _showReportSnackBar(
+      showReportSnackBar(
+        context,
         'Position GPS indisponible. Activez la localisation et réessayez.',
         icon: Icons.location_off,
         backgroundColor: StreetPhareTheme.danger,
@@ -3067,7 +2616,8 @@ class _MapScreenState extends State<MapScreen>
       point,
     );
     if (distance > kMaxReportDistanceMeters) {
-      _showReportSnackBar(
+      showReportSnackBar(
+        context,
         'Signalement trop éloigné (${distance.round()} m). '
         'Placez l\'icône à moins de '
         '${kMaxReportDistanceMeters.round()} m de votre position.',
@@ -3089,25 +2639,34 @@ class _MapScreenState extends State<MapScreen>
         longitude: point.longitude,
         description: type.label,
       );
-      _showReportSnackBar(
-        '✅ Signalement "${type.label}" enregistré.\n'
-        'Visible des autres pairs dès 3 confirmations.',
-        icon: type.icon,
-        backgroundColor: type.color,
-      );
+      if (mounted) {
+        showReportSnackBar(
+          context,
+          '✅ Signalement "${type.label}" enregistré.\n'
+          'Visible des autres pairs dès 3 confirmations.',
+          icon: type.icon,
+          backgroundColor: type.color,
+        );
+      }
     } on SocketException {
-      _showReportSnackBar(
-        '📡 Signalement "${type.label}" enregistré localement.\n'
-        'En attente d\'envoi — sera diffusé dès qu\'un pair est à portée.',
-        icon: Icons.cloud_off,
-        backgroundColor: StreetPhareTheme.primary,
-      );
+      if (mounted) {
+        showReportSnackBar(
+          context,
+          '📡 Signalement "${type.label}" enregistré localement.\n'
+          'En attente d\'envoi — sera diffusé dès qu\'un pair est à portée.',
+          icon: Icons.cloud_off,
+          backgroundColor: StreetPhareTheme.primary,
+        );
+      }
     } catch (e) {
-      _showReportSnackBar(
-        'Erreur lors de l\'enregistrement : $e',
-        icon: Icons.error_outline,
-        backgroundColor: StreetPhareTheme.danger,
-      );
+      if (mounted) {
+        showReportSnackBar(
+          context,
+          'Erreur lors de l\'enregistrement : $e',
+          icon: Icons.error_outline,
+          backgroundColor: StreetPhareTheme.danger,
+        );
+      }
     }
 
     if (mounted) {
@@ -3116,32 +2675,6 @@ class _MapScreenState extends State<MapScreen>
         _placementPoint = null;
       });
     }
-  }
-
-  void _showReportSnackBar(
-    String message, {
-    required IconData icon,
-    required Color backgroundColor,
-  }) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: backgroundColor,
-        content: Row(
-          children: [
-            Icon(icon, color: Colors.white),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(color: Colors.white),
-              ),
-            ),
-          ],
-        ),
-        duration: const Duration(seconds: 4),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
   }
 
   /// Callback déclenché dès la création locale du signalement.
@@ -3178,7 +2711,7 @@ class _MapScreenState extends State<MapScreen>
   // --------------------------------------------------------------------------
 
   void _showAboutDialog(BuildContext context) {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final onSurface = Theme.of(context).colorScheme.onSurface;
     showDialog<void>(
       context: context,
@@ -3205,15 +2738,15 @@ class _MapScreenState extends State<MapScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              _AboutRow(
+              MapAboutRow(
                   label: s.aboutVersion, value: _buildVersionLabel(), ctx: ctx),
               const SizedBox(height: 6),
-              _AboutRow(
+              MapAboutRow(
                   label: s.aboutPlatform, value: 'Flutter / Dart', ctx: ctx),
               const SizedBox(height: 6),
-              _AboutRow(label: s.aboutLicense, value: 'GNU GPL v3', ctx: ctx),
+              MapAboutRow(label: s.aboutLicense, value: 'GNU GPL v3', ctx: ctx),
               const SizedBox(height: 6),
-              _AboutRow(
+              MapAboutRow(
                   label: s.aboutEncryption,
                   value: 'Hive local + Ed25519',
                   ctx: ctx),
@@ -3253,7 +2786,7 @@ class _MapScreenState extends State<MapScreen>
 
   void _onCollectivePanicAlert(CollectivePanicEvent event) {
     if (!mounted) return;
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3278,8 +2811,7 @@ class _MapScreenState extends State<MapScreen>
           ],
         ),
         content: Text(
-          s.mapCollectivePanicMessage
-              .replaceFirst('{count}', '${event.peerCount}'),
+          s.mapCollectivePanicMessage(event.peerCount),
           style: TextStyle(
             color: StreetPhareTheme.textSecondary,
             fontSize: 14,
@@ -3323,7 +2855,7 @@ class _MapScreenState extends State<MapScreen>
   // --------------------------------------------------------------------------
 
   Future<void> _triggerPanic() async {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final contacts = PanicContactStore.instance.value;
     if (contacts.isEmpty) {
       final go = await showDialog<bool>(
@@ -3393,13 +2925,10 @@ class _MapScreenState extends State<MapScreen>
           ],
         ),
         content: Text(
-          s.mapPanicModeMessage
-              .replaceFirst('{count}', '${contacts.length}')
-              .replaceFirst(
-                  '{list}',
-                  contacts
-                      .map((c) => '• ${c.name} (${c.phoneNumber})')
-                      .join('\n')),
+          s.mapPanicModeMessage(
+            contacts.length,
+            contacts.map((c) => '• ${c.name} (${c.phoneNumber})').join('\n'),
+          ),
           style: TextStyle(color: StreetPhareTheme.textSecondary),
         ),
         actions: [
@@ -3471,7 +3000,7 @@ class _MapScreenState extends State<MapScreen>
             ],
           ),
           content: Text(
-            s.mapPanicSmsPreparedMessage.replaceFirst('{message}', message),
+            s.mapPanicSmsPreparedMessage(message),
             style: TextStyle(color: StreetPhareTheme.textSecondary),
           ),
           actions: [
@@ -3504,8 +3033,7 @@ class _MapScreenState extends State<MapScreen>
           ],
         ),
         content: Text(
-          s.mapPanicAlertReadyMessage
-              .replaceFirst('{count}', '${contacts.length}'),
+          s.mapPanicAlertReadyMessage(contacts.length),
           style: TextStyle(color: StreetPhareTheme.textSecondary),
         ),
         actions: [
@@ -3540,105 +3068,19 @@ class _MapScreenState extends State<MapScreen>
   }
 
   String _buildPanicMessage(Position? p) {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final stamp = DateTime.now().toUtc().toIso8601String();
     final coords = p == null
         ? s.mapPanicNoGps
         : 'https://maps.google.com/?q=${p.latitude},${p.longitude} '
             '(${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)})';
 
-    return s.mapPanicMessageBody
-        .replaceFirst('{stamp}', stamp)
-        .replaceFirst('{coords}', coords);
+    return s.mapPanicMessageBody(stamp, coords);
   }
 
   // --------------------------------------------------------------------------
   // Marqueurs d'alertes réseau (signalements validés / simulés)
   // --------------------------------------------------------------------------
-
-  /// Couleur du marqueur selon le type d'alerte.
-  Color _alertColor(AlertType type) {
-    switch (type) {
-      case AlertType.barrage:
-        return Colors.red;
-      case AlertType.casseurs:
-        return Colors.amber;
-      case AlertType.danger:
-        return Colors.purple;
-      case AlertType.policiers:
-        return Colors.blue;
-      case AlertType.autopompes:
-        return Colors.orange;
-      case AlertType.gazLacrymogenes:
-        return Colors.lime;
-      case AlertType.filtre:
-        return Colors.teal;
-      case AlertType.panic:
-        return Colors.deepOrange;
-      case AlertType.dangerCollectif:
-        return Colors.redAccent;
-      case AlertType.density:
-        return Colors.cyanAccent;
-      case AlertType.autre:
-        return Colors.grey;
-    }
-  }
-
-  /// Icône du marqueur selon le type d'alerte.
-  IconData _alertIcon(AlertType type) {
-    switch (type) {
-      case AlertType.barrage:
-        return Icons.block;
-      case AlertType.casseurs:
-        return Icons.groups;
-      case AlertType.danger:
-        return Icons.warning_amber;
-      case AlertType.policiers:
-        return Icons.local_police;
-      case AlertType.autopompes:
-        return Icons.local_fire_department;
-      case AlertType.gazLacrymogenes:
-        return Icons.air;
-      case AlertType.filtre:
-        return Icons.filter_alt;
-      case AlertType.panic:
-        return Icons.add_alert;
-      case AlertType.dangerCollectif:
-        return Icons.campaign;
-      case AlertType.density:
-        return Icons.people;
-      case AlertType.autre:
-        return Icons.add_alert;
-    }
-  }
-
-  /// Libellé lisible du type d'alerte (tooltip).
-  String _alertLabel(AlertType type) {
-    switch (type) {
-      case AlertType.barrage:
-        return 'Barrage';
-      case AlertType.casseurs:
-        return 'Casseurs';
-      case AlertType.danger:
-        return 'Danger';
-      case AlertType.policiers:
-        return 'Police';
-      case AlertType.autopompes:
-        return 'Autopompes';
-      case AlertType.gazLacrymogenes:
-        return 'Gaz lacrymogènes';
-      case AlertType.filtre:
-        return 'Filtre';
-      case AlertType.panic:
-        return 'Panic';
-      case AlertType.dangerCollectif:
-        return 'Panic collectif';
-      case AlertType.density:
-        return 'Densité';
-      case AlertType.autre:
-        return 'Autre danger';
-    }
-  }
 
   /// Construit les marqueurs des alertes réseau visibles.
   /// Un point n'apparaît que s'il est `active` (validé par consensus),
@@ -3652,7 +3094,8 @@ class _MapScreenState extends State<MapScreen>
     final highlightId = _validationHighlightAlert?.id ?? '-';
     final key = '${identityHashCode(_remoteAlerts)}|$isMars|'
         '${now.millisecondsSinceEpoch ~/ 1000}|$highlightId';
-    if (key == _alertMarkersKey) return _cachedAlertMarkers;
+    final cached = _alertMarkersMemo.lookup(key);
+    if (cached != null) return cached;
 
     final markers = <Marker>[];
     for (final alert in _remoteAlerts) {
@@ -3663,11 +3106,11 @@ class _MapScreenState extends State<MapScreen>
       // la prochaine purge, ou réinjecté par le backlog serveur.
       if (!AlertTtlPolicy.isAlertAlive(alert, now: now)) continue;
       if (AlertTtlPolicy.isPendingExpired(alert, now: now)) continue;
-      final color = _alertColor(alert.type);
-      final icon = _alertIcon(alert.type);
-      final label = _alertLabel(alert.type);
+      final color = alertMarkerColor(alert.type);
+      final icon = alertMarkerIcon(alert.type);
+      final label = alertMarkerLabel(alert.type);
       // Icône personnalisée « Mars Attacks » (SVG) si le skin est actif.
-      final marsAsset = isMars ? _marsMarkerAsset(alert.type) : null;
+      final marsAsset = isMars ? marsMarkerAsset(alert.type) : null;
       final tooltip = alert.description.isNotEmpty
           ? '$label — ${alert.description}'
           : label;
@@ -3708,8 +3151,7 @@ class _MapScreenState extends State<MapScreen>
         ),
       ));
     }
-    _alertMarkersKey = key;
-    _cachedAlertMarkers = markers;
+    _alertMarkersMemo.store(key, markers);
     return markers;
   }
 
@@ -3719,8 +3161,7 @@ class _MapScreenState extends State<MapScreen>
   List<Marker> _buildTrustFriendMarkers() {
     final positions = TrustGroupService.instance.positions.value;
     if (positions.isEmpty) {
-      _trustMarkersKey = null;
-      _cachedTrustMarkers = const [];
+      _trustMarkersMemo.invalidate();
       return const <Marker>[];
     }
 
@@ -3749,7 +3190,8 @@ class _MapScreenState extends State<MapScreen>
         ..write(',');
     }
     final key = sb.toString();
-    if (key == _trustMarkersKey) return _cachedTrustMarkers;
+    final cached = _trustMarkersMemo.lookup(key);
+    if (cached != null) return cached;
 
     final markers = <Marker>[];
     final aliasByFid = <String, String>{};
@@ -3793,8 +3235,7 @@ class _MapScreenState extends State<MapScreen>
         ),
       ));
     }
-    _trustMarkersKey = key;
-    _cachedTrustMarkers = markers;
+    _trustMarkersMemo.store(key, markers);
     return markers;
   }
 
@@ -3834,7 +3275,8 @@ class _MapScreenState extends State<MapScreen>
         ..write(activeMission.injuredLongitude);
     }
     final key = sb.toString();
-    if (key == _medicMarkersKey) return _cachedMedicMarkers;
+    final cached = _medicMarkersMemo.lookup(key);
+    if (cached != null) return cached;
 
     final markers = <Marker>[];
     for (final sm in service.activeStreetmedics.value) {
@@ -3875,28 +3317,8 @@ class _MapScreenState extends State<MapScreen>
         ),
       ));
     }
-    _medicMarkersKey = key;
-    _cachedMedicMarkers = markers;
+    _medicMarkersMemo.store(key, markers);
     return markers;
-  }
-
-  /// Asset SVG « Mars Attacks » pour un type d'alerte donné.
-  ///
-  /// Retourne `null` si le type conserve son icône Material standard.
-  /// Les marqueurs restent en espace écran (taille fixe 40×40) : ils ne
-  /// sont pas redimensionnés par le zoom, ce qui garantit leur lisibilité
-  /// à tous les niveaux (comportement standard FlutterMap pour les points).
-  String? _marsMarkerAsset(AlertType type) {
-    switch (type) {
-      case AlertType.policiers:
-        return 'assets/mars/alien_head.svg'; // Police → tête d'alien
-      case AlertType.barrage:
-        return 'assets/mars/cow.svg'; // Barrage → vache
-      case AlertType.autopompes:
-        return 'assets/mars/spaceship.svg'; // Autopompes → vaisseau
-      default:
-        return null;
-    }
   }
 
   // --------------------------------------------------------------------------
@@ -3908,13 +3330,11 @@ class _MapScreenState extends State<MapScreen>
   List<Polyline> _cachedEventPolylines = const [];
   List<Marker> _cachedEventMarkers = const [];
 
-  /// Caches des marqueurs mémoïsés (alertes / amis / street-medics).
-  String? _alertMarkersKey;
-  List<Marker> _cachedAlertMarkers = const [];
-  String? _trustMarkersKey;
-  List<Marker> _cachedTrustMarkers = const [];
-  String? _medicMarkersKey;
-  List<Marker> _cachedMedicMarkers = const [];
+  /// Caches des marqueurs mémoïsés (alertes / amis / street-medics) : la clé
+  /// de chaque builder capture tout ce dont dépend la liste.
+  final MemoizedValue<List<Marker>> _alertMarkersMemo = MemoizedValue();
+  final MemoizedValue<List<Marker>> _trustMarkersMemo = MemoizedValue();
+  final MemoizedValue<List<Marker>> _medicMarkersMemo = MemoizedValue();
 
   /// Tick temporel des événements (1 Hz) : la carte n'est reconstruite que si
   /// une donnée temporelle affichée change réellement (tracé devenu visible,
@@ -3923,9 +3343,13 @@ class _MapScreenState extends State<MapScreen>
     if (!mounted) return;
     final events = EventManager.instance.value;
     if (events.isEmpty) return;
-    final signature = _computeEventGeometrySignature(
-      events,
-      DateTime.now().toUtc(),
+    final signature = computeEventGeometrySignature(
+      localeCode: AppLocale.instance.value.code,
+      events: events,
+      now: DateTime.now().toUtc(),
+      userLatLng: _userPosition != null
+          ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
+          : null,
     );
     if (signature == _eventGeometrySignature) return;
     // Mémorisé pour ne pas empiler plusieurs setState avant le prochain build
@@ -3936,43 +3360,11 @@ class _MapScreenState extends State<MapScreen>
     });
   }
 
-  /// Signature peu coûteuse des couches événements : langue + code + instance
-  /// + visibilité du tracé + étape active (qui dépend de l'heure ET de la
-  /// position GPS de l'utilisateur).
-  String _computeEventGeometrySignature(
-    List<EventModel> events,
-    DateTime now, [
-    LatLng? userLatLng,
-  ]) {
-    final LatLng? userPos = userLatLng ??
-        (_userPosition != null
-            ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
-            : null);
-    final sb = StringBuffer()
-      ..write(AppLocale.instance.value.code)
-      ..write('#');
-    for (final e in events) {
-      final visible = e.isRouteVisible(now);
-      sb
-        ..write(e.code)
-        ..write('|')
-        ..write(identityHashCode(e))
-        ..write('|')
-        ..write(visible ? '1' : '0')
-        ..write('|')
-        ..write(visible && e.waypoints.isNotEmpty
-            ? e.activeStepIndex(now: now, userPos: userPos)
-            : -1)
-        ..write(';');
-    }
-    return sb.toString();
-  }
-
   /// Couches complètes de la carte : géométrie des événements (mémoïsée) +
   /// marqueurs utilisateur / signalement local / alertes / street-medics /
   /// amis de confiance (chacun mémoïsé par sa propre clé).
-  _EventLayers _buildEventLayers(List<EventModel> events) {
-    final s = AppLocale.instance.strings;
+  MapEventLayers _buildEventLayers(List<EventModel> events) {
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     final now = DateTime.now().toUtc();
     final userLatLng = _userPosition != null
         ? LatLng(_userPosition!.latitude, _userPosition!.longitude)
@@ -3981,7 +3373,12 @@ class _MapScreenState extends State<MapScreen>
     // 1) Géométrie des événements (tracés + marqueurs) : partie coûteuse
     //    (décodage GeoJSON des tracés, recherche des segments, marqueurs
     //    détaillés) → mémoïsée tant que sa signature ne change pas.
-    final signature = _computeEventGeometrySignature(events, now, userLatLng);
+    final signature = computeEventGeometrySignature(
+      localeCode: AppLocale.instance.value.code,
+      events: events,
+      now: now,
+      userLatLng: userLatLng,
+    );
     if (signature != _eventGeometrySignature) {
       final built = _buildEventGeometryLayers(events, now, userLatLng, s);
       _cachedEventPolylines = built.polylines;
@@ -3998,7 +3395,7 @@ class _MapScreenState extends State<MapScreen>
         rotate: true,
         width: 44,
         height: 44,
-        child: const _UserPointMarker(),
+        child: const MapUserPointMarker(),
       ));
     }
 
@@ -4011,24 +3408,24 @@ class _MapScreenState extends State<MapScreen>
     markers.addAll(_buildStreetMedicMarkers());
     markers.addAll(_buildTrustFriendMarkers());
 
-    return _EventLayers(polylines: polylines, markers: markers);
+    return MapEventLayers(polylines: polylines, markers: markers);
   }
 
   /// Construit la géométrie propre aux événements (tracés, étapes, POI,
   /// sorties, zones). Appelée uniquement quand la signature change
   /// (cf. [_buildEventLayers]).
-  _EventLayers _buildEventGeometryLayers(
+  MapEventLayers _buildEventGeometryLayers(
     List<EventModel> events,
     DateTime now,
     LatLng? userLatLng,
-    AppStrings s,
+    AppLocalizations s,
   ) {
     final polylines = <Polyline>[];
     final markers = <Marker>[];
 
     for (int i = 0; i < events.length; i++) {
       final event = events[i];
-      final color = _kEventColors[i % _kEventColors.length];
+      final color = kMapEventColors[i % kMapEventColors.length];
 
       if (!event.isRouteVisible(now)) continue;
 
@@ -4073,7 +3470,7 @@ class _MapScreenState extends State<MapScreen>
               currentWp.position,
               'Événement : ${currentWp.label}',
             ),
-            child: _WaypointMarker(
+            child: MapWaypointMarker(
               label: currentWp.label,
               timeStr: currentWp.formattedTime,
               color: color,
@@ -4094,7 +3491,7 @@ class _MapScreenState extends State<MapScreen>
                 nextWp.position,
                 'Événement : ${nextWp.label}',
               ),
-              child: _WaypointMarker(
+              child: MapWaypointMarker(
                 label: nextWp.label,
                 timeStr: nextWp.formattedTime,
                 color: color.withValues(alpha: 0.65),
@@ -4180,7 +3577,7 @@ class _MapScreenState extends State<MapScreen>
       }
     }
 
-    return _EventLayers(polylines: polylines, markers: markers);
+    return MapEventLayers(polylines: polylines, markers: markers);
   }
 
   // --------------------------------------------------------------------------
@@ -4192,7 +3589,7 @@ class _MapScreenState extends State<MapScreen>
     return ValueListenableBuilder<AppLanguage>(
         valueListenable: AppLocale.instance,
         builder: (context, _, child) {
-          final s = AppLocale.instance.strings;
+          final s = lookupAppLocalizations(AppLocale.instance.value.locale);
           return ValueListenableBuilder<AppThemeMode>(
               valueListenable: ThemeController.instance,
               builder: (context, themeMode, _) {
@@ -4218,649 +3615,24 @@ class _MapScreenState extends State<MapScreen>
                         bottom: true,
                         child: Stack(
                           children: [
-                            // ── Carte ──────────────────────────────────────────────
-                            // RepaintBoundary : isole les repeints de la carte
-                            // (tuiles, tracés, marqueurs — caméra animée à
-                            // ~60 fps en navigation) des overlays (FABs,
-                            // badges, barre supérieure) et inversement.
-                            RepaintBoundary(
-                              child: FlutterMap(
-                                mapController: _mapController,
-                                options: MapOptions(
-                                  initialCenter: _defaultCenter,
-                                  initialZoom: _defaultZoom,
-                                  minZoom: 3,
-                                  // 20 pour pouvoir séparer deux
-                                  // signalements très proches lors d'une
-                                  // demande de confirmation (sur-zoom des
-                                  // tuiles au-delà de 19, `maxNativeZoom`).
-                                  maxZoom: 20,
-                                  interactionOptions: InteractionOptions(
-                                    flags: _draggingPlacement
-                                        ? InteractiveFlag.none
-                                        : InteractiveFlag.all,
-                                  ),
-                                  onLongPress: _onMapLongPress,
-                                  onPositionChanged: (camera, hasGesture) {
-                                    // Désactive le suivi auto ET l'orientation
-                                    // dès que l'utilisateur déplace la carte
-                                    // à la main.
-                                    if (hasGesture &&
-                                        (_followUser || _followHeading)) {
-                                      setState(() {
-                                        _followUser = false;
-                                        _followHeading = false;
-                                      });
-                                      _stopSmoothTickerIfIdle();
-                                    }
-                                  },
-                                  onMapReady: () {
-                                    if (!mounted) return;
-                                    setState(() => _mapReady = true);
-                                    // Demande de centrage en attente (ex : app
-                                    // lancée par le tap d'une notification de
-                                    // signalement) : appliquée dès que la carte
-                                    // est prête.
-                                    final pending = _pendingMapFocus;
-                                    if (pending != null) {
-                                      _pendingMapFocus = null;
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                        if (mounted) _moveMapTo(pending);
-                                      });
-                                    }
-                                  },
-                                ),
-                                children: [
-                                  TileLayer(
-                                    key: ValueKey('tiles_$isDark'),
-                                    urlTemplate: tileUrl,
-                                    fallbackUrl: kStreetPhareOsmTileUrlTemplate,
-                                    userAgentPackageName: 'com.streetphare.app',
-                                    tileProvider: _tileProvider,
-                                    maxNativeZoom: 19,
-                                    errorTileCallback:
-                                        (tile, error, stackTrace) {
-                                      if (kDebugMode) {
-                                        debugPrint(
-                                            '[MapScreen] tuile en échec: $error');
-                                      }
-                                    },
-                                    tileBuilder:
-                                        isDark ? darkModeTileBuilder : null,
-                                    tileDisplay: const TileDisplay.fadeIn(
-                                      duration: Duration(milliseconds: 350),
-                                    ),
-                                  ),
-                                  // ── Zone de signalement autorisée ─────────────
-                                  // Pendant le placement d'un signalement, un
-                                  // cercle discret autour de l'utilisateur
-                                  // matérialise la distance maximale autorisée
-                                  // (50 m). Déclaré avant les routes et les
-                                  // marqueurs pour ne jamais les masquer.
-                                  if (_pendingReportType != null &&
-                                      _placementPoint != null &&
-                                      _userPosition != null)
-                                    CircleLayer(
-                                        circles: _buildReportZoneCircles()),
-                                  // ── Halo du signalement à confirmer ──────
-                                  // Demandes de confirmation : le point à
-                                  // confirmer est entouré d'un halo (cercle
-                                  // au sol) sous le marqueur agrandi, pour ne
-                                  // pas le confondre avec un signalement
-                                  // voisin. Déclaré avant les marqueurs pour
-                                  // ne pas masquer les icônes.
-                                  if (_validationHighlightAlert != null)
-                                    CircleLayer(
-                                        circles:
-                                            _buildValidationHighlightCircles()),
-                                  // ── ORDRE DES COUCHES IMPORTANT ─────────────
-                                  // La « Route Safe » doit TOUJOURS être déclarée
-                                  // APRÈS les polylignes d'événements pour être
-                                  // rendue au-dessus de celles-ci.
-                                  if (layers.polylines.isNotEmpty)
-                                    PolylineLayer(polylines: layers.polylines),
-                                  if (_safeRoutePoints != null &&
-                                      _safeRoutePoints!.length >= 2)
-                                    SafeRouteLayer(
-                                        routePoints: _safeRoutePoints!,
-                                        passedPoints: _passedRoutePoints),
-                                  if (_restrictedSegments.isNotEmpty)
-                                    RestrictedSegmentLayer(
-                                        segments: _restrictedSegments),
-                                  // Marqueur utilisateur : position lissée /
-                                  // extrapolée mise à jour par le ticker via
-                                  // ValueNotifier. Ce ValueListenableBuilder ne
-                                  // reconstruit QUE ce petit MarkerLayer (et non
-                                  // toute la liste des marqueurs) à chaque frame
-                                  // du suivi (~60 fps en navigation).
-                                  if (_userPosition != null)
-                                    ValueListenableBuilder<LatLng?>(
-                                      valueListenable: _displayPositionNotifier,
-                                      builder: (context, displayPos, _) =>
-                                          MarkerLayer(
-                                        markers: [_buildUserMarker(displayPos)],
-                                      ),
-                                    ),
-                                  // Autres marqueurs : listes mémoïsées,
-                                  // reconstruites au rythme des setState de
-                                  // l'écran (pas à chaque frame du ticker).
-                                  if (layers.markers.isNotEmpty ||
-                                      (_pendingReportType != null &&
-                                          _placementPoint != null))
-                                    MarkerLayer(
-                                      markers: [
-                                        ...layers.markers,
-                                        if (_pendingReportType != null &&
-                                            _placementPoint != null)
-                                          _buildPlacementMarker()!,
-                                      ],
-                                    ),
-                                  if (_locating)
-                                    Align(
-                                      alignment: Alignment.bottomLeft,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                            left: 12, bottom: 24),
-                                        child: SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            valueColor:
-                                                AlwaysStoppedAnimation<Color>(
-                                                    StreetPhareTheme.primary),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  if (_positionError != null)
-                                    Align(
-                                      alignment: Alignment.bottomLeft,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                            left: 12, bottom: 24),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
-                                          decoration: BoxDecoration(
-                                            color: StreetPhareTheme.surface
-                                                .withValues(alpha: 0.85),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.gps_off,
-                                                  size: 12,
-                                                  color: StreetPhareTheme
-                                                      .textSecondary),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                _positionError!,
-                                                style: TextStyle(
-                                                    color: StreetPhareTheme
-                                                        .textSecondary,
-                                                    fontSize: 10),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  // ── Position GPS peu fiable : risque d'erreur ──
-                                  // Placé SOUS les boutons street-medic / PANIC
-                                  // (overlay en bas à gauche, bottom: 32) et À
-                                  // DROITE du bouton d'information OpenStreetMap
-                                  // (disque de 28 px + marge 8 px → x ∈ [8, 36]).
-                                  if (_gpsUnreliable && _positionError == null)
-                                    Align(
-                                      alignment: Alignment.bottomLeft,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                            left: 44, bottom: 6),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFFF6F00)
-                                                .withValues(alpha: 0.92),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(Icons.gps_not_fixed,
-                                                  size: 12,
-                                                  color: Colors.white),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                _gpsUnreliableBadge(s),
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ExpandableAttributionLayer(
-                                    alignment: Alignment.bottomLeft,
-                                    initialExpansionDuration: Duration.zero,
-                                    expandedBuilder: (context) => const Text(
-                                        '© OpenStreetMap contributors'),
-                                  ),
-                                ],
-                              ),
-                            ),
+                            _buildMapView(
+                                s: s,
+                                isDark: isDark,
+                                tileUrl: tileUrl,
+                                layers: layers),
 
-                            // ── Écran de chargement carte ───────────────────────────
-                            if (!_mapReady)
-                              Container(
-                                color: Colors.black.withValues(alpha: 0.6),
-                                child: Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      CircularProgressIndicator(
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                                StreetPhareTheme.primary),
-                                      ),
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        s.mapLoadingTiles,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                            if (!_mapReady) _buildMapLoadingOverlay(s: s),
 
-                            // ── Barre supérieure ────────────────────────────────────
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: SafeArea(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 14, vertical: 8),
-                                        decoration: BoxDecoration(
-                                          color: StreetPhareTheme.surface
-                                              .withValues(alpha: 0.85),
-                                          borderRadius:
-                                              BorderRadius.circular(20),
-                                        ),
-                                        child: ValueListenableBuilder<
-                                            AppPreferences>(
-                                          valueListenable:
-                                              AppPreferencesStore.instance,
-                                          builder: (_, prefs, o) {
-                                            return Offstage(
-                                              offstage: prefs.lowVisionMode,
-                                              child: GestureDetector(
-                                                onTap: () =>
-                                                    _showAboutDialog(context),
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Icon(Icons.lightbulb,
-                                                        color: StreetPhareTheme
-                                                            .primary,
-                                                        size: 18),
-                                                    const SizedBox(width: 8),
-                                                    Text(
-                                                      s.appTitle,
-                                                      style: TextStyle(
-                                                        color: StreetPhareTheme
-                                                            .textPrimary,
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      const _PeerCounterBadge(),
-                                      const Spacer(),
-                                      _CircleIconButton(
-                                        icon: Icons.settings_outlined,
-                                        onTap: _openSettings,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
+                            _buildTopBar(s: s),
 
-                            // ── Chips d'événements (sélection active) ──────────────
                             if (events.isNotEmpty)
-                              ValueListenableBuilder<AppPreferences>(
-                                valueListenable: AppPreferencesStore.instance,
-                                builder: (context, prefs, _) {
-                                  return Positioned(
-                                    top: 126,
-                                    left: 12,
-                                    right: 80,
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        children:
-                                            events.asMap().entries.map((entry) {
-                                          final i = entry.key;
-                                          final ev = entry.value;
-                                          final col = _kEventColors[
-                                              i % _kEventColors.length];
-                                          final isVisible = ev.isRouteVisible();
-                                          final isActive =
-                                              prefs.activeEventIndex == i;
-                                          return Padding(
-                                            padding:
-                                                const EdgeInsets.only(right: 6),
-                                            child: GestureDetector(
-                                              onTap: () => AppPreferencesStore
-                                                  .instance
-                                                  .setActiveEventIndex(i),
-                                              child: AnimatedContainer(
-                                                duration: const Duration(
-                                                    milliseconds: 200),
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 5),
-                                                decoration: BoxDecoration(
-                                                  color: isActive
-                                                      ? col
-                                                      : col.withValues(
-                                                          alpha: 0.50),
-                                                  borderRadius:
-                                                      BorderRadius.circular(14),
-                                                  border: isActive
-                                                      ? Border.all(
-                                                          color: Colors.white,
-                                                          width: 2)
-                                                      : null,
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Icon(
-                                                      isVisible
-                                                          ? Icons.navigation
-                                                          : Icons.lock_clock,
-                                                      color: Colors.white,
-                                                      size: 12,
-                                                    ),
-                                                    const SizedBox(width: 4),
-                                                    Text(
-                                                      ev.title,
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                    if (isActive) ...[
-                                                      const SizedBox(width: 4),
-                                                      const Icon(
-                                                          Icons.check_circle,
-                                                          color: Colors.white,
-                                                          size: 12),
-                                                    ],
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
+                              _buildEventsBar(events: events),
 
-                            // ── Tiroir « nav » (cap / recentrer / effacer route) ─────────────────
-                            _EdgeDrawer(
-                              edge: _DrawerEdge.left,
-                              label: 'nav',
-                              panelWidth: 48,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  // Orientation auto selon le cap (heading-up)
-                                  Material(
-                                    elevation: 4,
-                                    shape: const CircleBorder(),
-                                    color: _followHeading
-                                        ? StreetPhareTheme.primary
-                                        : StreetPhareTheme.surface
-                                            .withValues(alpha: 0.9),
-                                    child: InkWell(
-                                      customBorder: const CircleBorder(),
-                                      onTap: () {
-                                        setState(() =>
-                                            _followHeading = !_followHeading);
-                                        if (_followHeading) {
-                                          // Oriente immédiatement + active le
-                                          // suivi pour rester centré.
-                                          _rotateMapToHeading();
-                                          if (!_followUser) {
-                                            setState(() => _followUser = true);
-                                            _animateToUser();
-                                          }
-                                        } else {
-                                          // Rétablit le nord vers le haut.
-                                          try {
-                                            _mapController.rotate(0);
-                                          } catch (e) {
-                                            debugIgnored('map_screen', e);
-                                          }
-                                        }
-                                      },
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Icon(
-                                          _followHeading
-                                              ? Icons.navigation
-                                              : Icons.explore_outlined,
-                                          color: _followHeading
-                                              ? Colors.white
-                                              : StreetPhareTheme.textSecondary,
-                                          size: 24,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  // Recentrer / suivre la position GPS
-                                  Material(
-                                    elevation: 4,
-                                    shape: const CircleBorder(),
-                                    color: StreetPhareTheme.surface
-                                        .withValues(alpha: 0.9),
-                                    child: InkWell(
-                                      customBorder: const CircleBorder(),
-                                      onTap: () {
-                                        if (!_isTracking) {
-                                          _initUserLocation();
-                                          return;
-                                        }
-                                        // Bascule le mode « suivre » et
-                                        // recentre immédiatement si activé.
-                                        setState(() {
-                                          _followUser = !_followUser;
-                                        });
-                                        if (_followUser) _animateToUser();
-                                      },
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Icon(
-                                          !_isTracking
-                                              ? Icons.gps_not_fixed
-                                              : _followUser
-                                                  ? Icons.my_location
-                                                  : Icons.gps_fixed,
-                                          color: _followUser
-                                              ? StreetPhareTheme.primary
-                                              : StreetPhareTheme.textSecondary,
-                                          size: 24,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  // Effacer la Route Safe
-                                  if (_safeRoutePoints != null) ...[
-                                    const SizedBox(height: 8),
-                                    Material(
-                                      elevation: 4,
-                                      shape: const CircleBorder(),
-                                      color: StreetPhareTheme.surface
-                                          .withValues(alpha: 0.9),
-                                      child: InkWell(
-                                        customBorder: const CircleBorder(),
-                                        onTap: () {
-                                          setState(() {
-                                            _safeRoutePoints = null;
-                                            _passedRoutePoints = null;
-                                            _restrictedSegments = const [];
-                                          });
-                                          _routeStartedAt = null;
-                                          _arrivalPromptShown = false;
-                                          _transitMonitor = null;
-                                          _routeManeuvers = const [];
-                                          _navigationTargetZoom = null;
-                                          _activeRouteMode = null;
-                                          _resetRouteFollowState();
-                                          _offRouteArmed = true;
-                                          _offRouteSince = null;
-                                          _offRouteConsecutiveFixes = 0;
-                                          _applyWakelock();
-                                        },
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(12),
-                                          child: Icon(
-                                            Icons.clear,
-                                            color: StreetPhareTheme.danger,
-                                            size: 24,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
+                            _buildLeftNavDrawer(),
 
-                            // ── Indicateur de destination actuelle ─────────────────
-                            ValueListenableBuilder<AppPreferences>(
-                              valueListenable: AppPreferencesStore.instance,
-                              builder: (context, prefs, _) {
-                                return Positioned(
-                                  right: 80,
-                                  bottom: 120,
-                                  child: GestureDetector(
-                                    onTap: _openDestinationSelector,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: StreetPhareTheme.surface
-                                            .withValues(alpha: 0.88),
-                                        borderRadius: BorderRadius.circular(20),
-                                        border: Border.all(
-                                          color: StreetPhareTheme.primary
-                                              .withValues(alpha: 0.5),
-                                          width: 1,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.my_location,
-                                              size: 13,
-                                              color: StreetPhareTheme.primary),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            prefs.routeDestinationType.label,
-                                            style: TextStyle(
-                                              color:
-                                                  StreetPhareTheme.textPrimary,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Icon(Icons.expand_less,
-                                              size: 14,
-                                              color: StreetPhareTheme
-                                                  .textSecondary),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
+                            _buildDestinationIndicator(),
 
-                            // ── Tiroir « utilitaires » (signalement / route safe / p2p) ──────────
-                            _EdgeDrawer(
-                              edge: _DrawerEdge.right,
-                              label: 'utilitaires',
-                              panelWidth: 56,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _ActionFab(
-                                    icon: Icons.add_alert,
-                                    backgroundColor: StreetPhareTheme.primary,
-                                    foregroundColor: Colors.black,
-                                    onPressed: _openReportSheet,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  _ActionFab(
-                                    icon: Icons.shield_outlined,
-                                    backgroundColor: StreetPhareTheme.surface,
-                                    foregroundColor: StreetPhareTheme.primary,
-                                    borderColor: StreetPhareTheme.primary,
-                                    onPressed: () => _triggerRouteSafe(),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  _ActionFab(
-                                    icon: Icons.forum_outlined,
-                                    backgroundColor: StreetPhareTheme.surface,
-                                    foregroundColor: StreetPhareTheme.primary,
-                                    borderColor: StreetPhareTheme.primary,
-                                    onPressed: _openMessaging,
-                                  ),
-                                ],
-                              ),
-                            ),
+                            _buildRightToolsDrawer(),
 
                             // ── Mode placement de signalement ─────────────────
                             if (_pendingReportType != null &&
@@ -4869,7 +3641,7 @@ class _MapScreenState extends State<MapScreen>
                                 top: 12,
                                 left: 12,
                                 right: 12,
-                                child: _PlacementBanner(
+                                child: MapPlacementBanner(
                                   type: _pendingReportType!,
                                   outOfZone: _isPlacementOutOfZone,
                                   onCancel: _cancelReportPlacement,
@@ -4886,7 +3658,7 @@ class _MapScreenState extends State<MapScreen>
                                   child: Padding(
                                     padding: const EdgeInsets.only(
                                         top: 64, right: 12),
-                                    child: _DebugButton(
+                                    child: MapDebugButton(
                                       userPosition: _userPosition,
                                       safeRoutePoints: _safeRoutePoints,
                                       mapReady: _mapReady,
@@ -4897,7 +3669,7 @@ class _MapScreenState extends State<MapScreen>
                               ),
 
                             // ── Bandeau d'isolement critique ──────────────────────────
-                            _ConnectivityBanner(strings: s),
+                            MapConnectivityBanner(strings: s),
 
                             // ── Bouton « Partager ma position » (haut de carte) ──
                             StreetMedicSharingToggle(
@@ -4932,1221 +3704,594 @@ class _MapScreenState extends State<MapScreen>
               });
         });
   }
-}
 
-// ============================================================================
-// Sélecteur de destination (bottom sheet)
-// ============================================================================
+  // --------------------------------------------------------------------------
+  // Sous-arbres du build (extraits le 30/12/2026 — audit §2.1, palier 3)
+  // --------------------------------------------------------------------------
 
-class _DestinationSelectorSheet extends StatelessWidget {
-  const _DestinationSelectorSheet(
-      {required this.events, required this.strings});
-  final List<EventModel> events;
-  final AppStrings strings;
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<AppPreferences>(
-      valueListenable: AppPreferencesStore.instance,
-      builder: (context, prefs, _) {
-        return Container(
-          decoration: BoxDecoration(
-            color: StreetPhareTheme.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+  // ── Carte ──────────────────────────────────────────────
+  // RepaintBoundary : isole les repeints de la carte
+  // (tuiles, tracés, marqueurs — caméra animée à
+  // ~60 fps en navigation) des overlays (FABs,
+  // badges, barre supérieure) et inversement.
+  Widget _buildMapView(
+      {required AppLocalizations s,
+      required bool isDark,
+      required String tileUrl,
+      required MapEventLayers layers}) {
+    return RepaintBoundary(
+      child: FlutterMap(
+        mapController: _mapController,
+        options: MapOptions(
+          initialCenter: _defaultCenter,
+          initialZoom: _defaultZoom,
+          minZoom: 3,
+          // 20 pour pouvoir séparer deux
+          // signalements très proches lors d'une
+          // demande de confirmation (sur-zoom des
+          // tuiles au-delà de 19, `maxNativeZoom`).
+          maxZoom: 20,
+          interactionOptions: InteractionOptions(
+            flags:
+                _draggingPlacement ? InteractiveFlag.none : InteractiveFlag.all,
           ),
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color:
-                          StreetPhareTheme.textSecondary.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+          onLongPress: _onMapLongPress,
+          onPositionChanged: (camera, hasGesture) {
+            // Désactive le suivi auto ET l'orientation
+            // dès que l'utilisateur déplace la carte
+            // à la main.
+            if (hasGesture && (_followUser || _followHeading)) {
+              setState(() {
+                _followUser = false;
+                _followHeading = false;
+              });
+              _stopSmoothTickerIfIdle();
+            }
+          },
+          onMapReady: () {
+            if (!mounted) return;
+            setState(() => _mapReady = true);
+            // Demande de centrage en attente (ex : app
+            // lancée par le tap d'une notification de
+            // signalement) : appliquée dès que la carte
+            // est prête.
+            final pending = _pendingMapFocus;
+            if (pending != null) {
+              _pendingMapFocus = null;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _moveMapTo(pending);
+              });
+            }
+          },
+        ),
+        children: [
+          TileLayer(
+            key: ValueKey('tiles_$isDark'),
+            urlTemplate: tileUrl,
+            fallbackUrl: kStreetPhareOsmTileUrlTemplate,
+            userAgentPackageName: 'com.streetphare.app',
+            tileProvider: _tileProvider,
+            maxNativeZoom: 19,
+            errorTileCallback: (tile, error, stackTrace) {
+              if (kDebugMode) {
+                debugPrint('[MapScreen] tuile en échec: $error');
+              }
+            },
+            tileBuilder: isDark ? darkModeTileBuilder : null,
+            tileDisplay: const TileDisplay.fadeIn(
+              duration: Duration(milliseconds: 350),
+            ),
+          ),
+          // ── Zone de signalement autorisée ─────────────
+          // Pendant le placement d'un signalement, un
+          // cercle discret autour de l'utilisateur
+          // matérialise la distance maximale autorisée
+          // (50 m). Déclaré avant les routes et les
+          // marqueurs pour ne jamais les masquer.
+          if (_pendingReportType != null &&
+              _placementPoint != null &&
+              _userPosition != null)
+            CircleLayer(circles: _buildReportZoneCircles()),
+          // ── Halo du signalement à confirmer ──────
+          // Demandes de confirmation : le point à
+          // confirmer est entouré d'un halo (cercle
+          // au sol) sous le marqueur agrandi, pour ne
+          // pas le confondre avec un signalement
+          // voisin. Déclaré avant les marqueurs pour
+          // ne pas masquer les icônes.
+          if (_validationHighlightAlert != null)
+            CircleLayer(circles: _buildValidationHighlightCircles()),
+          // ── ORDRE DES COUCHES IMPORTANT ─────────────
+          // La « Route Safe » doit TOUJOURS être déclarée
+          // APRÈS les polylignes d'événements pour être
+          // rendue au-dessus de celles-ci.
+          if (layers.polylines.isNotEmpty)
+            PolylineLayer(polylines: layers.polylines),
+          if (_safeRoutePoints != null && _safeRoutePoints!.length >= 2)
+            SafeRouteLayer(
+                routePoints: _safeRoutePoints!,
+                passedPoints: _passedRoutePoints),
+          if (_restrictedSegments.isNotEmpty)
+            RestrictedSegmentLayer(segments: _restrictedSegments),
+          // Marqueur utilisateur : position lissée /
+          // extrapolée mise à jour par le ticker via
+          // ValueNotifier. Ce ValueListenableBuilder ne
+          // reconstruit QUE ce petit MarkerLayer (et non
+          // toute la liste des marqueurs) à chaque frame
+          // du suivi (~60 fps en navigation).
+          if (_userPosition != null)
+            ValueListenableBuilder<LatLng?>(
+              valueListenable: _displayPositionNotifier,
+              builder: (context, displayPos, _) => MarkerLayer(
+                markers: [_buildUserMarker(displayPos)],
+              ),
+            ),
+          // Autres marqueurs : listes mémoïsées,
+          // reconstruites au rythme des setState de
+          // l'écran (pas à chaque frame du ticker).
+          if (layers.markers.isNotEmpty ||
+              (_pendingReportType != null && _placementPoint != null))
+            MarkerLayer(
+              markers: [
+                ...layers.markers,
+                if (_pendingReportType != null && _placementPoint != null)
+                  _buildPlacementMarker()!,
+              ],
+            ),
+          if (_locating)
+            Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 24),
+                child: SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor:
+                        AlwaysStoppedAnimation<Color>(StreetPhareTheme.primary),
                   ),
                 ),
-                Row(
-                  children: [
-                    Icon(Icons.my_location,
-                        color: StreetPhareTheme.primary, size: 22),
-                    const SizedBox(width: 10),
-                    Text(
-                      strings.mapDestinationObjective,
-                      style: TextStyle(
-                        color: StreetPhareTheme.textPrimary,
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  strings.mapDestinationLongPressHint,
-                  style: TextStyle(
-                    color: StreetPhareTheme.textSecondary,
-                    fontSize: 12,
+              ),
+            ),
+          if (_positionError != null)
+            Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 24),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: StreetPhareTheme.surface.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                ),
-                const SizedBox(height: 12),
-                RadioGroup<RouteDestinationType>(
-                  groupValue: prefs.routeDestinationType,
-                  onChanged: (v) {
-                    if (v == null) return;
-                    AppPreferencesStore.instance.setRouteDestination(v);
-                    // Ferme le sélecteur et signale le changement pour
-                    // déclencher le recalcul de l'itinéraire.
-                    Navigator.of(context).pop(v);
-                  },
-                  child: Column(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final type in RouteDestinationType.values)
-                        RadioListTile<RouteDestinationType>(
-                          value: type,
-                          title: Text(
-                            type.label,
-                            style: TextStyle(
-                              color: StreetPhareTheme.textPrimary,
-                              fontSize: 14,
-                            ),
-                          ),
-                          subtitle: Text(
-                            type.description,
-                            style: TextStyle(
-                              color: StreetPhareTheme.textSecondary,
-                              fontSize: 11,
-                            ),
-                          ),
-                          activeColor: StreetPhareTheme.primary,
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                        ),
+                      Icon(Icons.gps_off,
+                          size: 12, color: StreetPhareTheme.textSecondary),
+                      const SizedBox(width: 4),
+                      Text(
+                        _positionError!,
+                        style: TextStyle(
+                            color: StreetPhareTheme.textSecondary,
+                            fontSize: 10),
+                      ),
                     ],
                   ),
                 ),
-                if (events.length > 1) ...[
-                  const Divider(height: 20),
-                  Text(
-                    strings.mapActiveEvent,
-                    style: TextStyle(
-                      color: StreetPhareTheme.textPrimary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
+              ),
+            ),
+          // ── Position GPS peu fiable : risque d'erreur ──
+          // Placé SOUS les boutons street-medic / PANIC
+          // (overlay en bas à gauche, bottom: 32) et À
+          // DROITE du bouton d'information OpenStreetMap
+          // (disque de 28 px + marge 8 px → x ∈ [8, 36]).
+          if (_gpsUnreliable && _positionError == null)
+            Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 44, bottom: 6),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF6F00).withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  const SizedBox(height: 8),
-                  RadioGroup<int>(
-                    groupValue: prefs.activeEventIndex,
-                    onChanged: (v) {
-                      if (v == null) return;
-                      AppPreferencesStore.instance.setActiveEventIndex(v);
-                    },
-                    child: Column(
-                      children: [
-                        for (int i = 0; i < events.length; i++)
-                          RadioListTile<int>(
-                            value: i,
-                            title: Text(
-                              events[i].title,
-                              style: TextStyle(
-                                color: _kEventColors[i % _kEventColors.length],
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            activeColor:
-                                _kEventColors[i % _kEventColors.length],
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text(strings.close),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.gps_not_fixed,
+                          size: 12, color: Colors.white),
+                      const SizedBox(width: 4),
+                      Text(
+                        _gpsUnreliableBadge(s),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
+            ),
+          ExpandableAttributionLayer(
+            alignment: Alignment.bottomLeft,
+            initialExpansionDuration: Duration.zero,
+            expandedBuilder: (context) =>
+                const Text('© OpenStreetMap contributors'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Écran de chargement carte ───────────────────────────
+  Widget _buildMapLoadingOverlay({required AppLocalizations s}) {
+    return Container(
+      color: Colors.black.withValues(alpha: 0.6),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(
+              valueColor:
+                  AlwaysStoppedAnimation<Color>(StreetPhareTheme.primary),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              s.mapLoadingTiles,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Barre supérieure ────────────────────────────────────
+  Widget _buildTopBar({required AppLocalizations s}) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: StreetPhareTheme.surface.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: ValueListenableBuilder<AppPreferences>(
+                  valueListenable: AppPreferencesStore.instance,
+                  builder: (_, prefs, o) {
+                    return Offstage(
+                      offstage: prefs.lowVisionMode,
+                      child: GestureDetector(
+                        onTap: () => _showAboutDialog(context),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.lightbulb,
+                                color: StreetPhareTheme.primary, size: 18),
+                            const SizedBox(width: 8),
+                            Text(
+                              s.appTitle,
+                              style: TextStyle(
+                                color: StreetPhareTheme.textPrimary,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              const MapPeerCounterBadge(),
+              const Spacer(),
+              MapCircleIconButton(
+                icon: Icons.settings_outlined,
+                onTap: _openSettings,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Chips d'événements (sélection active) ──────────────
+  Widget _buildEventsBar({required List<EventModel> events}) {
+    return ValueListenableBuilder<AppPreferences>(
+      valueListenable: AppPreferencesStore.instance,
+      builder: (context, prefs, _) {
+        return Positioned(
+          top: 126,
+          left: 12,
+          right: 80,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: events.asMap().entries.map((entry) {
+                final i = entry.key;
+                final ev = entry.value;
+                final col = kMapEventColors[i % kMapEventColors.length];
+                final isVisible = ev.isRouteVisible();
+                final isActive = prefs.activeEventIndex == i;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: GestureDetector(
+                    onTap: () =>
+                        AppPreferencesStore.instance.setActiveEventIndex(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: isActive ? col : col.withValues(alpha: 0.50),
+                        borderRadius: BorderRadius.circular(14),
+                        border: isActive
+                            ? Border.all(color: Colors.white, width: 2)
+                            : null,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isVisible ? Icons.navigation : Icons.lock_clock,
+                            color: Colors.white,
+                            size: 12,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            ev.title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (isActive) ...[
+                            const SizedBox(width: 4),
+                            const Icon(Icons.check_circle,
+                                color: Colors.white, size: 12),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
             ),
           ),
         );
       },
     );
   }
-}
 
-// ============================================================================
-// Données des layers événements
-// ============================================================================
-
-class _EventLayers {
-  const _EventLayers({required this.polylines, required this.markers});
-  final List<Polyline> polylines;
-  final List<Marker> markers;
-}
-
-// ============================================================================
-// Markers
-// ============================================================================
-
-class _WaypointMarker extends StatelessWidget {
-  const _WaypointMarker({
-    required this.label,
-    required this.timeStr,
-    required this.color,
-    required this.isCurrent,
-  });
-
-  final String label;
-  final String timeStr;
-  final Color color;
-  final bool isCurrent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          constraints: const BoxConstraints(maxWidth: 100),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: 0.5),
-                blurRadius: 4,
-                offset: const Offset(0, 2),
+  // ── Tiroir « nav » (cap / recentrer / effacer route) ─────────────────
+  Widget _buildLeftNavDrawer() {
+    return MapEdgeDrawer(
+      edge: MapDrawerEdge.left,
+      label: 'nav',
+      panelWidth: 48,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Orientation auto selon le cap (heading-up)
+          Material(
+            elevation: 4,
+            shape: const CircleBorder(),
+            color: _followHeading
+                ? StreetPhareTheme.primary
+                : StreetPhareTheme.surface.withValues(alpha: 0.9),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () {
+                setState(() => _followHeading = !_followHeading);
+                if (_followHeading) {
+                  // Oriente immédiatement + active le
+                  // suivi pour rester centré.
+                  _rotateMapToHeading();
+                  if (!_followUser) {
+                    setState(() => _followUser = true);
+                    _animateToUser();
+                  }
+                } else {
+                  // Rétablit le nord vers le haut.
+                  try {
+                    _mapController.rotate(0);
+                  } catch (e) {
+                    debugIgnored('map_screen', e);
+                  }
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Icon(
+                  _followHeading ? Icons.navigation : Icons.explore_outlined,
+                  color: _followHeading
+                      ? Colors.white
+                      : StreetPhareTheme.textSecondary,
+                  size: 24,
+                ),
               ),
-            ],
-          ),
-          child: Text(
-            '$label\n$timeStr',
-            textAlign: TextAlign.center,
-            overflow: TextOverflow.ellipsis,
-            maxLines: 2,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 9,
-              fontWeight: FontWeight.bold,
-              height: 1.2,
             ),
           ),
-        ),
-        const SizedBox(height: 2),
-        Icon(
-          isCurrent ? Icons.location_on : Icons.location_on_outlined,
-          color: color,
-          size: isCurrent ? 22 : 16,
-        ),
-      ],
-    );
-  }
-}
-
-class _UserPointMarker extends StatelessWidget {
-  const _UserPointMarker();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF7B1FA2),
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF7B1FA2).withValues(alpha: 0.5),
-            blurRadius: 8,
-            spreadRadius: 2,
+          const SizedBox(height: 8),
+          // Recentrer / suivre la position GPS
+          Material(
+            elevation: 4,
+            shape: const CircleBorder(),
+            color: StreetPhareTheme.surface.withValues(alpha: 0.9),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () {
+                if (!_isTracking) {
+                  _initUserLocation();
+                  return;
+                }
+                // Bascule le mode « suivre » et
+                // recentre immédiatement si activé.
+                setState(() {
+                  _followUser = !_followUser;
+                });
+                if (_followUser) _animateToUser();
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Icon(
+                  !_isTracking
+                      ? Icons.gps_not_fixed
+                      : _followUser
+                          ? Icons.my_location
+                          : Icons.gps_fixed,
+                  color: _followUser
+                      ? StreetPhareTheme.primary
+                      : StreetPhareTheme.textSecondary,
+                  size: 24,
+                ),
+              ),
+            ),
           ),
+          // Effacer la Route Safe
+          if (_safeRoutePoints != null) ...[
+            const SizedBox(height: 8),
+            Material(
+              elevation: 4,
+              shape: const CircleBorder(),
+              color: StreetPhareTheme.surface.withValues(alpha: 0.9),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () {
+                  setState(() {
+                    _safeRoutePoints = null;
+                    _passedRoutePoints = null;
+                    _restrictedSegments = const [];
+                  });
+                  _routeStartedAt = null;
+                  _arrival.reset();
+                  _transitMonitor = null;
+                  _routeManeuvers = const [];
+                  _navigationTargetZoom = null;
+                  _activeRouteMode = null;
+                  _resetRouteFollowState();
+                  _offRoute.rearm();
+                  _applyWakelock();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Icon(
+                    Icons.clear,
+                    color: StreetPhareTheme.danger,
+                    size: 24,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
-      child: const Icon(Icons.place, color: Colors.white, size: 22),
     );
   }
-}
 
-// ============================================================================
-// Widgets UI de l'écran carte
-// ============================================================================
-
-class _PeerCounterBadge extends StatelessWidget {
-  const _PeerCounterBadge();
-  @override
-  Widget build(BuildContext context) {
-    final s = AppLocale.instance.strings;
-    return ValueListenableBuilder<int>(
-      valueListenable: PeerCounterService.instance,
-      builder: (context, count, _) {
-        final isActive = count > 0;
-        return ValueListenableBuilder<bool>(
-          valueListenable: ServerHeartbeatService.instance.isServerConnected,
-          builder: (context, serverConnected, _) {
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  // ── Indicateur de destination actuelle ─────────────────
+  Widget _buildDestinationIndicator() {
+    return ValueListenableBuilder<AppPreferences>(
+      valueListenable: AppPreferencesStore.instance,
+      builder: (context, prefs, _) {
+        return Positioned(
+          right: 80,
+          bottom: 120,
+          child: GestureDetector(
+            onTap: _openDestinationSelector,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: StreetPhareTheme.surface.withValues(alpha: 0.85),
+                color: StreetPhareTheme.surface.withValues(alpha: 0.88),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: isActive
-                      ? StreetPhareTheme.primary.withValues(alpha: 0.6)
-                      : StreetPhareTheme.textSecondary.withValues(alpha: 0.3),
+                  color: StreetPhareTheme.primary.withValues(alpha: 0.5),
                   width: 1,
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    isActive ? Icons.bolt : Icons.bolt_outlined,
-                    size: 14,
-                    color: isActive
-                        ? StreetPhareTheme.primary
-                        : StreetPhareTheme.textSecondary,
-                  ),
-                  const SizedBox(width: 6),
+                  Icon(Icons.my_location,
+                      size: 13, color: StreetPhareTheme.primary),
+                  const SizedBox(width: 5),
                   Text(
-                    '$count\u00A0${s.mapPeersNearby.toLowerCase()}',
+                    prefs.routeDestinationType.label,
                     style: TextStyle(
-                      color: isActive
-                          ? StreetPhareTheme.textPrimary
-                          : StreetPhareTheme.textSecondary,
-                      fontSize: 12,
+                      color: StreetPhareTheme.textPrimary,
+                      fontSize: 11,
                       fontWeight: FontWeight.w500,
                     ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(width: 10),
-                  _ServerStatusDot(connected: serverConnected),
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_less,
+                      size: 14, color: StreetPhareTheme.textSecondary),
                 ],
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
   }
-}
 
-/// Point lumineux indiquant la connexion au serveur web.
-/// Vert = connecte, Rouge = mode local.
-/// Une micro-animation de pulsation rend le changement d'etat fluide.
-class _ServerStatusDot extends StatefulWidget {
-  const _ServerStatusDot({required this.connected});
-  final bool connected;
-
-  @override
-  State<_ServerStatusDot> createState() => _ServerStatusDotState();
-}
-
-class _ServerStatusDotState extends State<_ServerStatusDot>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _pulse;
-  late Animation<double> _scale;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    _scale = Tween<double>(begin: 1.0, end: 1.35).animate(
-      CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant _ServerStatusDot old) {
-    super.didUpdateWidget(old);
-    if (widget.connected != old.connected) {
-      _pulse
-        ..reset()
-        ..forward();
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color =
-        widget.connected ? const Color(0xFF3FB950) : const Color(0xFFF85149);
-    final tooltip = widget.connected
-        ? 'Connecte au serveur'
-        : 'Mode local : Serveur injoignable';
-
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        onTap: () {
-          final message = ServerHeartbeatService.instance.statusMessage;
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(message),
-                duration: const Duration(seconds: 2),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-        },
-        child: AnimatedBuilder(
-          animation: _scale,
-          builder: (context, child) => Transform.scale(
-            scale: _scale.value,
-            child: child,
-          ),
-          child: Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: color.withValues(alpha: 0.5),
-                  blurRadius: 4,
-                  spreadRadius: 1,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Bannière affichée pendant le mode « placement » d'un signalement.
-class _PlacementBanner extends StatelessWidget {
-  const _PlacementBanner({
-    required this.type,
-    required this.outOfZone,
-    required this.onCancel,
-    required this.onConfirm,
-  });
-
-  final ReportType type;
-
-  /// Vrai quand l'icône glissée est sortie de la zone autorisée (cercle de
-  /// [kMaxReportDistanceMeters] autour de l'utilisateur).
-  final bool outOfZone;
-  final VoidCallback onCancel;
-  final VoidCallback onConfirm;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: StreetPhareTheme.surface,
-      elevation: 8,
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Icon(type.icon, color: type.color),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Placer « ${type.label} »',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                    ).copyWith(color: StreetPhareTheme.textPrimary),
-                  ),
-                ),
-                IconButton(
-                  icon:
-                      Icon(Icons.close, color: StreetPhareTheme.textSecondary),
-                  onPressed: onCancel,
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Faites glisser l\'icône sur la carte jusqu\'au lieu exact.',
-              style: TextStyle(
-                color: StreetPhareTheme.textSecondary,
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 6),
-            // Rappel discret de la zone autorisée (matérialisée sur la carte
-            // par un cercle autour de la position de l'utilisateur).
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  outOfZone
-                      ? Icons.wrong_location_outlined
-                      : Icons.track_changes,
-                  size: 14,
-                  color: outOfZone
-                      ? StreetPhareTheme.danger
-                      : StreetPhareTheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    outOfZone
-                        ? 'Hors zone autorisée : replacez l\'icône dans le '
-                            'cercle (${kMaxReportDistanceMeters.round()} m '
-                            'autour de vous).'
-                        : 'Zone autorisée : cercle de '
-                            '${kMaxReportDistanceMeters.round()} m autour '
-                            'de votre position.',
-                    style: TextStyle(
-                      color: outOfZone
-                          ? StreetPhareTheme.danger
-                          : StreetPhareTheme.textSecondary,
-                      fontSize: 12,
-                      fontWeight:
-                          outOfZone ? FontWeight.w600 : FontWeight.normal,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: onConfirm,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: type.color,
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.check),
-                label: const Text('Confirmer le signalement'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActionFab extends StatelessWidget {
-  const _ActionFab({
-    required this.icon,
-    required this.backgroundColor,
-    required this.foregroundColor,
-    required this.onPressed,
-    this.borderColor,
-  });
-
-  final IconData icon;
-  final Color backgroundColor;
-  final Color foregroundColor;
-  final Color? borderColor;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      elevation: 6,
-      shadowColor: backgroundColor.withValues(alpha: 0.4),
-      borderRadius: BorderRadius.circular(16),
-      color: backgroundColor,
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: borderColor != null
-                ? Border.all(color: borderColor!, width: 1.5)
-                : null,
-          ),
-          child: Icon(icon, color: foregroundColor, size: 24),
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: StreetPhareTheme.surface.withValues(alpha: 0.85),
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Icon(icon, color: StreetPhareTheme.textPrimary, size: 22),
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// Widget auxiliaire "À propos" (ligne label / valeur)
-// ============================================================================
-
-class _AboutRow extends StatelessWidget {
-  const _AboutRow(
-      {required this.label, required this.value, required this.ctx});
-  final String label;
-  final String value;
-  final BuildContext ctx;
-
-  @override
-  Widget build(BuildContext context) {
-    final onSurface = Theme.of(ctx).colorScheme.onSurface;
-    return Row(
-      children: [
-        Text(
-          '$label : ',
-          style: TextStyle(
-            color: onSurface.withValues(alpha: 0.65),
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            color: onSurface,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ============================================================================
-// [DEBUG] Bouton et panneau de débogage
-// ============================================================================
-
-class _DebugButton extends StatelessWidget {
-  const _DebugButton({
-    required this.userPosition,
-    required this.safeRoutePoints,
-    required this.mapReady,
-    required this.isTracking,
-  });
-
-  final Position? userPosition;
-  final List<LatLng>? safeRoutePoints;
-  final bool mapReady;
-  final bool isTracking;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      elevation: 12,
-      shape: const CircleBorder(),
-      color: Colors.redAccent,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: () => _showDebugOverlay(context),
-        child: const Padding(
-          padding: EdgeInsets.all(12),
-          child: Icon(Icons.bug_report, color: Colors.white, size: 22),
-        ),
-      ),
-    );
-  }
-
-  void _showDebugOverlay(BuildContext context) {
-    final pos = userPosition;
-    final routeLen = safeRoutePoints?.length ?? 0;
-    final loggerSnapshot = ClientDebugLogger.instance.getSnapshot();
-    final allLines = loggerSnapshot.split('\n');
-    final recentLines = allLines.length > 40
-        ? allLines.sublist(allLines.length - 40)
-        : allLines;
-    final recent = recentLines.join('\n');
-
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => _DebugOverlaySheet(
-        mapReady: mapReady,
-        isTracking: isTracking,
-        position: pos,
-        routePointCount: routeLen,
-        loggerSnapshot: recent,
-      ),
-    );
-  }
-}
-
-/// BottomSheet de débogage (overlay kDebugMode).
-class _DebugOverlaySheet extends StatelessWidget {
-  const _DebugOverlaySheet({
-    required this.mapReady,
-    required this.isTracking,
-    required this.position,
-    required this.routePointCount,
-    required this.loggerSnapshot,
-  });
-
-  final bool mapReady;
-  final bool isTracking;
-  final Position? position;
-  final int routePointCount;
-  final String loggerSnapshot;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppLocale.instance.strings;
-    final now = DateTime.now();
-    final ts =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
-
-    final routeLabel =
-        routePointCount == 0 ? 'Aucun point' : '$routePointCount points';
-
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.7,
-      decoration: const BoxDecoration(
-        color: Color(0xFF1A1A2E),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+  // ── Tiroir « utilitaires » (signalement / route safe / p2p) ──────────
+  Widget _buildRightToolsDrawer() {
+    return MapEdgeDrawer(
+      edge: MapDrawerEdge.right,
+      label: 'utilitaires',
+      panelWidth: 56,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+          MapActionFab(
+            icon: Icons.add_alert,
+            backgroundColor: StreetPhareTheme.primary,
+            foregroundColor: Colors.black,
+            onPressed: _openReportSheet,
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Icon(Icons.bug_report, color: Colors.redAccent, size: 20),
-                SizedBox(width: 8),
-                Text(
-                  'DEBUG OVERLAY',
-                  style: TextStyle(
-                    color: Colors.redAccent,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-                Spacer(),
-                Text(
-                  'kDebugMode',
-                  style: TextStyle(color: Colors.white38, fontSize: 11),
-                ),
-              ],
-            ),
+          const SizedBox(height: 12),
+          MapActionFab(
+            icon: Icons.shield_outlined,
+            backgroundColor: StreetPhareTheme.surface,
+            foregroundColor: StreetPhareTheme.primary,
+            borderColor: StreetPhareTheme.primary,
+            onPressed: () => _triggerRouteSafe(),
           ),
-          const Divider(color: Colors.white12, height: 16),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _debugRow(Icons.access_time, 'Timestamp', ts),
-                  _debugRow(
-                    Icons.map,
-                    'Carte',
-                    mapReady ? '✅ Prête' : '⏳ Chargement…',
-                  ),
-                  _debugRow(
-                    Icons.gps_fixed,
-                    'GPS',
-                    isTracking
-                        ? (position != null ? '✅ Actif' : '⚠️ En attente')
-                        : '❌ Arrêté',
-                  ),
-                  if (position != null) ...[
-                    _debugRow(
-                      Icons.my_location,
-                      'Latitude',
-                      position!.latitude.toStringAsFixed(7),
-                    ),
-                    _debugRow(
-                      Icons.my_location,
-                      'Longitude',
-                      position!.longitude.toStringAsFixed(7),
-                    ),
-                    _debugRow(
-                      Icons.straighten,
-                      'Précision',
-                      '${position!.accuracy.toStringAsFixed(1)} m',
-                    ),
-                    _debugRow(
-                      Icons.speed,
-                      'Vitesse',
-                      '${(position!.speed * 3.6).toStringAsFixed(1)} km/h',
-                    ),
-                  ],
-                  _debugRow(Icons.route, 'Route Safe', routeLabel),
-                  const Divider(color: Colors.white12, height: 20),
-                  const Text(
-                    '📋 CLIENT_DEBUG.md (dernières lignes)',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.black26,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      loggerSnapshot,
-                      style: const TextStyle(
-                        color: Colors.greenAccent,
-                        fontSize: 10,
-                        fontFamily: 'monospace',
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white12,
-                    ),
-                    icon: const Icon(Icons.copy, size: 16),
-                    label: const Text('Copier le snapshot'),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: loggerSnapshot));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Snapshot copié !'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.redAccent,
-                    ),
-                    icon: const Icon(Icons.close, size: 16),
-                    label: Text(s.close),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ),
-              ],
-            ),
+          const SizedBox(height: 12),
+          MapActionFab(
+            icon: Icons.forum_outlined,
+            backgroundColor: StreetPhareTheme.surface,
+            foregroundColor: StreetPhareTheme.primary,
+            borderColor: StreetPhareTheme.primary,
+            onPressed: _openMessaging,
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _debugRow(IconData icon, String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Icon(icon, size: 14, color: Colors.white54),
-          const SizedBox(width: 8),
-          Text(
-            '$label : ',
-            style: const TextStyle(
-              color: Colors.white54,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontFamily: 'monospace',
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// Bandeau de connectivité critique
-// ============================================================================
-
-class _ConnectivityBanner extends StatefulWidget {
-  const _ConnectivityBanner({required this.strings});
-  final AppStrings strings;
-
-  @override
-  State<_ConnectivityBanner> createState() => _ConnectivityBannerState();
-}
-
-class _ConnectivityBannerState extends State<_ConnectivityBanner> {
-  bool _wasIsolated = false;
-
-  /// Affiche la popup « vous êtes isolé » (une seule fois par isolement).
-  Future<void> _showIsolationDialog() async {
-    final s = widget.strings;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.warning_amber_rounded, color: Color(0xFFF85149)),
-            const SizedBox(width: 10),
-            Expanded(child: Text(s.mapIsolatedTitle)),
-          ],
-        ),
-        content: Text(s.mapIsolatedMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: ConnectivityService.instance,
-      builder: (context, _) {
-        try {
-          final isIsolated = ConnectivityService.instance.isIsolated;
-
-          // Transition vers l'isolement → sauvegarde immédiate dans Hive.
-          if (isIsolated && !_wasIsolated) {
-            _wasIsolated = true;
-            // Sauvegarde non-bloquante des alertes critiques en mémoire.
-            unawaited(_saveCriticalDataToHive());
-            // Popup d'isolement affichée une seule fois (post-frame pour ne
-            // pas modifier l'état pendant la phase de build).
-            SchedulerBinding.instance.addPostFrameCallback((_) {
-              if (mounted) unawaited(_showIsolationDialog());
-            });
-          }
-          if (!isIsolated) {
-            _wasIsolated = false;
-          }
-
-          // Structure stable : Positioned + Offstage toujours présents pour
-          // éviter l'assertion framework « !semantics.parentDataDirty ».
-          return Positioned(
-            top: 120,
-            left: 12,
-            right: 12,
-            child: Offstage(
-              offstage: !isIsolated,
-              child: Material(
-                elevation: 8,
-                borderRadius: BorderRadius.circular(12),
-                color: const Color(0xFFF85149),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.wifi_off, color: Colors.white, size: 24),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.strings.mapIsolatedTitle,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              widget.strings.mapIsolatedMessage,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        } catch (e) {
-          // Toute exception lors d'un basculement Wi-Fi/BLE est capturée
-          // pour éviter le crash de l'application.
-          if (kDebugMode) {
-            debugPrint('[ConnectivityBanner] erreur: $e');
-          }
-          return const Positioned(
-            top: 120,
-            left: 12,
-            right: 12,
-            child: Offstage(offstage: true, child: SizedBox.shrink()),
-          );
-        }
-      },
-    );
-  }
-
-  Future<void> _saveCriticalDataToHive() async {
-    try {
-      // Force la sauvegarde des alertes Hive en attente.
-      final db = HiveAlertDatabase.instance;
-      if (db.isInitialized) {
-        final pending = db.getPendingUpload();
-        if (pending.isNotEmpty && kDebugMode) {
-          debugPrint(
-              '[Offline] ${pending.length} alertes sauvegardées dans Hive');
-        }
-      }
-    } catch (_) {
-      // Silencieux — la priorité est de ne pas bloquer l'UI.
-    }
-  }
-}
-
-// ============================================================================
-// Widget option de transport (popup)
-// ============================================================================
-
-class _TransportOption extends StatelessWidget {
-  const _TransportOption({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton.icon(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: StreetPhareTheme.primary.withValues(alpha: 0.15),
-          foregroundColor: StreetPhareTheme.textPrimary,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-        ),
-        icon: Icon(icon, size: 20),
-        label: Text(label),
-        onPressed: onTap,
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// Tiroir latéral escamotable (« nav » / « utilitaires »)
-// ============================================================================
-
-/// Bord sur lequel le tiroir se replie.
-enum _DrawerEdge { left, right }
-
-/// Tiroir escamotable : un panneau de boutons qui se range automatiquement
-/// hors écran sur un bord pour dégager la carte. Seule l'étiquette verticale
-/// ([label]) reste visible au bord ; un appui ou un glissement la ramène, et il
-/// se replie tout seul après quelques secondes.
-class _EdgeDrawer extends StatefulWidget {
-  const _EdgeDrawer({
-    required this.edge,
-    required this.label,
-    required this.panelWidth,
-    required this.child,
-  });
-
-  final _DrawerEdge edge;
-  final String label;
-  final double panelWidth;
-  final Widget child;
-
-  @override
-  State<_EdgeDrawer> createState() => _EdgeDrawerState();
-}
-
-class _EdgeDrawerState extends State<_EdgeDrawer>
-    with SingleTickerProviderStateMixin {
-  bool _open = false;
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 240),
-  );
-  late final Animation<double> _slide =
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic);
-  Timer? _autoHide;
-
-  bool get _isRight => widget.edge == _DrawerEdge.right;
-
-  @override
-  void dispose() {
-    _autoHide?.cancel();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _toggle() => _open ? _hide() : _show();
-
-  void _show() {
-    _autoHide?.cancel();
-    setState(() => _open = true);
-    _controller.forward();
-    _autoHide = Timer(const Duration(seconds: 5), _hide);
-  }
-
-  void _hide() {
-    _autoHide?.cancel();
-    if (!_open) return;
-    setState(() => _open = false);
-    _controller.reverse();
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    final v = details.primaryVelocity ?? 0;
-    // Tirer vers l'intérieur de l'écran → ouvrir ; pousser dehors → ranger.
-    if ((_isRight && v < -200) || (!_isRight && v > 200)) {
-      _show();
-    } else if ((_isRight && v > 200) || (!_isRight && v < -200)) {
-      _hide();
-    }
-  }
-
-  Widget _buildHandle() {
-    return Material(
-      color: StreetPhareTheme.surface.withValues(alpha: 0.9),
-      borderRadius: BorderRadius.horizontal(
-        left: _isRight ? const Radius.circular(10) : Radius.zero,
-        right: _isRight ? Radius.zero : const Radius.circular(10),
-      ),
-      child: SizedBox(
-        width: 30,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RotatedBox(
-                quarterTurns: _isRight ? 1 : 3,
-                child: Text(
-                  widget.label.toUpperCase(),
-                  style: TextStyle(
-                    color: StreetPhareTheme.primary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Icon(
-                _open
-                    ? (_isRight ? Icons.chevron_right : Icons.chevron_left)
-                    : (_isRight ? Icons.chevron_left : Icons.chevron_right),
-                size: 16,
-                color: StreetPhareTheme.primary,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final handle = _buildHandle();
-    final panel = SizedBox(width: widget.panelWidth, child: widget.child);
-
-    return Positioned(
-      top: 0,
-      bottom: 0,
-      left: _isRight ? null : 0,
-      right: _isRight ? 0 : null,
-      child: Align(
-        alignment: _isRight ? Alignment.centerRight : Alignment.centerLeft,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggle,
-          onHorizontalDragEnd: _onDragEnd,
-          child: AnimatedBuilder(
-            animation: _slide,
-            builder: (context, _) {
-              // 0 (fermé) → 1 (ouvert) : le panneau sort de l'écran.
-              final dx = (_isRight ? widget.panelWidth : -widget.panelWidth) *
-                  (1 - _slide.value);
-              return Transform.translate(
-                offset: Offset(dx, 0),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: _isRight ? [handle, panel] : [panel, handle],
-                ),
-              );
-            },
-          ),
-        ),
       ),
     );
   }

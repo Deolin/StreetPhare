@@ -3,7 +3,9 @@
 // Configuration centralisée de l'application StreetPhare.
 //
 // Ce module unifie les constantes auparavant éparpillées entre :
-//   - `lib/constants/app_constants.dart` (adminServerUrl)
+//   - l'ancien `lib/constants/app_constants.dart` (adminServerUrl) — supprimé
+//     le 30/12/2026 (classe `AppStrings` en collision avec l'i18n ; la
+//     constante vit désormais dans `lib/network/network_config.dart`)
 //   - `lib/network/network_config.dart` (productionHost, ports, URLs)
 //
 // Support par environnement (dev / staging / prod) via `--dart-define` :
@@ -28,9 +30,8 @@ enum AppEnvironment {
 
 /// Configuration centralisée de l'application.
 ///
-/// Remplace l'usage direct de `AppStrings.adminServerUrl` et
-/// `NetworkConfig.*` par une façade unique. Les anciennes classes
-/// restent disponibles pour la rétrocompatibilité.
+/// Remplace l'usage direct de `NetworkConfig.*` par une façade unique. Les
+/// anciennes classes restent disponibles pour la rétrocompatibilité.
 class AppConfig {
   AppConfig._();
 

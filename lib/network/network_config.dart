@@ -26,7 +26,6 @@
 // Toujours importer 'network_config.dart' pour rester cohérent.
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_streetphare/constants/app_constants.dart';
 
 /// Configuration réseau résolue pour l'environnement courant.
 class NetworkConfig {
@@ -35,7 +34,15 @@ class NetworkConfig {
   // ---------------------------------------------------------------------------
   // Adresse No-IP de production
   // ---------------------------------------------------------------------------
-  static final String _productionHost = AppStrings.adminServerUrl
+  /// URL du serveur web d'administration (source unique).
+  ///
+  /// NOTE : les fallbacks locaux de debug utilisent HTTP (127.0.0.1) pour le
+  /// développement (voir les constantes `_localFallbackHost` ci-dessous).
+  /// Historiquement dans `constants/app_constants.dart` (classe `AppStrings`,
+  /// supprimée : elle collisionnait avec l'ancienne classe d'i18n).
+  static const String _adminServerUrl = 'https://streetphare.ddns.net';
+
+  static final String _productionHost = _adminServerUrl
       .replaceAll('https://', '')
       .replaceAll('http://', '')
       .split(':')

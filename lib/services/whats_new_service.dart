@@ -20,8 +20,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/changelog/app_changelog.dart';
 import '../core/i18n/app_locale.dart';
-import '../core/i18n/strings.dart';
 import '../core/theme/streetphare_theme.dart';
+import '../l10n/app_localizations.dart';
 
 /// Clé SharedPreferences de la dernière version déjà annoncée.
 const String _kWhatsNewSeenKey = 'streetphare_whats_new_seen_version';
@@ -128,7 +128,7 @@ class WhatsNewService {
 
 /// Affiche le panneau « Nouveautés » en bottom sheet modal (refermable).
 Future<void> showWhatsNewPanel(BuildContext context, ChangelogEntry entry) {
-  final locale = AppLocale.instance;
+  final language = AppLocale.instance.value;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -136,8 +136,7 @@ Future<void> showWhatsNewPanel(BuildContext context, ChangelogEntry entry) {
     barrierColor: Colors.black.withValues(alpha: 0.7),
     builder: (_) => WhatsNewPanel(
       entry: entry,
-      strings: locale.strings,
-      language: locale.value,
+      language: language,
     ),
   );
 }
@@ -148,24 +147,20 @@ class WhatsNewPanel extends StatelessWidget {
   const WhatsNewPanel({
     super.key,
     required this.entry,
-    required this.strings,
     required this.language,
   });
 
   /// Entrée de journal à présenter.
   final ChangelogEntry entry;
 
-  /// Chaînes traduites de la langue courante.
-  final AppStrings strings;
-
   /// Langue dans laquelle afficher les points clés.
   final AppLanguage language;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final items = entry.highlightsFor(language);
-    final versionLabel =
-        strings.whatsNewVersionLabel.replaceFirst('{version}', entry.version);
+    final versionLabel = l10n.whatsNewVersionLabel(entry.version);
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final maxHeight = MediaQuery.of(context).size.height * 0.78;
     final muted = StreetPhareTheme.textSecondary;
@@ -199,8 +194,8 @@ class WhatsNewPanel extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             _Header(
-              title: strings.whatsNewTitle,
-              subtitle: strings.whatsNewSubtitle,
+              title: l10n.whatsNewTitle,
+              subtitle: l10n.whatsNewSubtitle,
               versionLabel: versionLabel,
             ),
             const SizedBox(height: 12),
@@ -220,7 +215,7 @@ class WhatsNewPanel extends StatelessWidget {
                 ),
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(
-                  strings.whatsNewClose,
+                  l10n.whatsNewClose,
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),

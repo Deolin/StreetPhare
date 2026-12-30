@@ -1604,6 +1604,306 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Gérer dans les Paramètres Android'**
   String get androidChannelManageSystem;
+
+  /// No description provided for @blockedUsersCount.
+  ///
+  /// In fr, this message translates to:
+  /// **'{count} utilisateur(s) bloqué(s)'**
+  String blockedUsersCount(String count);
+
+  /// No description provided for @blockedUsersDescription.
+  ///
+  /// In fr, this message translates to:
+  /// **'Gérez les utilisateurs dont vous avez bloqué les messages.'**
+  String get blockedUsersDescription;
+
+  /// No description provided for @blockedUsersEmpty.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucun utilisateur bloqué.'**
+  String get blockedUsersEmpty;
+
+  /// No description provided for @blockedUsersTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Utilisateurs bloqués'**
+  String get blockedUsersTitle;
+
+  /// No description provided for @blockedUsersUnblock.
+  ///
+  /// In fr, this message translates to:
+  /// **'Débloquer'**
+  String get blockedUsersUnblock;
+
+  /// No description provided for @emergencyWipeButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'EFFACER MAINTENANT'**
+  String get emergencyWipeButton;
+
+  /// No description provided for @emergencyWipeConfirmMessage.
+  ///
+  /// In fr, this message translates to:
+  /// **'Seront supprimés définitivement : contacts d\'urgence (noms et numéros), amis de confiance et leurs positions, messages, photos, alertes locales et journal de debug. Le réseau est coupé et l\'application repartira avec une nouvelle identité au prochain lancement.'**
+  String get emergencyWipeConfirmMessage;
+
+  /// No description provided for @emergencyWipeConfirmTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Tout effacer ?'**
+  String get emergencyWipeConfirmTitle;
+
+  /// No description provided for @emergencyWipeDescription.
+  ///
+  /// In fr, this message translates to:
+  /// **'En cas d\'arrestation ou de saisie de l\'appareil : efface vos contacts d\'urgence, le groupe de confiance (amis, positions, photos), les messages, les alertes et le journal local. Action irréversible.'**
+  String get emergencyWipeDescription;
+
+  /// No description provided for @emergencyWipeDoneMessage.
+  ///
+  /// In fr, this message translates to:
+  /// **'Vos informations personnelles et celles de vos amis ont été supprimées de l\'appareil. Fermez puis relancez l\'application pour repartir avec une nouvelle identité.'**
+  String get emergencyWipeDoneMessage;
+
+  /// No description provided for @emergencyWipeDoneTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Données effacées'**
+  String get emergencyWipeDoneTitle;
+
+  /// No description provided for @emergencyWipeTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Effacement d\'urgence'**
+  String get emergencyWipeTitle;
+
+  /// No description provided for @mapGpsUnreliableAccuracy.
+  ///
+  /// In fr, this message translates to:
+  /// **'Précision ± {accuracy} m — l\'itinéraire et les alertes peuvent être erronés.'**
+  String mapGpsUnreliableAccuracy(String accuracy);
+
+  /// No description provided for @mapGpsUnreliableBadge.
+  ///
+  /// In fr, this message translates to:
+  /// **'GPS imprécis (± {accuracy} m) — risque d\'erreur'**
+  String mapGpsUnreliableBadge(String accuracy);
+
+  /// No description provided for @mapGpsUnreliableBadgeUnknown.
+  ///
+  /// In fr, this message translates to:
+  /// **'GPS imprécis — risque d\'erreur'**
+  String get mapGpsUnreliableBadgeUnknown;
+
+  /// No description provided for @mapGpsUnreliableTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Position GPS imprécise'**
+  String get mapGpsUnreliableTitle;
+
+  /// No description provided for @mapGpsUnreliableUnknown.
+  ///
+  /// In fr, this message translates to:
+  /// **'Précision GPS inconnue — l\'itinéraire et les alertes peuvent être erronés.'**
+  String get mapGpsUnreliableUnknown;
+
+  /// No description provided for @routeAccept.
+  ///
+  /// In fr, this message translates to:
+  /// **'Accepter'**
+  String get routeAccept;
+
+  /// No description provided for @routeAlternativesError.
+  ///
+  /// In fr, this message translates to:
+  /// **'Impossible de calculer les alternatives.'**
+  String get routeAlternativesError;
+
+  /// No description provided for @routeCalculatingAlternatives.
+  ///
+  /// In fr, this message translates to:
+  /// **'Calcul des alternatives en cours…'**
+  String get routeCalculatingAlternatives;
+
+  /// No description provided for @routeItinerary.
+  ///
+  /// In fr, this message translates to:
+  /// **'Itinéraire'**
+  String get routeItinerary;
+
+  /// No description provided for @routeNoAlternatives.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucun itinéraire alternatif disponible.'**
+  String get routeNoAlternatives;
+
+  /// No description provided for @routeNotFound.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucun itinéraire trouvé.\nLes blocages actifs empêchent tout passage, ou la position est trop proche de la destination.'**
+  String get routeNotFound;
+
+  /// No description provided for @routeRecalculated.
+  ///
+  /// In fr, this message translates to:
+  /// **'Itinéraire recalculé : {distance} • {duration}'**
+  String routeRecalculated(String distance, String duration);
+
+  /// No description provided for @routeRecommended.
+  ///
+  /// In fr, this message translates to:
+  /// **'Recommandé'**
+  String get routeRecommended;
+
+  /// No description provided for @routeRisk.
+  ///
+  /// In fr, this message translates to:
+  /// **'risque'**
+  String get routeRisk;
+
+  /// No description provided for @routeShowAlternatives.
+  ///
+  /// In fr, this message translates to:
+  /// **'Voir les routes alternatives'**
+  String get routeShowAlternatives;
+
+  /// No description provided for @skinDescription.
+  ///
+  /// In fr, this message translates to:
+  /// **'Choisissez le profil visuel de l\'application.'**
+  String get skinDescription;
+
+  /// No description provided for @skinSectionTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Skin / Apparence'**
+  String get skinSectionTitle;
+
+  /// No description provided for @transitLine.
+  ///
+  /// In fr, this message translates to:
+  /// **'Ligne'**
+  String get transitLine;
+
+  /// No description provided for @transitStopsCount.
+  ///
+  /// In fr, this message translates to:
+  /// **'arrêts'**
+  String get transitStopsCount;
+
+  /// No description provided for @transitTowards.
+  ///
+  /// In fr, this message translates to:
+  /// **'vers'**
+  String get transitTowards;
+
+  /// No description provided for @transitWalkLeg.
+  ///
+  /// In fr, this message translates to:
+  /// **'Marche'**
+  String get transitWalkLeg;
+
+  /// No description provided for @transportModeCar.
+  ///
+  /// In fr, this message translates to:
+  /// **'Voiture'**
+  String get transportModeCar;
+
+  /// No description provided for @transportModePedestrian.
+  ///
+  /// In fr, this message translates to:
+  /// **'Piéton'**
+  String get transportModePedestrian;
+
+  /// No description provided for @transportModeTransit.
+  ///
+  /// In fr, this message translates to:
+  /// **'Transports'**
+  String get transportModeTransit;
+
+  /// No description provided for @validationRequestsDescription.
+  ///
+  /// In fr, this message translates to:
+  /// **'Quand un signalement proche a besoin d\'être confirmé, l\'application vous sollicite (carte centrée sur le point + question Oui/Non). Désactivez cette option pour ne plus être sollicité et rester un simple récepteur.'**
+  String get validationRequestsDescription;
+
+  /// No description provided for @validationRequestsDisabledLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Demandes de confirmation désactivées'**
+  String get validationRequestsDisabledLabel;
+
+  /// No description provided for @validationRequestsEnabledLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Demandes de confirmation activées'**
+  String get validationRequestsEnabledLabel;
+
+  /// No description provided for @validationRequestsStatusDisabled.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucune sollicitation — participation passive'**
+  String get validationRequestsStatusDisabled;
+
+  /// No description provided for @validationRequestsStatusEnabled.
+  ///
+  /// In fr, this message translates to:
+  /// **'Vous pouvez être sollicité pour confirmer un signalement'**
+  String get validationRequestsStatusEnabled;
+
+  /// No description provided for @validationRequestsTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Demandes de confirmation'**
+  String get validationRequestsTitle;
+
+  /// No description provided for @whatsNewClose.
+  ///
+  /// In fr, this message translates to:
+  /// **'C\'est compris'**
+  String get whatsNewClose;
+
+  /// No description provided for @whatsNewSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Résumé des mises à jour de StreetPhare'**
+  String get whatsNewSubtitle;
+
+  /// No description provided for @whatsNewTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Nouveautés'**
+  String get whatsNewTitle;
+
+  /// No description provided for @whatsNewVersionLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Version {version}'**
+  String whatsNewVersionLabel(String version);
+
+  /// No description provided for @skinDefaultLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Par défaut'**
+  String get skinDefaultLabel;
+
+  /// No description provided for @skinDefaultSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Thème StreetPhare classique (ambre / nuit)'**
+  String get skinDefaultSubtitle;
+
+  /// No description provided for @skinMarsAttacksLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Mars Attacks'**
+  String get skinMarsAttacksLabel;
+
+  /// No description provided for @skinMarsAttacksSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Rétro-futuriste pulp : vert sombre, rouge vif, noir d\'encre'**
+  String get skinMarsAttacksSubtitle;
 }
 
 class _AppLocalizationsDelegate

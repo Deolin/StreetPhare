@@ -369,6 +369,15 @@ fonctionnel, `npm test` → 122/122. Le daemon PM2 démarré par la vérificatio
 | `lib/features/map/presentation/map_screen.dart` | **6 140** | 37 | 91 | **2** |
 | `lib/features/settings/presentation/settings_screen.dart` | 3 284 | 5 | 14 | 0 |
 
+> **État au 30/12/2026** après les paliers 1 à 8 (détail plus bas) : `map_screen.dart` fait
+> **4 298 lignes** (35 `setState`, `build` de **118 lignes** qui délègue à 7 `Widget _build…`),
+> 9 fichiers voisins ont été créés ou enrichis dans `lib/features/map/presentation/`
+> (`map_geo_utils.dart`, `event_layer_signature.dart`, `memoized_value.dart`,
+> `widgets/map_*.dart`), et **3 contrôleurs** sont sortis de l'écran :
+> `controllers/gps_reliability_monitor.dart` (138 l., 12 tests),
+> `controllers/off_route_monitor.dart` (117 l., 13 tests) et
+> `controllers/arrival_monitor.dart` (92 l., 10 tests).
+
 Le fichier porte à lui seul : caméra/GPS, marqueurs d'alertes, tuiles, routage, panic, messagerie,
 géorepérage, notifications, thème, tutoriel… dans **un unique `build` monolithique**. C'est le
 principal frein à l'ajout de fonctionnalités (revue de PR, tests impossibles à cibler, 37
@@ -382,7 +391,144 @@ principal frein à l'ajout de fonctionnalités (revue de PR, tests impossibles �
    `SkinController`) : `MapCameraController`, `AlertOverlayController`, `RouteDisplayController` ;
 3. ne garder dans `MapScreen` que la composition + l'abonnement aux contrôleurs.
 
-Effort indicatif : 3 à 5 itérations, chacune testable (532 tests existants comme filet).
+Effort indicatif : 3 à 5 itérations, chacune testable (592 tests comme filet aujourd'hui).
+
+**🟡 Palier 1 fait le 30/12/2026 — widgets feuilles extraits** :
+- 4 nouveaux fichiers dans `lib/features/map/presentation/widgets/` (16 classes devenues
+  publiques `Map…`) : `map_dialogs.dart` (175 l.), `map_markers.dart` (171 l.),
+  `map_overlays.dart` (689 l.), `map_controls.dart` (263 l.), + `map_event_colors.dart` (19 l.) ;
+- `map_screen.dart` : **6 143 → 4 921 lignes (−20 %)** ; `_MapScreenState` reste ~4 800 lignes
+  (35 `setState`, 89 méthodes privées) — c'est le palier suivant ;
+- au passage : la constante `_kEventColors` était **dupliquée** entre `map_screen.dart` et
+  `events_screen.dart` (listes identiques) → unifiée dans `widgets/map_event_colors.dart`
+  (`kMapEventColors`), les deux écrans l'importent ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 539/539.
+
+**🟡 Palier 2 fait le 30/12/2026 — helpers purs, snackbars et dialogues** (15 méthodes privées
+sorties de `_MapScreenState`, aucune n'accédait à son état) :
+- `widgets/map_alert_style.dart` (112 l.) : `alertMarkerColor` / `alertMarkerIcon` /
+  `alertMarkerLabel` / `marsMarkerAsset` — présentation pure d'un `AlertType` ;
+- `map_geo_utils.dart` (115 l.) : `computeBearingDeg`, `splitRouteAtUser(...)` (le cache des
+  distances cumulées est désormais **injecté** par l'appelant : `cumulative:`) et
+  `transportModeToRoutingProfile` ;
+- `widgets/map_snacks.dart` (168 l.) : les 5 `SnackBar` de l'écran (`showRouteSafeProgressSnack`,
+  `showNoDestinationErrorSnack`, `showTransitSnack`, `showTileRateLimitedSnack`,
+  `showReportSnackBar`) passent désormais par `BuildContext` + garde `context.mounted` ;
+- `widgets/map_dialogs.dart` (175 → 342 l.) : + `showEventNoEventWarningDialog`,
+  `showTransitAlightDialog`, `showRoadViolationWarningDialog` ;
+- **`map_screen.dart` : 4 921 → 4 441 lignes** (78 méthodes privées, 35 `setState`) ;
+  **cumulé depuis l'audit : 6 143 → 4 441 lignes (−28 %)** ;
+- 3 gardes `mounted` ajoutés dans `map_screen.dart` là où le `context` est maintenant passé
+  explicitement (lint `use_build_context_synchronously`) ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 539/539.
+
+**🟡 Palier 3 fait le 30/12/2026 — `build` découpé en sous-arbres** :
+- `build` : **~745 → 118 lignes** ; il ne fait plus que la composition
+  (`ValueListenableBuilder(AppLocale)` → thème → `EventManager` → `Scaffold/SafeArea/Stack`) ;
+- 7 sous-arbres extraits en **méthodes privées du State** (le `build` se lit désormais comme une
+  liste de couches) : `_buildMapView({s, isDark, tileUrl, layers})` — la carte FlutterMap, ses
+  tuiles et ses marqueurs (235 l.) —, `_buildMapLoadingOverlay({s})`, `_buildTopBar({s})`,
+  `_buildEventsBar({events})`, `_buildLeftNavDrawer()`, `_buildDestinationIndicator()`,
+  `_buildRightToolsDrawer()` ;
+- les conditions restent **à l'appel** (`if (!_mapReady)`, `if (events.isNotEmpty)`), donc aucune
+  couche conditionnelle ne devient un widget vide inutile ; `context` dans les blocs extraits
+  résout vers `State.context` (même élément) ;
+- `map_screen.dart` : **4 441 → 4 409 lignes** (8 `Widget _build…` au total avec
+  `_buildPlacementTarget`) ; `setState` inchangé (35) ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 539/539.
+
+**🟡 Palier 4 fait le 30/12/2026 — premier contrôleur : `GpsReliabilityMonitor`** :
+- `lib/features/map/presentation/controllers/gps_reliability_monitor.dart` (138 l., `ChangeNotifier`) :
+  porte l'état « position GPS peu fiable » et la **décision d'alerter** — hystérésis de 2 fixes
+  consécutifs, anti-spam 60 s, levée de l'état sur un fix fiable, précision inconnue
+  (`hasAccuracy == false` / non finie / ≤ 0) ; `registerFix(...)` renvoie un `GpsReliabilityEvent`
+  (`reliable`, `recovered`, `pending`, `throttled`, `warn`) et `notifyListeners()` n'est appelé
+  qu'aux transitions d'état ; l'horloge est **injectable** (`clock:`) pour les tests ;
+- `map_screen.dart` : `_gpsUnreliable` et `_gpsUnreliableAccuracy` deviennent de simples
+  **getters** déléguant au contrôleur ; `_updateGpsReliability` ne fait plus que traduire
+  l'événement (log debug + SnackBar) ; 4 champs et 2 constantes privées supprimés ;
+  `dispose()` libère le contrôleur ;
+- **12 nouveaux tests** (`test/gps_reliability_monitor_test.dart`, 172 l.) : la logique
+  d'hystérésis / anti-spam était jusqu'ici **non testable** (enfouie dans un `State` de
+  4 400 lignes) → **539 → 551 tests** ;
+- `map_screen.dart` : 4 409 → **4 383 lignes** ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 551/551.
+
+**🟡 Palier 5 fait le 30/12/2026 — deuxième contrôleur : `OffRouteMonitor`** :
+- `lib/features/map/presentation/controllers/off_route_monitor.dart` (117 l.) : décide **quand**
+  solliciter l'utilisateur après une sortie d'itinéraire — debounce (≥ 4 s **et** ≥ 3 fixes GPS
+  réels consécutifs), désarmement après sollicitation (`armed`), réarmement au retour sur le
+  tracé, anti-spam 45 s, neutralité des fixes ignorés (`offRoute == null`) et des trous de signal ;
+  API : `registerFix({offRoute, promptActive, recalculating})`, `clearDebounce()`, `rearm()`,
+  `reset()` ; horloge injectable ;
+- `map_screen.dart` : 4 champs (`_offRouteArmed`, `_offRouteSince`, `_offRouteConsecutiveFixes`,
+  `_lastOffRoutePromptAt`) et 2 constantes supprimés ; les 7 sites de réinitialisation deviennent
+  `_offRoute.rearm()` / `.reset()` / `.clearDebounce()`, et le bloc de décision de 45 lignes
+  se réduit à un appel suivi de l'action (recalcul automatique en voiture, sinon demande) ;
+- **13 nouveaux tests** (`test/off_route_monitor_test.dart`, 143 l.) → **551 → 564 tests** ;
+- `map_screen.dart` : 4 383 → **4 333 lignes** ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 564/564.
+
+**🟡 Palier 6 fait le 30/12/2026 — troisième contrôleur : `ArrivalMonitor`** :
+- `lib/features/map/presentation/controllers/arrival_monitor.dart` (92 l.) : décide si le fix
+  vaut une félicitation de fin de navigation — rayon 25 m **sur fix fiable**, délai de grâce de
+  8 s après acceptation de l'itinéraire, et **une seule proposition par itinéraire**
+  (`promptShown`, jamais pendant que le dialogue est affiché) ; `checkArrival(...)` renvoie un
+  `ArrivalOutcome` (`notArrived`, `arrived`, `arrivedWithPrompt`) ; `reset()` ; horloge
+  et `gracePeriod` injectables ;
+- `map_screen.dart` : `_checkArrival` réduit à la résolution de la destination + l'appel au
+  contrôleur ; `_arrivalPromptShown` et `_kArrivalGracePeriod` supprimés, 3 sites de
+  réinitialisation remplacés par `_arrival.reset()` ; 4 333 → **4 322 lignes** ;
+- **10 nouveaux tests** (`test/arrival_monitor_test.dart`, 121 l.) → **564 → 574 tests** ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 574/574.
+
+**🟡 Palier 7 fait le 30/12/2026 — signature des couches d'événements en fonction pure** :
+- `lib/features/map/presentation/event_layer_signature.dart` (49 l.) : `computeEventGeometrySignature({localeCode, events, now, userLatLng})`
+  — la clé qui décide si la géométrie des événements (décodage GeoJSON, segments, marqueurs)
+  doit être reconstruite. Elle capture la langue, le code + l'identité de chaque événement, la
+  visibilité du tracé et l'**étape active** (heure **et** position GPS) ; elle était auparavant
+  une méthode privée de `_MapScreenState` mêlant `AppLocale.instance` et `_userPosition` ;
+- `map_screen.dart` : `_computeEventGeometrySignature` supprimée, les 2 appelants
+  (`_onEventsTick`, `_buildEventLayers`) passent explicitement langue et position utilisateur ;
+  4 322 → **4 300 lignes** ;
+- **10 nouveaux tests** (`test/event_layer_signature_test.dart`, 161 l.) : liste vide, stabilité,
+  langue, code, identité d'instance, visibilité, étape active selon l'heure, étape révélée par
+  la proximité GPS (un test a d'ailleurs attrapé un jeu de données où deux étapes partageaient
+  les mêmes coordonnées), absence d'étape, concaténation de plusieurs événements → **574 → 584 tests** ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 584/584.
+
+**🟡 Palier 8 fait le 30/12/2026 — cache mémoïsé des marqueurs (`MemoizedValue`)** :
+- `lib/features/map/presentation/memoized_value.dart` (47 l.) : petite classe pure
+  `MemoizedValue<T>` (`lookup(key)`, `store(key, value)`, `invalidate()`, `isFresh(key)`) qui
+  remplace le motif recopié **trois fois** dans l'écran (`String? _xxxKey` + `List<Marker>
+  _cachedXxx` + comparaison + retour) ;
+- `map_screen.dart` : 6 champs supprimés au profit de 3 objets (`_alertMarkersMemo`,
+  `_trustMarkersMemo`, `_medicMarkersMemo`) ; les 3 builders (`_buildAlertMarkers`,
+  `_buildTrustFriendMarkers`, `_buildStreetMedicMarkers`) passent par `lookup`/`store`/
+  `invalidate` ; 4 300 → **4 298 lignes** ;
+- **8 nouveaux tests** (`test/memoized_value_test.dart`, 83 l.) : clé inconnue, store/lookup,
+  autre clé, remplacement, `invalidate`, liste vide valide (piège classique du « cache vide »),
+  motif d'usage (le builder n'est appelé que si la clé change), conservation de l'identité de la
+  liste → **584 → 592 tests** ;
+- vérifié : `flutter analyze` 0 problème, `dart format` 0 changement, `flutter test` 592/592.
+
+**⚠️ Anomalie repérée au palier 8 (NON corrigée)** — `_onEventsTick` et `_buildEventLayers`
+partagent la même signature de cache (`_eventGeometrySignature`) mais avec deux rôles
+contradictoires : le tick l'**écrit** avant son `setState`
+(`map_screen.dart:3357`) alors que le build ne reconstruit la géométrie que si la signature
+**diffère** de ce champ (`map_screen.dart:3382`). Conséquence : quand le tick détecte un
+changement horaire réel (tracé devenant visible, étape active franchie), le build qui suit
+compare une signature à elle-même et réutilise la géométrie en cache → **le tracé affiché
+resterait obsolète** (comportement présent dès le commit `ec868141`, antérieur à l'audit).
+Correctif proposé (non appliqué, changement de comportement à valider) : ne plus écrire la
+signature dans le tick, mais mémoriser la signature « déjà planifiée » dans un champ séparé
+(`_pendingGeometrySignature`) — le build voit alors `signature != _eventGeometrySignature`,
+reconstruit et met à jour le cache.
+
+**Paliers suivants (non faits)** : `AlertOverlayController` (regrouper les 3 builders de
+marqueurs + tick 1 Hz) puis suppression des `setState` restants (35) en abonnant les sous-arbres
+concernés (`AnimatedBuilder`/`ValueListenableBuilder`) aux contrôleurs au lieu de reconstruire
+tout l'écran.
 
 ### 2.2 🟠 Couches et emplacements de services incohérents
 
@@ -452,6 +598,26 @@ chaîne en dur (`RegExp(r"'[^']*[èéàç][^']*'")`).
 - **reste à faire** (2-3 j) : migrer les 9 fichiers qui lisent encore `AppStrings`, puis supprimer
   `lib/core/i18n/strings.dart` ; les ~1 240 chaînes FR en dur dans 117 fichiers suivent la même
   mécanique, écran par écran.
+
+**✅ Migration TERMINÉE le 30/12/2026** (suite de l'ossature) :
+- **50 clés ajoutées** aux 4 ARB depuis `strings.dart` (46 relevées par l'inventaire + 4 `skin*`),
+  5 avec placeholders (`blockedUsersCount`, `mapGpsUnreliableAccuracy`, `mapGpsUnreliableBadge`,
+  `routeRecalculated`, `whatsNewVersionLabel`) → **301 clés × 4 langues** ;
+- **9 fichiers migrés** : `events_screen`, `map_screen`, `route_result_sheet`, `settings_screen`,
+  `start_screen`, `whats_new_service`, `app_skin`, `theme_controller`, `app_preferences_store`
+  (les 4 derniers n'étaient pas dans l'inventaire initial : ils passaient par
+  `AppLocale.instance.strings`). Les `State` sans `BuildContext` utilisent
+  `lookupAppLocalizations(AppLocale.instance.value.locale)` (synchrone) ; les `replaceFirst('{…}')`
+  sur des clés déjà en ARB (`eventsStepActive`, `mapRouteSafeFailover`, `mapPanicModeMessage`…)
+  deviennent des appels typés (`l10n.eventsStepActive(2, 5)`) ;
+- **`lib/core/i18n/strings.dart` supprimé** (2 151 lignes) ; `AppLocale` réduit à la gestion de la
+  langue courante (88 lignes, plus de cache `strings`) ;
+- **2ᵉ classe `AppStrings`** (`lib/constants/app_constants.dart`, `adminServerUrl`) **supprimée** :
+  la constante est inlinée dans `lib/network/network_config.dart` (fin de la collision de noms) ;
+- `test/whats_new_service_test.dart` adapté (délégués de localisation + locale `fr` dans le
+  harnais, le panneau lisant `AppLocalizations.of(context)`) ; `flutter analyze` 0 problème,
+  `flutter test` 539/539 ;
+- **reste** : les ~1 240 chaînes FR en dur (hors périmètre de cet audit).
 
 ### 2.5 🟡 Tests : bonne base logique, UI non couverte
 
@@ -808,10 +974,10 @@ information exploitable dans six mois.
 | 6 | Archiver `RAPPORT_PROJET.md` + corriger les 2 renvois `docs/` | Doc | 30 min | 🔴 Fausses alertes, liens morts — **✅ fait le 30/12/2026** (16 renvois corrigés, `docs/README.md` créé, 0 lien cassé) |
 | 7 | `applicationId` définitif (sortir de `com.example.*`) | Release | 30 min | 🟠 Bloque une future publication — **✅ fait le 30/12/2026** : `be.streetphare.app` partout (Android, iOS, macOS, Linux, Windows, Dart, serveur, test) |
 | 8 | Activer `strict-casts`, puis `strict-inference`/`strict-raw-types` | Normes | 1 j | 🟠 Bugs de typage dynamique — **✅ fait le 30/12/2026** : 3 modes actifs, 63 remontées corrigées, `flutter analyze` 0 problème |
-| 9 | Trancher l'i18n (option A ou B) et supprimer le système mort | Structure | 2-3 j | 🟠 −140 Ko de code mort, 1 seule source — **🟡 en cours (30/12/2026)** : option A tranchée, `l10n.yaml`, délégué branché, ARB régénérés, `S` supprimé, test de garde ; reste la migration des 9 fichiers `AppStrings` (cf. `docs/I18N.md`) |
+| 9 | Trancher l'i18n (option A ou B) et supprimer le système mort | Structure | 2-3 j | 🟠 −140 Ko de code mort, 1 seule source — **✅ TERMINÉ le 30/12/2026** : option A, `l10n.yaml`, délégué branché, 301 clés × 4 ARB, 9 fichiers migrés, `strings.dart` + `S` + 2ᵉ `AppStrings` supprimés (cf. §2.4 et `docs/I18N.md`) |
 | 10 | Supprimer `S`, le shim `bug_report_service`, `data/` racine | Structure | 1 h | 🟠 Lisibilité — **✅ fait le 30/12/2026** : `S` (étape 9), shim (étape 8), `data/` racine supprimé + dossiers `alerts`/`panic` documentés |
 | 11 | Extraire `src/logger.js` + `src/middleware/rateLimits.js` | Structure | 2 h | 🟡 Dédoublonnage serveur — **✅ fait le 30/12/2026** : `logger.js` (+ `logFor`) importé par 16 modules, `rateLimits.js` (étape 2) |
-| 12 | Découper `map_screen.dart` (widgets + contrôleurs) | Structure | 3-5 j | 🔴 Vélocité future |
+| 12 | Découper `map_screen.dart` (widgets + contrôleurs) | Structure | 3-5 j | 🔴 Vélocité future — **🟡 paliers 1 à 8 faits le 30/12/2026** : 16 widgets, 15 helpers purs/snackbars/dialogues, `build` découpé en 7 sous-arbres, 3 contrôleurs (`GpsReliabilityMonitor`, `OffRouteMonitor`, `ArrivalMonitor`), signature des couches d'événements en fonction pure et cache mémoïsé `MemoizedValue` (+53 tests) (6 143 → 4 298 lignes, −30 % ; `build` 745 → 118 l. ; 532 → 592 tests) ; ⚠️ anomalie de mémoïsation `_eventGeometrySignature` documentée au §2.1 (à corriger) |
 | 13 | ESLint serveur + seuil de couverture en CI | Normes | 2 h | 🟡 Garde-fous durables — **✅ fait le 30/12/2026** : `eslint@10` (0 problème, étape CI), cliquet de couverture 18 % (mesuré 19,21 %) |
 | 14 | Remplacer les 59 `catch (_) {}` par un log de debug | Qualité | 2 h | 🟡 Observabilité — **✅ fait le 30/12/2026** : helper `debugIgnored(tag, e)` + 59 sites / 18 fichiers convertis |
 | 15 | Script unique `scripts/dev.mjs` (fin de la dualité bash/PS) | DX | 3 h | 🟡 Facilité de codage — **✅ fait le 30/12/2026** : `dev.mjs` (12 commandes) + CONTRIBUTING §5 + docs/I18N |
@@ -826,7 +992,7 @@ puis 4 et 8, puis 9-12 en tâche de fond.
 ```powershell
 flutter analyze                                  # 0 issue
 dart format --output=none --set-exit-if-changed lib test
-flutter test                                     # 532 passés
+flutter test                                     # 592 passés (532 à l'audit)
 cd server; npm test                              # 83 passés
 cd server; npm audit ; npm outdated --json
 flutter pub outdated

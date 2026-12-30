@@ -9,6 +9,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../i18n/app_locale.dart';
 import 'skins/mars_attacks_theme.dart';
 import 'streetphare_theme.dart';
@@ -29,7 +30,7 @@ enum AppSkin {
 
   /// Libellé affiché dans l'UI des paramètres.
   String get label {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     return switch (this) {
       AppSkin.defaultSkin => s.skinDefaultLabel,
       AppSkin.marsAttacks => s.skinMarsAttacksLabel,
@@ -38,7 +39,7 @@ enum AppSkin {
 
   /// Sous-titre descriptif affiché dans l'UI des paramètres.
   String get subtitle {
-    final s = AppLocale.instance.strings;
+    final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     return switch (this) {
       AppSkin.defaultSkin => s.skinDefaultSubtitle,
       AppSkin.marsAttacks => s.skinMarsAttacksSubtitle,
