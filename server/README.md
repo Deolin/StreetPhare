@@ -269,6 +269,7 @@ Limites & repli :
 
 | Variable | Défaut | Description |
 |---|---|---|
+| `ROUTING_GRAPH_DIR` | `server/data` | Dossier des graphes statiques `fleurus.graph.json` / `fleurus.car.graph.json` (non versionnés — générés par `node scripts/build_routing_graph.js`) |
 | `ROUTING_TILE_CACHE_DIR` | `server/data/tiles` | Dossier de cache des tuiles |
 | `ROUTING_TILE_TTL_DAYS` | `30` | Jours sans utilisation avant suppression |
 | `ROUTING_TILE_SIZE_DEG` | `0.1` | Taille d'une tuile (degrés) |

@@ -2,7 +2,8 @@
 //
 // Moteur de routage piéton embarqué côté serveur (Dijkstra en mémoire).
 // Charge le graphe compact généré par scripts/build_routing_graph.js
-// (server/data/fleurus.graph.json) et calcule des itinéraires sans
+// (server/data/fleurus.graph.json — dossier surchargeable via l'option
+// `graphDir` ou la variable ROUTING_GRAPH_DIR) et calcule des itinéraires sans
 // dépendance native. Aucune requête vers OSRM/GraphHopper externe.
 
 const fs = require('fs');
@@ -281,7 +282,19 @@ function routeInGraph(g, connected, fromLat, fromLon, toLat, toLon, avoidPoints,
 }
 
 class RoutingEngine {
-  constructor() {
+  /**
+   * @param {{ graphDir?: string }} [options]
+   *   `graphDir` : dossier contenant `fleurus.graph.json` (piéton) et
+   *   `fleurus.car.graph.json` (voiture). Défaut : `server/data`
+   *   (surchargeable par la variable d'environnement `ROUTING_GRAPH_DIR`).
+   *   Ce dossier n'étant pas versionné (données d'exécution, cf. `.gitignore`),
+   *   les tests injectent un dossier temporaire contenant un graphe de test.
+   */
+  constructor(options = {}) {
+    this.graphDir =
+      (options && options.graphDir) ||
+      process.env.ROUTING_GRAPH_DIR ||
+      path.join(__dirname, '..', '..', 'data');
     this.graph = null; // graphe piéton
     this.carGraph = null; // graphe voiture (optionnel)
     this.connected = [];
@@ -295,10 +308,11 @@ class RoutingEngine {
 
   load() {
     if (this.graph) return this.graph;
-    const file = path.join(__dirname, '..', '..', 'data', 'fleurus.graph.json');
+    const file = path.join(this.graphDir, 'fleurus.graph.json');
     if (!fs.existsSync(file)) {
       throw new Error(
-        'Graphe de routage absent. Exécutez : node scripts/build_routing_graph.js',
+        `Graphe de routage absent (${file}). ` +
+          'Exécutez : node scripts/build_routing_graph.js',
       );
     }
     this.graph = JSON.parse(fs.readFileSync(file, 'utf-8'));
@@ -307,7 +321,7 @@ class RoutingEngine {
       if (this.graph.adj[i].length > 0) this.connected.push(i);
     }
     // Graphe voiture (routes carrossables + sens uniques) — optionnel.
-    const carFile = path.join(__dirname, '..', '..', 'data', 'fleurus.car.graph.json');
+    const carFile = path.join(this.graphDir, 'fleurus.car.graph.json');
     if (fs.existsSync(carFile)) {
       this.carGraph = JSON.parse(fs.readFileSync(carFile, 'utf-8'));
       this.carConnected = [];

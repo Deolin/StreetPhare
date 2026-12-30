@@ -94,8 +94,10 @@ jobs:
       - name: Installer les dépendances
         run: npm ci --no-audit --no-fund
 
-      # Les tests n'ont aucun accès réseau (Overpass simulé via `fetchOsmXml`)
-      # et tolèrent l'absence de `server/.env` (valeurs de développement).
+      # Les tests n'ont aucun accès réseau (Overpass simulé via `fetchOsmXml`,
+      # graphe de routage de test embarqué dans `test/routing.test.js` — les
+      # graphes `server/data/fleurus*.graph.json` ne sont pas versionnés) et
+      # tolèrent l'absence de `server/.env` (valeurs de développement).
       - name: Lancer les tests (node --test)
         env:
           NODE_ENV: test
