@@ -1,0 +1,575 @@
+# Audit technique StreetPhare — 30/12/2026
+
+> Périmètre : client Flutter (`lib/`, `test/`, `android/`), serveur Node.js (`server/`),
+> site vitrine (`web_vitrine/`), CI (`.github/`), outillage (`scripts/`, `.vscode/`) et documentation.
+> Toutes les mesures ci-dessous ont été exécutées sur le dépôt local (analyse statique, formatage,
+> tests, `npm audit`, `pub outdated`), sur l'état du dépôt au **commit `ef75a588`**.
+> Les constats de sécurité ont été revérifiés après le merge de la PR Dependabot #49 : ils tiennent
+> tous (seules les plages `nodemon`/`nodemailer` ont été légèrement relevées).
+
+---
+
+## 0. État des lieux vérifié
+
+| Contrôle | Commande | Résultat |
+| --- | --- | --- |
+| Analyse statique client | `flutter analyze` | ✅ **0 problème** (166 fichiers, ~59 400 lignes) |
+| Formatage | `dart format --set-exit-if-changed lib test` | ✅ 0 fichier à reformater (218 fichiers) |
+| Tests client | `flutter test` | ✅ **532 tests passés** (52 fichiers, ~8 950 lignes) |
+| Tests serveur | `npm test` (`node --test`) | ✅ **83 tests passés** (9 fichiers) — **95** après ajout de `test/auth_middleware.test.js` |
+| Audit dépendances serveur | `npm audit` | 🟠 2 vulnérabilités *moderate* (`pm2` → `semver`, dev uniquement) |
+| Dépendances serveur obsolètes | `npm outdated` | 🟡 `node-cron` 4.6.2→4.7.0, `nodemailer` 11.4.0→11.4.1, `nodemon` 3.1.14→3.1.15 |
+| Dépendances client obsolètes | `flutter pub outdated` | 🟡 `hive_ce` 2.26.7→2.28.1, `hive_ce_flutter` 2.6.4→2.8.0, `hive_ce_generator` 1.13.2→1.13.3, `flutter_svg` 2.5.1→2.6.0, `wakelock_plus` 1.8.0→1.8.2 |
+| Secrets versionnés | `git ls-files` | ✅ `server/.env`, `server/data/` et `web_vitrine/*_submissions` ne sont **pas** suivis |
+| TODO/FIXME/HACK | recherche sensible à la casse | ✅ **0** (les 104 occurrences d'une recherche insensible étaient des faux positifs `toDouble`/`FixMeasuredAt`) |
+
+**Tailles** : client ≈ 59 400 lignes Dart / 166 fichiers ; serveur ≈ 10 000 lignes JS (src) ;
+tests ≈ 10 400 lignes cumulées. Ratio tests/production ≈ 1:7 — correct pour la logique métier,
+faible sur l'UI (aucun test de widget sur les écrans les plus lourds).
+
+---
+
+## 1. Sécurité
+
+### 1.1 🔴 JWT accepté dans l'URL (`?token=`) → fuite de jetons dans les logs
+
+`server/src/auth/rbac.js:52-54` accepte le jeton d'authentification en paramètre de requête :
+
+```js
+if (!token && req.query && req.query.token) {
+  token = req.query.token;
+}
+```
+
+Or **chaque** requête est journalisée avec son URL complète :
+`server/src/primary.js:106` (`req.originalUrl`), `morgan` (ligne 120), et le log d'accès Caddy
+(`Caddyfile:119`, format JSON incluant l'URI). Un jeton administrateur (8 h de validité, rôle
+`superadmin`) se retrouve donc en clair dans `/var/log/caddy/*.log` et `logs/primary-out.log`,
+fichiers partagés/basculés/archivés.
+
+**Correctif** (5 min, sans régression fonctionnelle connue) : supprimer ce repli, le client
+envoyant déjà `Authorization: Bearer …` ; pour le WebSocket, lire le jeton dans le premier
+message ou dans l'en-tête `Sec-WebSocket-Protocol` (déjà implémenté via `verifyWsToken`).
+
+```js
+// server/src/auth/rbac.js — à retirer
+// if (!token && req.query && req.query.token) { token = req.query.token; }
+```
+
+Recommandations complémentaires : ne jamais logger la query des routes `/api/auth/*`
+(elider `token=`), et réduire `JWT_EXPIRES_IN` par défaut (`8h` → `2h`) pour les rôles admin.
+
+**✅ Appliqué le 30/12/2026** :
+- `rbac.js` : le repli `?token=` est supprimé ; seul `Authorization: Bearer …` est accepté
+  (le handshake WebSocket conserve la lecture de l'URL, un navigateur ne pouvant pas définir
+  d'en-tête lors d'un `upgrade`) ;
+- nouveau module `server/src/httpLogger.js` : `redactUrl()` remplace `?token=…` par `token=***`
+  — utilisé par le logger maison, par `morgan` (token `:url-safe`), par la ligne `[UPGRADE]`
+  de `primary.js`, par les handlers `RATELIMIT` et par les logs `AUTH` de `rbac.js` ;
+  le bloc dupliqué `primary.js` / `backup.js` est remplacé par un appel unique
+  `installHttpLogging(app)` (format identique sur les deux serveurs) ;
+- `server/Caddyfile` : les journaux d'accès passent par `format filter { wrap json fields { request>uri query { replace token *** } } }` (validé avec `caddy validate` puis vérifié en conditions réelles : `"uri":"/admin-ws?token=%2A%2A%2A&x=1"`) ;
+- tests : `server/test/auth_middleware.test.js` (12 tests) — jeton en query refusé (401),
+  Bearer accepté, jeton forgé refusé (403), `verifyWsToken` inchangé, masquage effectif des
+  deux loggers (dont un test bout en bout via un serveur HTTP jetable).
+
+**Reste à faire (suivi)** : le JWT admin transite toujours en query string lors du handshake
+`/admin-ws`. Il n'est plus journalisé, mais reste visible dans l'historique du navigateur et
+dans le `Referer` éventuel. Solution cible : passer le jeton par le sous-protocole WebSocket
+(`Sec-WebSocket-Protocol: bearer.<jwt>`) ou par un ticket court à usage unique échangé sur
+`/api/auth/ws-ticket` ; les logs ne contiendront alors plus aucun jeton du tout.
+⚠️ Les serveurs actuellement en fonctionnement (Caddy PID 12528, Backup PID 16364) exécutent
+encore l'ancien code : un redémarrage est nécessaire pour activer le correctif.
+
+### 1.2 🔴 Quotas anti-abus contournables (clé de rate-limit fournie par le client)
+
+`server/src/routes/api.js:37-46` dérive la clé de quota de `body.userId` / `body.peerId` /
+`x-user-id` — valeurs **entièrement contrôlées par l'appelant** :
+
+```js
+const uid = body.userId || body.peerId || headers['x-user-id'] || headers['x-peer-id'];
+if (uid && ...) return `u:${uid.trim()}`;
+```
+
+Un script qui fait tourner un `userId` aléatoire à chaque requête n'est jamais limité
+(le limiteur global de `primary.js:124-156` utilise la même fonction). Les limites
+« 3 signalements / 5 min », « 5 soumissions / 15 min » et « 30 messages / min » sont donc
+décoratives contre un client malveillant.
+
+**Correctif** : composer la clé (IP **+** identifiant) pour les routes anti-abus, ou exiger un
+jeton éphémère signé par le serveur :
+
+```js
+function userKeyGenerator(req) {
+  const uid = (req.body?.userId || req.body?.peerId || req.headers['x-user-id'] || req.headers['x-peer-id'] || '').trim();
+  const ip = ipKeyGenerator(req.ip);
+  return uid ? `u:${uid}|ip:${ip}` : `ip:${ip}`;
+}
+```
+(Conserver `u:${uid}` seul pour le limiteur « messages » afin de ne pas pénaliser un NAT
+partagé — mais alors uniquement derrière authentification.)
+
+### 1.3 🔴 Street-Medic : identité = `userId` en clair, positions exposées publiquement
+
+`server/src/routes/streetmedic.js` n'utilise **aucun** middleware d'authentification. L'identité
+de l'appelant est un `userId` transmis dans le corps/la query, or cet identifiant éphémère
+circule en clair dans les charges utiles mesh/WS.
+
+Conséquences :
+- `GET /api/streetmedic/active` (ligne 42) renvoie les **positions temps réel** des volontaires
+  à n'importe qui, sans authentification ni consentement vérifié par requête ;
+- `GET /api/streetmedic/missions?userId=X` (ligne 61) et `GET /api/streetmedic/missions/:id`
+  (ligne 68) exposent le lieu de l'appel, la note et le suivi du blessé ;
+- `POST /missions/:id/accept|complete|cancel|track` prennent le `userId` comme preuve d'identité :
+  un tiers qui connaît l'identifiant peut clôturer ou détourner une mission.
+
+**Recommandations** (par ordre de coût) :
+1. Ne publier la position d'un volontaire que si `sharing === true` et restreindre `/active` aux
+   clients porteurs d'un jeton d'événement ;
+2. émettre côté serveur un **jeton éphémère signé** (`HMAC-SHA256(userId|eventId|exp)`) que le
+   client renvoie dans `Authorization` : cela protège d'un coup tous les endpoints « citoyen »
+   (alertes, votes, streetmedic, groupe de confiance) sans introduire de compte utilisateur ;
+3. vérifier que les GET de `/api/streetmedic/*` sont bien couverts par `auditMiddleware`.
+
+### 1.4 🟠 CORS « reflète tout » avec credentials
+
+`server/src/primary.js:83` : `cors({ origin: true, credentials: true })`. Tout site tiers obtient
+`Access-Control-Allow-Origin: <son origine>` + `Allow-Credentials: true`. Sur un poste où un
+administrateur est connecté au dashboard, cela autorise des appels authentifiés cross-origin.
+
+**Correctif** : liste blanche explicite.
+
+```js
+const ALLOWED_ORIGINS = new Set([
+  'https://streetphare.ddns.net',
+  'https://streetphare.be',
+  'http://localhost:3000',
+]);
+app.use(cors({
+  origin: (origin, cb) => cb(null, !origin || ALLOWED_ORIGINS.has(origin)),
+  credentials: true,
+}));
+```
+(Les clients Flutter mobiles n'envoient pas d'`Origin` : `!origin` les laisse passer.)
+
+### 1.5 🟠 Corps de requête jusqu'à 10 Mo sur *toutes* les routes
+
+`primary.js:84-85` : `express.json({ limit: '10mb' })` + `urlencoded({ limit: '10mb' })`.
+Aucune route n'a besoin de 10 Mo (le plus gros est un rapport de bug, ~100 Ko). Un POST de 10 Mo
+répété sature le processus unique (`instances: 1` dans `ecosystem.config.js`).
+
+**Correctif** : `limit: '256kb'` par défaut + limite spécifique sur les routes qui en ont besoin
+(`/api/bug-reports`, `/api/admin/events`) et refus explicite `413`.
+
+### 1.6 🟠 Proxy de tuiles : paramètres non validés, aucun cache
+
+`primary.js:200-215` : `app.get('/tiles/:z/:x/:y.png')` interpole `z/x/y` **sans validation**
+dans l'URL amont `https://tile.openstreetmap.org/${z}/${x}/${y}.png`. Un `z` valant `..` ou un
+segment encodé permet de sortir du schéma de tuiles, et chaque requête refait un aller-retour
+Internet (aucun cache disque/mémoire ; `Cache-Control` posé uniquement côté client).
+
+**Correctif** : valider `z∈[0,19]`, `x,y` numériques et cohérents avec `2^z` ; ajouter un cache
+disque (le dossier `server/data/tiles` existe déjà) ; respecter la politique d'usage OSM
+(`User-Agent` déjà présent, mais un cache est exigé en pratique).
+
+```js
+if (!/^\d{1,2}$/.test(z) || !/^\d{1,7}$/.test(x) || !/^\d{1,7}$/.test(y)) {
+  return res.status(400).json({ error: 'Coordonnées de tuile invalides' });
+}
+```
+
+### 1.7 🟡 Endpoints PHP de la vitrine sans limitation ni taille maximale
+
+`web_vitrine/api/report_bug.php` et `submit_event.php` : `php://input` lu sans borne de taille,
+écriture disque (`file_put_contents`) sans quota, aucun rate-limit, `Access-Control-Allow-Origin: *`.
+Un bot peut remplir `web_vitrine/bug_reports/` et déclencher autant d'appels amont vers
+`streetphare.ddns.net`.
+
+**Correctif** : rejeter `strlen($raw) > 64 * 1024`, quota par IP (compteurs fichier ou
+`limit_req` côté serveur web), expurger les données personnelles avant écriture.
+
+### 1.8 🟡 `applicationId` encore un placeholder
+
+`android/app/build.gradle.kts:87` : `applicationId = "com.example.flutter_streetphare"`.
+Sans conséquence avant publication, mais **après** une première mise en ligne le changer casse la
+mise à jour en place (l'app devient une autre app). À figer **avant** la première release publique
+(ex. `be.streetphare.app`), et à répercuter (deep-links, `Info.plist` iOS, `web`).
+
+### 1.9 🟡 Double journalisation de chaque requête
+
+`primary.js` journalise chaque requête **deux fois** : logger maison (lignes 102-108) **et**
+`morgan` (ligne 120). Coût disque/CPU ×2 et deux formats à corréler. Choisir l'un des deux
+(enrichir le token `morgan` avec l'IP et l'utilisateur, puis supprimer le logger maison).
+
+### 1.10 🟡 Dépendances — 2 avis *moderate* (dev)
+
+`npm audit` : `semver < 7.8.6` (ReDoS, GHSA-rfgr-cjwv-66j6) embarqué par `pm2@7`. Correctif
+proposé par npm : rétrograder `pm2` en 6.0.11 (changement majeur). Options :
+- le plus propre : **retirer `pm2` des devDependencies** — le dépôt fournit déjà des unités
+  systemd (`server/deploy/*.service`) qui assurent redémarrage et démarrage au boot ;
+- sinon `overrides: { "pm2": { "semver": "^7.8.6" } }` + relance des tests.
+
+### 1.11 Points forts à conserver
+
+- `server/src/config.js` **refuse de démarrer** en `NODE_ENV=production` avec `MASTER_KEY`,
+  `JWT_SECRET` ou `ADMIN_HASH` par défaut → garde-fou efficace.
+- `.env`, `server/data/`, soumissions vitrine correctement ignorés (le rapport du 10/10/2026 qui
+  signalait `.env` versionné est **obsolète** — voir §5).
+- Chiffrement client cohérent : AES-256-CBC **+ HMAC-SHA256** (chiffrement authentifié via
+  `cryptography`), sel unique par ciphertext, PBKDF2 100 000 itérations **délégué à un isolate**
+  (`lib/database/crypto_utils.dart:69-89`) → pas de blocage UI / ANR.
+- `helmet`, `express-rate-limit`, `trust proxy` borné à 1 saut, TLS/HSTS assurés par Caddy,
+  `algorithms: ['HS256']` explicite sur chaque `jwt.verify`.
+- Journal d'audit des requêtes mutantes d'administration (`auditMiddleware`) et routes
+  `/api/admin/simulation/*` neutralisées en production (double garde `NODE_ENV` + permission
+  `simulateAccess`).
+
+---
+
+## 2. Améliorations structurelles
+
+### 2.1 🔴 `map_screen.dart` : 6 140 lignes, 1 seul `build`
+
+| Fichier | Lignes | `setState` | Méthodes privées | `Widget _build…` |
+| --- | ---: | ---: | ---: | ---: |
+| `lib/features/map/presentation/map_screen.dart` | **6 140** | 37 | 91 | **2** |
+| `lib/features/settings/presentation/settings_screen.dart` | 3 284 | 5 | 14 | 0 |
+
+Le fichier porte à lui seul : caméra/GPS, marqueurs d'alertes, tuiles, routage, panic, messagerie,
+géorepérage, notifications, thème, tutoriel… dans **un unique `build` monolithique**. C'est le
+principal frein à l'ajout de fonctionnalités (revue de PR, tests impossibles à cibler, 37
+`setState` qui reconstruisent tout l'arbre).
+
+**Cible de refactoring** (sans nouvelle dépendance, en réutilisant les patterns déjà en place) :
+1. extraire des **widgets feuilles** (marqueur d'alerte, FAB de signalement, bandeau transport,
+   contrôle de zoom, feuille d'itinéraire) dans `features/map/presentation/widgets/` ;
+2. extraire les **contrôleurs** dans `features/map/presentation/controllers/` en
+   `ChangeNotifier`/`ValueNotifier` (pattern déjà utilisé par `ThemeController`, `AppLocale`,
+   `SkinController`) : `MapCameraController`, `AlertOverlayController`, `RouteDisplayController` ;
+3. ne garder dans `MapScreen` que la composition + l'abonnement aux contrôleurs.
+
+Effort indicatif : 3 à 5 itérations, chacune testable (532 tests existants comme filet).
+
+### 2.2 🟠 Couches et emplacements de services incohérents
+
+Les services vivent dans **cinq** endroits différents :
+
+| Emplacement | Exemples |
+| --- | --- |
+| `lib/services/` (18 fichiers) | `notification_service`, `permission_service`, `version_check_service` |
+| `lib/core/services/` (2) | `permission_guard_service`, `report_service` |
+| `lib/core/network/` (4) | `peer_counter_service`, `shared_http_client` |
+| `lib/network/` (20) | `p2p_mesh_service`, `sync_service`, `failover_manager` |
+| `lib/features/<f>/presentation/` | `geofencing_service`, `streetmedic_service`, `trust_group_service` |
+
+Deux namespaces réseau coexistent (`core/network` vs `network`), et des services métier sont
+placés dans `presentation/` (couche UI). **Convention proposée** (à écrire dans `CONTRIBUTING.md`) :
+
+- `features/<f>/{domain (modèles), data (accès données), application (services), presentation (UI)}` ;
+- services transverses → `core/services/` uniquement ; `lib/services/` et `lib/network/` deviennent
+  des shims de compatibilité puis disparaissent.
+
+Inutile de tout déplacer d'un coup : un fichier à la fois, avec ré-export pendant la transition —
+motif déjà pratiqué par `lib/services/bug_report_service.dart`.
+
+### 2.3 🟠 Doublons et code mort identifiés
+
+| Élément | Constat | Action |
+| --- | --- | --- |
+| `lib/services/bug_report_service.dart` | Shim `@Deprecated` + accès `(report as dynamic).title` | Supprimer après migration des appelants |
+| `lib/core/i18n/app_localizations.dart` | Classe `S` (`S.init`/`S.current`) **jamais utilisée** (0 appelant) + `static late` non réentrant | Supprimer |
+| `lib/l10n/*.dart` (5 fichiers générés, ~140 Ko) | Versionnés sans `l10n.yaml` ; **aucun `AppLocalizations.delegate` dans `MaterialApp`** → pipeline ARB non branché | Voir §2.4 |
+| `data/{moderators,scouts,eventAdmins}.json` (racine) | Tableaux vides, **doublon** de `server/data/*.json` réellement lu par les services | Supprimer (risque d'éditer le mauvais fichier) |
+| `lib/features/alerts/`, `lib/features/panic/` | Ne contiennent qu'un `README.md` | Documenter la cible ou supprimer |
+
+### 2.4 🟠 Deux systèmes d'internationalisation en parallèle
+
+- **`lib/core/i18n/strings.dart`** : 2 151 lignes, 4 langues, **écrit à la main**, consommé via
+  `AppLocale.instance.strings` par 8 écrans seulement ;
+- **`lib/l10n/app_{fr,en,nl,de}.arb`** + `gen-l10n` : jamais branché au `MaterialApp`
+  (`main.dart:612-616` ne contient que les délégués `Global*`).
+
+Mesure : **1 242 chaînes françaises en dur** dans **117 fichiers** de `lib/` (hors `strings.dart`
+et `l10n/`). L'application est donc en pratique monolingue tout en embarquant deux
+infrastructures de traduction, dont une morte (~140 Ko de Dart généré).
+
+**Décision à prendre (une seule fois)** :
+- **Option A (recommandée)** — garder `.arb` : ajouter `l10n.yaml`, enregistrer
+  `AppLocalizations.delegate` dans `main.dart`, migrer écran par écran (`settings`, `map`,
+  `start_screen` d'abord), puis supprimer `strings.dart` ;
+- **Option B** — garder `strings.dart` : supprimer `lib/l10n/*.dart`/`*.arb` et `S`, documenter
+  l'i18n manuelle (moins standard, mais zéro code mort).
+
+Garde-fou simple dans les deux cas : un test qui échoue si un écran migré contient à nouveau une
+chaîne en dur (`RegExp(r"'[^']*[éèàç][^']*'")`).
+
+### 2.5 🟡 Tests : bonne base logique, UI non couverte
+
+532 tests client / 83 tests serveur, tous verts, mais :
+- 11 `testWidgets` seulement, et **aucun fichier de test ne référence `map_screen.dart` ni
+  `settings_screen.dart`** (les 2 fichiers les plus critiques, 9 400 lignes à eux deux) ;
+- pas de seuil de couverture en CI (`flutter test --coverage` n'existe que dans une tâche VS Code) ;
+- côté serveur, `streetmedic` et le proxy de tuiles ne sont pas couverts (routage, consensus,
+  audit, version check, simulation le sont).
+
+Ajout CI minimal (job `analyze-and-test`, après `flutter test`) :
+
+```yaml
+- name: Couverture minimale
+  run: flutter test --coverage && bash scripts/check_coverage.sh 35
+```
+
+### 2.6 🟡 Serveur : logique dupliquée et helpers à centraliser
+
+- Le helper `log(category, message)` (horodatage + `console.log`) est **recopié** dans
+  `primary.js:50-62` et `rbac.js:26-38` → extraire `src/logger.js` (format unique, testable) ;
+- `userKeyGenerator` et les 3 limiteurs vivent dans `routes/api.js` mais sont consommés par
+  `primary.js` (import croisé route → serveur) → `src/middleware/rateLimits.js` ;
+- `store.js` (1 429 lignes) cumule persistance JSON, consensus, géorepérage, streetmedic et
+  événements → découper par domaine (`store/alerts.js`, `store/events.js`, `store/medic.js`)
+  derrière un même mécanisme d'écriture atomique.
+
+### 2.7 🟡 Scripts : dualité bash / PowerShell à rationaliser
+
+`scripts/` contient 22 fichiers, dont des **doublons fonctionnels** : `sync_branding.js` **et**
+`sync_branding.ps1` ; `lint.sh`, `test_unit.sh`, `build_runner.sh`, `cleanup.sh` n'existent qu'en
+bash (le poste de dev principal est Windows → obligé de passer par `.vscode/tasks.json`, qui
+compense avec 24 tâches).
+
+**Proposition** : implémentation unique en Node.js (déjà le cas pour `sync_branding.js`,
+`orchestrate.js`), les `.ps1`/`.sh` devenant des enveloppes d'une ligne. Un `scripts/dev.mjs` avec
+`dev format|analyze|test|coverage|server-test` remplacerait la moitié des entrées actuelles.
+
+---
+
+## 3. Respect des normes de codage
+
+### 3.1 Ce qui est déjà exemplaire
+
+- `analysis_options.yaml` : `unawaited_futures: error`, `avoid_print`, `prefer_single_quotes`,
+  `prefer_const_*`, `close_sinks`, `always_declare_return_types`, `directives_ordering`,
+  `sort_constructors_first` — et **zéro violation** sur 59 k lignes ;
+- `dart format` intégré à la CI (`--set-exit-if-changed`) : vert ;
+- CI complète et cohérente : lint des scripts shell/Node/PowerShell, validation YAML des
+  workflows, vérification de la contrainte SDK, `sync_branding --check` ;
+- Serveur : commentaires d'en-tête systématiques sur chaque module, conventions homogènes
+  (`require` en tête, `module.exports`, JSDoc `///`), tests `node --test` sans dépendance externe ;
+- `package-lock.json` versionné et vérifié par un garde-fou explicite dans la CI.
+
+### 3.2 🟠 Modes stricts du langage non activés
+
+`analysis_options.yaml` n'active pas les analyses strictes du langage :
+
+```yaml
+analyzer:
+  language:
+    strict-casts: true        # pas de cast implicite dynamic → T
+    strict-inference: true    # pas d'inférence qui retombe sur dynamic
+    strict-raw-types: true     # pas de List/Map sans paramètre de type
+```
+
+C'est ce qui aurait détecté `(report as dynamic).title` dans le shim
+`lib/services/bug_report_service.dart:26-31`. À activer progressivement : une seule entrée
+`strict-casts` d'abord, corriger les remontées, puis les deux autres.
+
+Règles complémentaires à coût quasi nul : `require_trailing_commas` (stabilité des diffs),
+`avoid_dynamic_calls`, `prefer_final_locals`, `always_use_package_imports` (le dépôt mélange les
+imports relatifs et `package:flutter_streetphare/...`).
+
+### 3.3 🟠 59 blocs `catch (_) {}` totalement silencieux
+
+Mesure : **59 occurrences** de `catch (_) {}` dans `lib/`. Certaines sont légitimes (nettoyage de
+cache), mais dans les chemins réseau/crypto/migration elles masquent des pannes réelles (le projet
+dispose pourtant de `lib/debug/client_debug_logger.dart`, disponible partout).
+
+**Règle proposée** : jamais de `catch` vide sans commentaire ; au minimum
+`ClientDebugLogger.log('TAG', 'échec x: $e')` sous `kDebugMode`, ou un `// ignore: …` justifié.
+
+### 3.4 🟡 Serveur : aucune norme de style outillée
+
+Pas d'ESLint ni de Prettier configuré pour `server/` — un `.prettierignore` existe à la racine du
+dépôt mais **orphelin** (aucun `package.json` racine, donc aucune config Prettier ne le lit). Le
+serveur représente ~10 000 lignes : ajouter `eslint` + `eslint --max-warnings=0` dans le job
+`scripts-lint`, avec un minimum vital : `no-unused-vars`, `no-undef`,
+`no-prototype-builtins`, `eqeqeq`, `no-eval`. (Sinon : supprimer le `.prettierignore` orphelin.)
+
+### 3.5 🟡 Imports et conventions hétérogènes côté Dart
+
+- mélange `import 'package:flutter_streetphare/...'` (absolu) et `import '../core/...'`
+  (relatif) selon les fichiers ;
+- `lib/constants/app_constants.dart` (1 fichier) coexiste avec `lib/core/config/app_config.dart` :
+  deux sources de constantes, et `AppConfig` contient des URLs en dur dont un repli
+  `http://10.0.2.2:3000` (émulateur) — acceptable, mais ce repli n'est pas gardé par `kDebugMode` :
+  à conditionner explicitement pour éviter un repli HTTP en release.
+
+### 3.6 🟡 Versionnage incohérent dans les commentaires
+
+L'application est en `0.6.1-alpha` (`pubspec.yaml`), mais **29 commentaires** portent encore des
+libellés `v3.0`/`v3.1`/`v3.2`/`v3.3.4`/`v3.4.0` (`ble_transport.dart`, `relay_transport.dart`,
+`hive_messaging_screen.dart`, `primary.js`, `config.js`…). Le `README.md` interdit pourtant
+explicitement ces libellés dans la doc. Nettoyage mécanique (remplacer par un renvoi à la date ou
+au numéro d'anomalie) pour éviter de fausses pistes de bisect.
+
+### 3.7 🟡 Nommage : collisions de noms de fichiers
+
+Deux fichiers `app_localizations.dart` (un généré dans `lib/l10n/`, un manuel dans
+`lib/core/i18n/`) et deux `bug_report_service.dart`. Le lecteur (et les résultats de recherche
+globale) ne peut pas trancher sans ouvrir le fichier. Voir §2.3/§2.4 pour la résolution.
+
+---
+
+## 4. Mises à jour possibles
+
+### 4.1 Serveur Node.js (`server/`)
+
+| Paquet | Actuel | Cible | Type |
+| --- | --- | --- | --- |
+| `node-cron` | 4.6.2 | 4.7.0 | mineure |
+| `nodemailer` | 11.4.0 | 11.4.1 | patch |
+| `nodemon` (dev) | 3.1.14 | 3.1.15 | patch — **plage déjà bumpée** par Dependabot (PR #49), il reste à faire `npm install` pour matérialiser 3.1.15 dans `node_modules` |
+| `pm2` (dev) | 7.0.x | voir §1.10 | avis `moderate` (semver ReDoS) |
+
+```powershell
+cd server
+npm update node-cron nodemailer nodemon
+npm audit          # doit retomber à 0 si pm2 est retiré ou surchargé
+npm test           # 83 tests, ~6 s
+```
+
+Node.js 26.3.0 est installé localement ; la CI utilise `node-version: "22"`. Aligner (passer la CI
+en 24 LTS, ou fixer `.nvmrc`/`engines` dans `package.json` pour rendre l'attendu explicite).
+
+### 4.2 Client Flutter (`pubspec.yaml`)
+
+| Paquet | Actuel | Résoluble | Dernière | Commentaire |
+| --- | --- | --- | --- | --- |
+| `hive_ce` | 2.26.7 | 2.28.1 | 2.28.1 | mineure, à prendre |
+| `hive_ce_flutter` | 2.6.4 | 2.8.0 | 2.8.0 | mineure, à prendre (couplée à `hive_ce`) |
+| `hive_ce_generator` (dev) | 1.13.2 | 1.13.3 | 1.13.3 | patch |
+| `flutter_svg` | 2.5.1 | 2.5.1 | 2.6.0 | bloquée par une contrainte transitive |
+| `wakelock_plus` | 1.8.0 | 1.8.0 | 1.8.2 | bloquée |
+| `shared_preferences_android` | 2.4.27 (override) | — | 2.5.5 | **override volontaire** (cf. `pubspec.yaml:141-150`) |
+
+```powershell
+flutter pub upgrade            # applique les 4 mises à jour résolubles
+flutter analyze; flutter test  # 0 problème / 532 tests attendus
+```
+
+Points d'attention :
+- l'`dependency_overrides` `shared_preferences_android: 2.4.27` doit être **daté et suivi** (renvoi
+  à l'anomalie « Pigeon JNI / NoSuchMethodError au démarrage ») pour être levé dès que
+  `jni`/`AGP 9` seront compatibles — sinon la dette devient invisible ;
+- la contrainte `sdk: ">=3.6.0 <4.0.0"` est très large (Dart installé : 3.14.4). La relever
+  (ex. `>=3.9.0 <4.0.0`) permet d'utiliser les API récentes et d'éviter des régressions
+  silencieuses ; `scripts/check_dart_sdk.sh` vérifie déjà la cohérence en CI ;
+- `flutter_launcher_icons` et `build_runner` sont en `dev_dependencies` : rien à faire.
+
+### 4.3 Chaîne d'outils / CI
+
+- `actions/checkout@v7`, `actions/setup-node@v7` : à jour (Dependabot suit déjà) ;
+- ajouter `eslint` (§3.4), un seuil de couverture (§2.5) et, si souhaité, un `dart pub outdated`
+  informatif ;
+- `server/deploy/*.service` : `ExecStart=/usr/bin/node src/primary.js` sans `MemoryMax` ni
+  directives de durcissement — ajouter `NoNewPrivileges=true`, `PrivateTmp=true`,
+  `ProtectSystem=full` (4 lignes, surface réduite en cas de compromission).
+
+---
+
+## 5. Clarifications (documentation & cohérence)
+
+### 5.1 🔴 `RAPPORT_PROJET.md` est périmé et contredit l'état réel du dépôt
+
+Le rapport daté du 10/10/2026 liste 5 problèmes « 🔴/🟠 » **déjà corrigés** :
+
+| Point du rapport | État vérifié le 30/12/2026 |
+| --- | --- |
+| « `server/.env` est versionné » | ✅ Non suivi (`git ls-files`), ignoré par `.gitignore` |
+| « `server/data/store.json` est versionné » | ✅ `server/data/` entièrement ignoré |
+| « `package-lock.json` ignoré » | ✅ Versionné + garde-fou explicite dans `ci.yml` |
+| « `README.md` racine obsolète » | ✅ Réécrit (architecture, réseau, releases, signature) |
+| « `server/README.md` annonce un serveur Dart » | ✅ Corrigé (Node.js/Express) |
+| « `osmand_routing_service.dart` en double » | ✅ Un seul fichier subsiste |
+| « `pubspec.yaml` = 0.4.0-alpha+4 » | ✅ `0.6.1-alpha+7`, `SECURITY.md` aligné |
+
+**Action** : déplacer ce document dans `docs/archive/` avec un bandeau « historique », ou le
+réécrire — il induit aujourd'hui en erreur (un relecteur y verra une alerte sécurité critique
+inexistante).
+
+### 5.2 🟠 Références documentaires cassées
+
+Deux renvois pointent vers des fichiers absents (vérifié) :
+- `analysis_options.yaml:4` → `docs/plan_et_audit_complet_28062026.md` ;
+- `lib/core/di/injection_container.dart:14` et `lib/services/bug_report_service.dart:9` →
+  `docs/STREETPHARE_AUDIT_COMPLET_v2.2.0.md`.
+
+`docs/` ne contient que `SIGNING.md`, `TESTS_HUMAINS_ANDROID.md/.csv`. **Action** : créer un
+`docs/README.md` (index des documents vivants) et corriger ou retirer ces renvois.
+
+### 5.3 🟡 Trois sources de vérité pour les réglages côté client
+
+`lib/constants/app_constants.dart`, `lib/core/config/app_config.dart` et
+`lib/network/network_config.dart` définissent tous des hôtes/ports/timeouts. Clarifier dans
+l'en-tête de chacun qui a autorité (probablement `network_config.dart` pour le réseau,
+`app_config.dart` pour le reste) et supprimer les doublons.
+
+### 5.4 🟡 `data/` à la racine : ambiguïté dangereuse
+
+`data/{moderators,scouts,eventAdmins}.json` (vides) vs `server/data/*.json` (réellement écrits par
+`moderators.js`, `scoutService.js`, `eventAdminService.js`). Éditer le fichier de la racine n'a
+**aucun** effet. Supprimer le dossier racine, ou le renommer (`fixtures/`) s'il sert de jeu de
+départ.
+
+### 5.5 🟡 Points à expliciter dans le `README.md`
+
+1. `lib/network/` (P2P, sync, failover) et `lib/core/network/` (client HTTP partagé, en-têtes de
+   tuiles) sont **deux choses distinctes** ;
+2. l'i18n réellement utilisée est `strings.dart` (ou l'inverse après la décision §2.4) ;
+3. `lib/features/alerts/` et `lib/features/panic/` sont vides par conception (la logique vit dans
+   `map_screen.dart` et `lib/network/collective_panic_service.dart`) ;
+4. le rôle de `mcp-server/` (outillage de développement) et son absence de CI.
+
+### 5.6 🟡 Commentaires « FIX vX.Y » : convertir en références pérennes
+
+29 commentaires citent des versions qui n'existent plus dans le schéma de versionnage actuel
+(§3.6). Remplacer par une référence stable (n° d'issue, date, nom d'anomalie) : c'est la seule
+information exploitable dans six mois.
+
+---
+
+## 6. Plan d'action priorisé
+
+| # | Action | Axe | Effort | Gain |
+| --- | --- | --- | --- | --- |
+| 1 | Retirer l'acceptation du JWT via `?token=` (`rbac.js:52`) | Sécurité | 15 min | 🔴 Fuite de jetons dans les logs — **✅ fait le 30/12/2026** (cf. §1.1) |
+| 2 | Clé de rate-limit = IP + identifiant (`api.js:37-46`) | Sécurité | 30 min | 🔴 Anti-abus réellement effectif |
+| 3 | CORS liste blanche + `json limit` 256 ko + validation `z/x/y` | Sécurité | 1 h | 🟠 Surface d'attaque serveur |
+| 4 | Restreindre `/api/streetmedic/active` et les missions (jeton signé) | Sécurité/RGPD | 1 j | 🔴 Positions de volontaires exposées |
+| 5 | `npm update` + traiter `pm2`/`semver` ; `flutter pub upgrade` | MàJ | 30 min | 🟠 2 avis *moderate*, 6 paquets à jour |
+| 6 | Archiver `RAPPORT_PROJET.md` + corriger les 2 renvois `docs/` | Doc | 30 min | 🔴 Fausses alertes, liens morts |
+| 7 | `applicationId` définitif (sortir de `com.example.*`) | Release | 30 min | 🟠 Bloque une future publication |
+| 8 | Activer `strict-casts`, puis `strict-inference`/`strict-raw-types` | Normes | 1 j | 🟠 Bugs de typage dynamique |
+| 9 | Trancher l'i18n (option A ou B) et supprimer le système mort | Structure | 2-3 j | 🟠 −140 Ko de code mort, 1 seule source |
+| 10 | Supprimer `S`, le shim `bug_report_service`, `data/` racine | Structure | 1 h | 🟠 Lisibilité |
+| 11 | Extraire `src/logger.js` + `src/middleware/rateLimits.js` | Structure | 2 h | 🟡 Dédoublonnage serveur |
+| 12 | Découper `map_screen.dart` (widgets + contrôleurs) | Structure | 3-5 j | 🔴 Vélocité future |
+| 13 | ESLint serveur + seuil de couverture en CI | Normes | 2 h | 🟡 Garde-fous durables |
+| 14 | Remplacer les 59 `catch (_) {}` par un log de debug | Qualité | 2 h | 🟡 Observabilité |
+| 15 | Script unique `scripts/dev.mjs` (fin de la dualité bash/PS) | DX | 3 h | 🟡 Facilité de codage |
+
+**Ordonnancement conseillé** : 1 → 2 → 5 → 6 → 3 → 7 (une demi-journée pour un gain immédiat),
+puis 4 et 8, puis 9-12 en tâche de fond.
+
+---
+
+### Annexe — commandes de vérification utilisées
+
+```powershell
+flutter analyze                                  # 0 issue
+dart format --output=none --set-exit-if-changed lib test
+flutter test                                     # 532 passés
+cd server; npm test                              # 83 passés
+cd server; npm audit ; npm outdated --json
+flutter pub outdated
+git ls-files | Select-String '\.env$|data/|keystore'
+```
+

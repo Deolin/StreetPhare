@@ -16,7 +16,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const morgan = require('morgan');
+const { installHttpLogging, redactUrl } = require('./httpLogger');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const path = require('path');
 const { WebSocketServer } = require('ws');
@@ -98,26 +98,10 @@ app.set('trust proxy', 1);
 // expurgé). Consultable par le superadmin : GET /api/admin/audit-log.
 app.use(auditMiddleware());
 
-// ── Logger HTTP personnalisé [YYYY-MM-DD HH:mm:ss] [HTTP] REQ: METHOD /ROUTE - IP: CLIENT
-app.use((req, res, next) => {
-  const now = new Date();
-  const ts = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
-  console.log(`[${ts}] [HTTP] REQ: ${req.method} ${req.originalUrl} - IP: ${ip}`);
-  next();
-});
-
-// Morgan avec horodatage personnalisé (logs HTTP détaillés)
-morgan.token('date-streetphare', () => {
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  const ss = String(now.getSeconds()).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const MM = String(now.getMonth() + 1).padStart(2, '0');
-  return `[${hh}:${mm}:${ss} - ${dd}/${MM}]`;
-});
-app.use(morgan(':date-streetphare - [HTTP] :method :url :status - :response-time ms'));
+// ── Journalisation HTTP (logger maison + morgan), avec masquage des jetons ──
+// Voir src/httpLogger.js : les `?token=…` (handshake /admin-ws, lien de
+// confirmation d'e-mail) sont remplacés par `token=***` dans les journaux.
+installHttpLogging(app);
 
 // ── Rate Limiting — Protection anti-brute force sur toutes les routes ──
 // Configurable via RATE_LIMIT_WINDOW_MS et RATE_LIMIT_MAX.
@@ -134,7 +118,7 @@ const limiter = rateLimit({
     error: 'Trop de requêtes. Veuillez réessayer plus tard.',
   },
   handler: (req, res, /* next */ _next, options) => {
-    log('RATELIMIT', `⛔ Limite atteinte — IP: ${req.ip} — ${req.method} ${req.originalUrl}`);
+    log('RATELIMIT', `⛔ Limite atteinte — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
     res.status(429).json({
       error: options.message.error,
       retryAfterMs: options.windowMs,
@@ -183,7 +167,7 @@ const tileLimiter = rateLimit({
   },
   handler: (req, res, _next, options) => {
     const retryAfterSec = Math.ceil(options.windowMs / 1000);
-    log('RATELIMIT', `⛔ Limite TUILLES atteinte — IP: ${req.ip} — ${req.method} ${req.originalUrl}`);
+    log('RATELIMIT', `⛔ Limite TUILLES atteinte — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
     res.set('Retry-After', String(retryAfterSec));
     res.status(429).json({
       error: options.message.error,
@@ -295,7 +279,9 @@ const server = http.createServer(app);
 // le traite, pour voir exactement ce que Caddy transmet.
 server.on('upgrade', (request, socket, head) => {
   const headers = request.headers;
-  log('MESH', `[UPGRADE] ${request.url} — Upgrade: ${headers['upgrade'] || 'N/A'} — Connection: ${headers['connection'] || 'N/A'} — Origin: ${headers['origin'] || 'N/A'} — IP: ${headers['x-forwarded-for'] || request.socket.remoteAddress}`);
+  // `redactUrl` : l'URL d'upgrade de /admin-ws porte le JWT admin (`?token=…`),
+  // qui ne doit jamais apparaître en clair dans les journaux.
+  log('MESH', `[UPGRADE] ${redactUrl(request.url)} — Upgrade: ${headers['upgrade'] || 'N/A'} — Connection: ${headers['connection'] || 'N/A'} — Origin: ${headers['origin'] || 'N/A'} — IP: ${headers['x-forwarded-for'] || request.socket.remoteAddress}`);
 });
 
 // ── WebSocket Mesh ──────────────────────────────────────────────────────

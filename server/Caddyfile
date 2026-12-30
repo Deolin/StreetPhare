@@ -120,7 +120,19 @@ streetphare.ddns.net {
 			roll_size 10mb
 			roll_keep 5
 		}
-		format json
+		# Expurge le jeton présent dans l'URL : le handshake WebSocket admin
+		# (`/admin-ws?token=<JWT>`) ne peut pas porter d'en-tête `Authorization`
+		# (un navigateur ne peut pas le définir lors d'un `upgrade`), le JWT
+		# transite donc en query string → il ne doit pas être écrit en clair
+		# dans le journal d'accès. `token=***` est conservé pour l'audit.
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token ***
+				}
+			}
+		}
 	}
 }
 

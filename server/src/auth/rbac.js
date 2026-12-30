@@ -12,6 +12,7 @@
 
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const { redactUrl } = require('../httpLogger');
 const {
   ROLE_SUPERADMIN,
   ROLE_ADMIN,
@@ -49,12 +50,16 @@ function authenticateToken(req, res, next) {
     token = authHeader.slice(7);
   }
 
-  if (!token && req.query && req.query.token) {
-    token = req.query.token;
-  }
+  // ⚠️ Le jeton n'est accepté QUE dans l'en-tête `Authorization: Bearer …`.
+  // L'ancien repli `?token=…` (query string) a été retiré : l'URL est
+  // journalisée par les journaux d'accès (Node, Caddy), ce qui écrivait des
+  // JWT administrateur en clair dans les logs — et un jeton dans une URL
+  // peut aussi fuiter via l'historique du navigateur ou l'en-tête Referer.
+  // Seul le handshake WebSocket (`verifyWsToken`) lit encore l'URL, car un
+  // navigateur ne peut pas définir d'en-tête lors d'un `upgrade`.
 
   if (!token) {
-    log('AUTH', `Tentative d'accès sans token — ${req.method} ${req.originalUrl} — IP: ${req.ip}`);
+    log('AUTH', `Tentative d'accès sans token — ${req.method} ${redactUrl(req.originalUrl)} — IP: ${req.ip}`);
     return res.status(401).json({ error: 'Accès refusé : token d\'authentification requis' });
   }
 
@@ -65,7 +70,7 @@ function authenticateToken(req, res, next) {
     });
 
     if (!decoded || !decoded.role) {
-      log('AUTH', `Token invalide (payload sans rôle) — ${req.method} ${req.originalUrl}`);
+      log('AUTH', `Token invalide (payload sans rôle) — ${req.method} ${redactUrl(req.originalUrl)}`);
       return res.status(403).json({ error: 'Token invalide : rôle manquant' });
     }
 
@@ -78,14 +83,14 @@ function authenticateToken(req, res, next) {
       exp: decoded.exp,
     };
 
-    log('AUTH', `Accès autorisé — rôle=${decoded.role} — ${req.method} ${req.originalUrl}`);
+    log('AUTH', `Accès autorisé — rôle=${decoded.role} — ${req.method} ${redactUrl(req.originalUrl)}`);
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
-      log('AUTH', `Token expiré — ${req.method} ${req.originalUrl}`);
+      log('AUTH', `Token expiré — ${req.method} ${redactUrl(req.originalUrl)}`);
       return res.status(401).json({ error: 'Token expiré, veuillez vous reconnecter' });
     }
-    log('AUTH', `Token invalide — ${err.message} — ${req.method} ${req.originalUrl}`);
+    log('AUTH', `Token invalide — ${err.message} — ${req.method} ${redactUrl(req.originalUrl)}`);
     return res.status(403).json({ error: 'Token invalide' });
   }
 }

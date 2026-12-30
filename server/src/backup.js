@@ -11,7 +11,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const morgan = require('morgan');
+const { installHttpLogging, redactUrl } = require('./httpLogger');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const path = require('path');
 const { WebSocketServer } = require('ws');
@@ -69,25 +69,9 @@ app.set('trust proxy', 1);
 // Journal d'audit des actions d'administration (voir services/auditLog.js).
 app.use(auditMiddleware());
 
-// ── Logger HTTP ───────────────────────────────────────────────────────────
-app.use((req, res, next) => {
-  const now = new Date();
-  const ts = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
-  console.log(`[${ts}] [HTTP] REQ: ${req.method} ${req.originalUrl} - IP: ${ip}`);
-  next();
-});
-
-morgan.token('date-streetphare', () => {
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  const ss = String(now.getSeconds()).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const MM = String(now.getMonth() + 1).padStart(2, '0');
-  return `[${hh}:${mm}:${ss} - ${dd}/${MM}]`;
-});
-app.use(morgan(':date-streetphare - [HTTP] :method :url :status - :response-time ms'));
+// ── Journalisation HTTP (logger maison + morgan), avec masquage des jetons ──
+// Format et masquage partagés avec le serveur PRIMARY (voir src/httpLogger.js).
+installHttpLogging(app);
 
 // ── Rate Limiting — Protection anti-brute force sur toutes les routes ──
 const limiter = rateLimit({
@@ -101,7 +85,7 @@ const limiter = rateLimit({
     error: 'Trop de requêtes. Veuillez réessayer plus tard.',
   },
   handler: (req, res, _next, options) => {
-    log('RATELIMIT', `⛔ Limite atteinte — IP: ${req.ip} — ${req.method} ${req.originalUrl}`);
+    log('RATELIMIT', `⛔ Limite atteinte — IP: ${req.ip} — ${req.method} ${redactUrl(req.originalUrl)}`);
     res.status(429).json({
       error: options.message.error,
       retryAfterMs: options.windowMs,
