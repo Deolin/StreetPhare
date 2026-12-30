@@ -109,7 +109,7 @@ Utiliser le FAB « Rapport de bug » intégré à l'app si possible.
 | PAN-01 | Déclencher un PANIC individuel | Alerte émise + notifications aux pairs proches | 🔴 Bloquant |
 | PAN-02 | Configurer des contacts d'urgence | Contacts persistés et utilisés | 🟠 Majeur |
 | PAN-03 | Déclencher un PANIC collectif (plusieurs pings rapprochés) | Agrégation détectée, diffusion collective | 🔴 Bloquant |
-| PAN-04 | Déclencher l'« effacement d'urgence » | Purge immédiate des données locales sensibles | 🔴 Bloquant |
+| PAN-04 | Déclencher l'« effacement d'urgence » (Paramètres → Urgence & sécurité → EFFACER MAINTENANT) | Contacts, amis, messages, photos et journal effacés, réseau coupé, nouvelle identité au prochain lancement | 🔴 Bloquant |
 
 ## 9. Street-Medic
 

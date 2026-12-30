@@ -200,6 +200,20 @@ class MeshOutbox {
   /// Nombre d'entrées en attente (non finales).
   int get pendingCount => due().length;
 
+  /// Efface TOUTES les entrées en attente (effacement d'urgence PANIC).
+  ///
+  /// Les messages en file contiennent le contenu des alertes/messages P2P :
+  /// ils ne doivent pas survivre à un effacement d'urgence.
+  Future<void> clearAll() async {
+    final box = _box;
+    if (box == null) return;
+    final toRemove = <String>[];
+    for (final k in box.keys) {
+      if (k.toString().startsWith(_keyPrefix)) toRemove.add(k.toString());
+    }
+    await Future.wait(toRemove.map(box.delete));
+  }
+
   /// Curseur générique persistant (utilisé pour le rattrapage seq serveur).
   int getCursor(String key) {
     final raw = _box?.get('__kv_$key');

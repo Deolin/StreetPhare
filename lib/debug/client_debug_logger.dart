@@ -276,6 +276,38 @@ class ClientDebugLogger {
     await _writeQueue;
   }
 
+  /// Efface tout le journal (mémoire) et supprime le fichier `CLIENT_DEBUG.md`
+  /// ainsi que son fichier temporaire.
+  ///
+  /// Utilisé par l'effacement d'urgence (PANIC) : le journal contient les
+  /// adresses serveur, les identifiants éphémères et des extraits de messages.
+  Future<void> wipe() async {
+    _events.clear();
+    _steps.clear();
+    _backupChain.clear();
+    _primaryAddress = null;
+    _globalState = 'init';
+    _writeQueue = Future.value();
+
+    if (kIsWeb || _outputDir == null) return;
+    try {
+      final sep = io.Platform.pathSeparator;
+      final dir = io.Directory('${_outputDir!.path}${sep}logs');
+      final f = io.File('${dir.path}${sep}CLIENT_DEBUG.md');
+      final tmp = io.File('${f.path}.tmp');
+      if (await tmp.exists()) await tmp.delete();
+      if (await f.exists()) await f.delete();
+      if (kDebugMode) {
+        debugPrint(
+            '[ClientDebugLogger] journal effacé (effacement d\'urgence)');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[ClientDebugLogger] suppression du journal échouée : $e');
+      }
+    }
+  }
+
   // ---------- internes ----------
 
   bool _isDesktopPlatform(String p) {

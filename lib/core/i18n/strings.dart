@@ -154,6 +154,20 @@ class AppStrings {
         panicContactsNameRequired: 'Nom requis',
         panicContactsPhoneRequired: 'Numéro requis',
         panicContactsPhoneTooShort: 'Numéro trop court',
+        emergencyWipeTitle: 'Effacement d\'urgence',
+        emergencyWipeDescription:
+            'En cas d\'arrestation ou de saisie de l\'appareil : efface vos contacts d\'urgence, le groupe de confiance (amis, positions, photos), les messages, les alertes et le journal local. Action irréversible.',
+        emergencyWipeButton: 'EFFACER MAINTENANT',
+        emergencyWipeConfirmTitle: 'Tout effacer ?',
+        emergencyWipeConfirmMessage:
+            'Seront supprimés définitivement : contacts d\'urgence (noms et numéros), amis de confiance et leurs positions, messages, photos, alertes locales et journal de debug. Le réseau est coupé et l\'application repartira avec une nouvelle identité au prochain lancement.',
+        emergencyWipeDoneTitle: 'Données effacées',
+        emergencyWipeDoneMessage:
+            'Vos informations personnelles et celles de vos amis ont été supprimées de l\'appareil. Fermez puis relancez l\'application pour repartir avec une nouvelle identité.',
+        whatsNewTitle: 'Nouveautés',
+        whatsNewSubtitle: 'Résumé des mises à jour de StreetPhare',
+        whatsNewVersionLabel: 'Version {version}',
+        whatsNewClose: 'C\'est compris',
         tutorialTitle: 'Guide de l\'application',
         tutorialButton: 'Voir le tutoriel',
         tutorialDescription:
@@ -510,6 +524,20 @@ class AppStrings {
         panicContactsNameRequired: 'Name required',
         panicContactsPhoneRequired: 'Number required',
         panicContactsPhoneTooShort: 'Number too short',
+        emergencyWipeTitle: 'Emergency wipe',
+        emergencyWipeDescription:
+            'If you are arrested or your phone is seized: erases your emergency contacts, the trust group (friends, positions, photos), messages, alerts and the local log. This cannot be undone.',
+        emergencyWipeButton: 'WIPE NOW',
+        emergencyWipeConfirmTitle: 'Erase everything?',
+        emergencyWipeConfirmMessage:
+            'Permanently deleted: emergency contacts (names and numbers), trusted friends and their positions, messages, photos, local alerts and debug log. The network is cut and the app will restart with a new identity next time.',
+        emergencyWipeDoneTitle: 'Data erased',
+        emergencyWipeDoneMessage:
+            'Your personal data and your friends\' data have been removed from this device. Close and reopen the app to start with a new identity.',
+        whatsNewTitle: 'What\'s new',
+        whatsNewSubtitle: 'Summary of StreetPhare updates',
+        whatsNewVersionLabel: 'Version {version}',
+        whatsNewClose: 'Got it',
         tutorialTitle: 'App Guide',
         tutorialButton: 'View tutorial',
         tutorialDescription: 'Consult StreetPhare features at any time.',
@@ -865,6 +893,20 @@ class AppStrings {
         panicContactsNameRequired: 'Naam vereist',
         panicContactsPhoneRequired: 'Nummer vereist',
         panicContactsPhoneTooShort: 'Nummer te kort',
+        emergencyWipeTitle: 'Noodgeval wissen',
+        emergencyWipeDescription:
+            'Bij arrestatie of inbeslagname van het toestel: wist je noodcontacten, de vertrouwensgroep (vrienden, posities, foto\'s), berichten, meldingen en het lokale logboek. Onomkeerbaar.',
+        emergencyWipeButton: 'NU WISSEN',
+        emergencyWipeConfirmTitle: 'Alles wissen?',
+        emergencyWipeConfirmMessage:
+            'Definitief verwijderd: noodcontacten (namen en nummers), vertrouwde vrienden en hun posities, berichten, foto\'s, lokale meldingen en debuglogboek. Het netwerk wordt afgesloten en de app start de volgende keer met een nieuwe identiteit.',
+        emergencyWipeDoneTitle: 'Gegevens gewist',
+        emergencyWipeDoneMessage:
+            'Je persoonlijke gegevens en die van je vrienden zijn van het toestel verwijderd. Sluit de app en start opnieuw om met een nieuwe identiteit te beginnen.',
+        whatsNewTitle: 'Nieuwigheden',
+        whatsNewSubtitle: 'Overzicht van de StreetPhare-updates',
+        whatsNewVersionLabel: 'Versie {version}',
+        whatsNewClose: 'Begrepen',
         tutorialTitle: 'App-gids',
         tutorialButton: 'Bekijk handleiding',
         tutorialDescription: 'Raadpleeg StreetPhare-functies op elk moment.',
@@ -1228,6 +1270,20 @@ class AppStrings {
         panicContactsNameRequired: 'Name erforderlich',
         panicContactsPhoneRequired: 'Nummer erforderlich',
         panicContactsPhoneTooShort: 'Nummer zu kurz',
+        emergencyWipeTitle: 'Notfall-Löschung',
+        emergencyWipeDescription:
+            'Bei Festnahme oder Beschlagnahme des Geräts: löscht Notfallkontakte, die Vertrauensgruppe (Freunde, Positionen, Fotos), Nachrichten, Meldungen und das lokale Protokoll. Nicht umkehrbar.',
+        emergencyWipeButton: 'JETZT LÖSCHEN',
+        emergencyWipeConfirmTitle: 'Alles löschen?',
+        emergencyWipeConfirmMessage:
+            'Endgültig gelöscht: Notfallkontakte (Namen und Nummern), vertrauenswürdige Freunde und ihre Positionen, Nachrichten, Fotos, lokale Meldungen und Debug-Protokoll. Das Netzwerk wird getrennt und die App startet beim nächsten Mal mit einer neuen Identität.',
+        emergencyWipeDoneTitle: 'Daten gelöscht',
+        emergencyWipeDoneMessage:
+            'Ihre persönlichen Daten und die Ihrer Freunde wurden vom Gerät entfernt. Schließen und starten Sie die App neu, um mit einer neuen Identität zu beginnen.',
+        whatsNewTitle: 'Neuerungen',
+        whatsNewSubtitle: 'Überblick über die StreetPhare-Updates',
+        whatsNewVersionLabel: 'Version {version}',
+        whatsNewClose: 'Verstanden',
         tutorialTitle: 'App-Anleitung',
         tutorialButton: 'Tutorial ansehen',
         tutorialDescription:
@@ -1560,6 +1616,17 @@ class AppStrings {
     required this.panicContactsNameRequired,
     required this.panicContactsPhoneRequired,
     required this.panicContactsPhoneTooShort,
+    required this.emergencyWipeTitle,
+    required this.emergencyWipeDescription,
+    required this.emergencyWipeButton,
+    required this.emergencyWipeConfirmTitle,
+    required this.emergencyWipeConfirmMessage,
+    required this.emergencyWipeDoneTitle,
+    required this.emergencyWipeDoneMessage,
+    required this.whatsNewTitle,
+    required this.whatsNewSubtitle,
+    required this.whatsNewVersionLabel,
+    required this.whatsNewClose,
     required this.tutorialTitle,
     required this.tutorialButton,
     required this.tutorialDescription,
@@ -1880,6 +1947,43 @@ class AppStrings {
   final String panicContactsNameRequired;
   final String panicContactsPhoneRequired;
   final String panicContactsPhoneTooShort;
+
+  // ── Effacement d'urgence (kill switch PANIC) ───────────────────────────────
+
+  /// Titre de la carte « Effacement d'urgence » (Paramètres).
+  final String emergencyWipeTitle;
+
+  /// Explication de l'effacement d'urgence.
+  final String emergencyWipeDescription;
+
+  /// Libellé du bouton déclenchant l'effacement.
+  final String emergencyWipeButton;
+
+  /// Titre du dialogue de confirmation.
+  final String emergencyWipeConfirmTitle;
+
+  /// Détail de ce qui sera supprimé (dialogue de confirmation).
+  final String emergencyWipeConfirmMessage;
+
+  /// Titre affiché après l'effacement.
+  final String emergencyWipeDoneTitle;
+
+  /// Message affiché après l'effacement (invite à relancer l'application).
+  final String emergencyWipeDoneMessage;
+
+  // ── Panneau « Nouveautés » (affiché une fois après une mise à jour) ───────
+
+  /// Titre du panneau « Nouveautés ».
+  final String whatsNewTitle;
+
+  /// Sous-titre du panneau (« Résumé des mises à jour… »).
+  final String whatsNewSubtitle;
+
+  /// Libellé de version (`{version}` remplacé par la version installée).
+  final String whatsNewVersionLabel;
+
+  /// Bouton de fermeture du panneau.
+  final String whatsNewClose;
 
   // Tutoriel
   final String tutorialTitle;

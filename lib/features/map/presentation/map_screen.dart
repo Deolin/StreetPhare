@@ -54,6 +54,7 @@ import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
 import '../../../network/server_heartbeat_service.dart';
 import '../../../services/connectivity_service.dart';
+import '../../../services/emergency_wipe_service.dart';
 import '../../../services/version_check_service.dart';
 import '../../events/domain/models/event_model.dart';
 import '../../events/presentation/event_manager.dart';
@@ -3407,9 +3408,15 @@ class _MapScreenState extends State<MapScreen>
 
     if (confirmed != true || !mounted) return;
 
-    // Dissolution du groupe de confiance : efface les positions des autres
-    // et ordonne à chaque ami de faire tourner son ID fixe (protection).
-    unawaited(TrustGroupService.instance.panicWipe());
+    // Numéros lus AVANT l'effacement d'urgence : le store des contacts est vidé
+    // juste après, mais le SMS doit encore pouvoir partir.
+    final phones = contacts.map((c) => c.phoneNumber).join(',');
+
+    // Effacement d'urgence (« kill switch PANIC ») : dissolution du groupe de
+    // confiance (positions des amis effacées, rotation des ID fixes), contacts
+    // d'urgence, messages P2P, photos, alertes locales, journal… Le réseau
+    // reste actif le temps que l'alerte PANIC parte (diffusion maillage + SMS).
+    unawaited(EmergencyWipeService.instance.wipe());
 
     final position = await _getCurrentPositionSafe();
 
@@ -3421,7 +3428,6 @@ class _MapScreenState extends State<MapScreen>
     }
 
     final message = _buildPanicMessage(position);
-    final phones = contacts.map((c) => c.phoneNumber).join(',');
     final uri = Uri(
       scheme: 'sms',
       path: phones,

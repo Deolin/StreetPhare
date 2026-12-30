@@ -58,6 +58,7 @@ import 'services/notification_service.dart';
 import 'services/server_config_service.dart';
 import 'services/streetphare_foreground_task.dart';
 import 'services/version_check_service.dart';
+import 'services/whats_new_service.dart';
 
 /// Point d'entrée principal de l'application StreetPhare.
 ///
@@ -207,6 +208,7 @@ Future<void> _bootstrapApp(Future<void> orientationFuture) async {
           'déduplication notifications', NotificationDedupStore.instance.load),
       _safeInit('version', VersionCheckService.instance.init),
       _safeInit('mises à jour', GithubUpdateService.instance.init),
+      _safeInit('nouveautés', WhatsNewService.instance.init),
       _safeInit('groupe de confiance', TrustGroupService.instance.init),
       _safeInit('langue', AppLocale.instance.load),
       _safeInit('thème', ThemeController.instance.load),
@@ -354,6 +356,9 @@ Future<void> _bootstrapApp(Future<void> orientationFuture) async {
 
     unawaited(_checkGithubUpdate());
 
+    // === Étape 7c : panneau « Nouveautés » (une seule fois après MAJ) ===
+    unawaited(_showWhatsNewIfNeeded());
+
     // Écoute les demandes de suivi de position (groupe de confiance) : affiche
     // une boîte de dialogue de consentement (accepter / refuser / suivre en retour)
     // quand l'application est au premier plan.
@@ -454,6 +459,30 @@ Future<void> _checkGithubUpdate() async {
   } catch (e) {
     if (kDebugMode) {
       debugPrint('[main] ⚠ Erreur vérification GitHub : $e');
+    }
+  }
+}
+
+/// Présente le panneau « Nouveautés » UNE SEULE FOIS après une mise à jour.
+///
+/// - première installation (aucune version mémorisée) : rien n'est affiché, la
+///   version est simplement enregistrée ;
+/// - version inchangée : rien ;
+/// - version modifiée avec une entrée de journal : panneau affiché, puis la
+///   version est mémorisée (jamais rejoué pour cette version).
+///
+/// Le panneau est délibérément affiché APRÈS le splash (délai court) et jamais
+/// lorsque le kill switch de version bloque l'application.
+Future<void> _showWhatsNewIfNeeded() async {
+  await Future.delayed(const Duration(seconds: 3));
+  if (VersionCheckService.instance.isObsolete) return;
+  try {
+    final context = navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    await WhatsNewService.instance.showIfNeeded(context);
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('[main] ⚠ Erreur panneau nouveautés : $e');
     }
   }
 }

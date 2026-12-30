@@ -694,6 +694,28 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
   }
 
   // --------------------------------------------------------------------------
+  // Effacement d'urgence (PANIC) — aucune trace de conversation
+  // --------------------------------------------------------------------------
+
+  /// Efface TOUS les messages (mémoire + outbox persistée), les fils temporaires
+  /// et la liste des utilisateurs bloqués.
+  ///
+  /// Appelé par l'effacement d'urgence (`EmergencyWipeService`) : en cas
+  /// d'arrestation, aucune conversation ni identifiant de participant ne doit
+  /// rester sur l'appareil.
+  Future<void> wipeAll() async {
+    _allMessages.clear();
+    _outbox.clear();
+    _pendingFiltered = null;
+    lastIncomingInvite.value = null;
+    _runOutsideBuild(() => value = const []);
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.remove(_kOutboxKey);
+    await HiveBlockService.instance.wipeAll();
+    debugPrint('[HiveMessaging] effacement d\'urgence — 0 message conservé');
+  }
+
+  // --------------------------------------------------------------------------
   // Purge des messages expirés
   // --------------------------------------------------------------------------
 

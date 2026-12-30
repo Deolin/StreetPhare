@@ -80,14 +80,14 @@ lib/
 | **Onboarding** | Splash + cache 24 h, écran d'accueil, tutoriel pas-à-pas |
 | **Carte** | Carte OSM interactive, couche « safe route », marqueur de cap, tuiles hors-ligne |
 | **Signalements** | 9 types (barrages, gaz lacrymogènes, policiers, Zone Safe…), alertes avec TTL, validation par consensus (anti-spam) |
-| **Panic** | Alerte PANIC individuelle & collective (agrégation par proximité), contacts d'urgence |
+| **Panic** | Alerte PANIC individuelle & collective (agrégation par proximité), contacts d'urgence, **effacement d'urgence** (contacts, amis, messages, photos, journal + coupure réseau) |
 | **Street-Medic** | Appel du street-medic le plus proche, missions d'intervention, suivi du blessé, alerte 112, partage de position |
 | **Événements** | Catalogue d'événements, scan QR d'entrée, géorepérage |
 | **Messagerie** | Messagerie P2P (Hive), fils de discussion, blocage d'utilisateurs |
 | **Groupe de confiance** | Suivi de position entre amis avec consentement, demandes en attente, effacement d'urgence |
 | **Routage** | A*/Dijkstra, graphe SPG, map matching, GraphHopper embarqué, OsmAnd, zones d'évitement |
 | **Admin** | Dashboard + carte administrateur (validation des signalements) |
-| **Divers** | Rapport de crash offline-first, paramètres, thème clair/sombre, accessibilité, 4 langues |
+| **Divers** | Rapport de crash offline-first, paramètres, thème clair/sombre, accessibilité, 4 langues, panneau « Nouveautés » (affiché une fois après une mise à jour) |
 
 ---
 

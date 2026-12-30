@@ -225,6 +225,20 @@ The script updates `pubspec.yaml` (version + build number), commits, creates the
 `vX.Y.Z` tag, and pushes it. GitHub Actions then builds **Windows (EXE)**,
 **Linux (tar.gz)** and **Android (APK + AAB)** and publishes the release.
 
+### What's-new panel shown after an update (changelog)
+
+Before releasing, add an entry **at the top** of `AppChangelog.entries`
+(`lib/core/changelog/app_changelog.dart`):
+
+- `version` = the `pubspec.yaml` version **without** the `+build` (e.g. `0.6.2-alpha`);
+- `highlights` = the key points in all **4 languages** (`fr`, `en`, `nl`, `de`).
+
+The “What's new” panel (`WhatsNewService`) is then shown **once** on the first
+launch after the update (version stored in `streetphare_whats_new_seen_version`).
+A version without an entry is silently recorded, with no panel. The
+`test/whats_new_service_test.dart` test fails if a language is missing or a
+bullet is empty.
+
 ---
 
 ## 8. Security & privacy

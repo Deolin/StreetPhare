@@ -114,6 +114,22 @@ class HiveBlockService extends ChangeNotifier {
     await _prefs!.setStringList(_kBlockedKey, _blockedIds.toList());
   }
 
+  /// Efface les utilisateurs bloqués et les fils temporaires (mémoire +
+  /// SharedPreferences). Utilisé par l'effacement d'urgence (PANIC) : aucune
+  /// trace des conversations (participants, identifiants éphémères) ne doit
+  /// subsister sur l'appareil.
+  Future<void> wipeAll() async {
+    _blockedIds.clear();
+    _threads.clear();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.remove(_kBlockedKey);
+    await _prefs!.remove(_kThreadsKey);
+    notifyListeners();
+    if (kDebugMode) {
+      debugPrint('[HiveBlock] effacement d\'urgence — blocages et fils purgés');
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Configuration durée des fils
   // ---------------------------------------------------------------------------

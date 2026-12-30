@@ -399,7 +399,10 @@ class _TrustGroupScreenState extends State<TrustGroupScreen> {
                   child: Text(
                     'En cas de PANIC, le groupe se dissout instantanément : '
                     'les positions des autres disparaissent et tous les '
-                    'identifiants tournent vers de nouvelles valeurs.',
+                    'identifiants tournent vers de nouvelles valeurs. '
+                    'L\'effacement d\'urgence (Paramètres → Urgence & sécurité) '
+                    'supprime en plus les contacts d\'urgence, les messages, '
+                    'les photos et le journal local.',
                     style: TextStyle(
                       color: onSurface.withValues(alpha: 0.65),
                       fontSize: 12,

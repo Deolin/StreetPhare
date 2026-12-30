@@ -278,6 +278,9 @@ class AppPreferences {
     int? activeEventIndex,
     double? userPointLatitude,
     double? userPointLongitude,
+    // Efface le point utilisateur mémorisé (effacement d'urgence PANIC) :
+    // sans ce drapeau, `copyWith` ne peut pas remettre les coordonnées à null.
+    bool clearUserPoint = false,
     bool? lowVisionMode,
     double? textScaleFactor,
     MessageFilter? messageFilter,
@@ -294,8 +297,11 @@ class AppPreferences {
       notificationFilter: notificationFilter ?? this.notificationFilter,
       routeDestinationType: routeDestinationType ?? this.routeDestinationType,
       activeEventIndex: activeEventIndex ?? this.activeEventIndex,
-      userPointLatitude: userPointLatitude ?? this.userPointLatitude,
-      userPointLongitude: userPointLongitude ?? this.userPointLongitude,
+      userPointLatitude:
+          clearUserPoint ? null : (userPointLatitude ?? this.userPointLatitude),
+      userPointLongitude: clearUserPoint
+          ? null
+          : (userPointLongitude ?? this.userPointLongitude),
       lowVisionMode: lowVisionMode ?? this.lowVisionMode,
       textScaleFactor: textScaleFactor ?? this.textScaleFactor,
       messageFilter: messageFilter ?? this.messageFilter,
@@ -391,6 +397,12 @@ class AppPreferencesStore extends ValueNotifier<AppPreferences> {
           userPointLongitude: lng,
         ),
       );
+
+  /// Efface le point utilisateur mémorisé (latitude/longitude persistées).
+  ///
+  /// Utilisé par l'effacement d'urgence (PANIC) : le dernier lieu choisi par
+  /// l'utilisateur ne doit pas rester sur l'appareil.
+  Future<void> clearUserPoint() => update(value.copyWith(clearUserPoint: true));
 
   /// Active/désactive le Mode Malvoyant.
   Future<void> setLowVisionMode(bool enabled) =>

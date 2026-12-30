@@ -258,6 +258,29 @@ class BugReportDatabase {
     }
   }
 
+  /// Supprime TOUS les rapports en attente (effacement d'urgence PANIC).
+  ///
+  /// Les rapports contiennent des informations d'appareil et des journaux
+  /// applicatifs : rien ne doit subsister après un effacement d'urgence.
+  /// Retourne le nombre de rapports supprimés.
+  Future<int> clearAll() async {
+    try {
+      if (_box == null) return 0;
+      final count = _box!.length;
+      await _box!.clear();
+      if (kDebugMode) {
+        debugPrint(
+            '[BugReportDB] 🗑️ $count rapport(s) effacé(s) (effacement d\'urgence)');
+      }
+      return count;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[BugReportDB] ⚠ Échec purge globale : $e');
+      }
+      return 0;
+    }
+  }
+
   // ── Helpers ──────────────────────────────────────────────────────────
 
   void _ensureOpen() {

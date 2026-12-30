@@ -30,7 +30,7 @@ RUT-10;Routage « route safe »;Choisir le mode Transports (OTP indisponible);Re
 PAN-01;Alerte PANIC;Déclencher un PANIC individuel;Alerte émise + notifications aux pairs proches;🔴 Bloquant;;;;;
 PAN-02;Alerte PANIC;Configurer des contacts d'urgence;Contacts persistés et utilisés;🟠 Majeur;;;;;
 PAN-03;Alerte PANIC;Déclencher un PANIC collectif (plusieurs pings rapprochés);Agrégation détectée, diffusion collective;🔴 Bloquant;;;;;
-PAN-04;Alerte PANIC;Déclencher l'« effacement d'urgence »;Purge immédiate des données locales sensibles;🔴 Bloquant;;;;;
+PAN-04;Alerte PANIC;Déclencher l'« effacement d'urgence » (Paramètres → Urgence & sécurité → EFFACER MAINTENANT);Contacts, amis, messages, photos et journal effacés, réseau coupé, nouvelle identité au prochain lancement;🔴 Bloquant;;;;;
 SMD-01;Street-Medic;S'autoriser comme street-medic;Section « Street-medic » activée dans les paramètres;🟠 Majeur;;;;;
 SMD-02;Street-Medic;Demander un medic depuis la carte;Appel du medic le plus proche déclenché;🔴 Bloquant;;;;;
 SMD-03;Street-Medic;Suivre une mission d'intervention;Panneau de mission visible, suivi du blessé OK;🟠 Majeur;;;;;

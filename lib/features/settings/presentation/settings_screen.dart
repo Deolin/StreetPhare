@@ -36,6 +36,7 @@ import '../../../core/utils/app_version.dart';
 import '../../../network/bootstrap.dart';
 import '../../../services/app_share_service.dart';
 import '../../../services/background_surveillance.dart';
+import '../../../services/emergency_wipe_service.dart';
 import '../../../services/github_update_service.dart';
 import '../../../services/notification_service.dart';
 import '../../../services/permission_service.dart';
@@ -2017,6 +2018,8 @@ class _PanicContactsSection extends StatelessWidget {
               label: Text(strings.panicContactsAdd),
             ),
           ),
+          const Divider(height: 28),
+          _EmergencyWipeBlock(strings: strings),
         ],
       ),
     );
@@ -2078,6 +2081,129 @@ class _PanicContactsSection extends StatelessWidget {
     if (ok == true) {
       await PanicContactStore.instance.remove(c.id);
     }
+  }
+}
+
+/// Bloc « Effacement d'urgence » (kill switch PANIC).
+///
+/// Efface toutes les données personnelles de l'appareil ET celles des amis
+/// (contacts d'urgence, groupe de confiance, messages, photos, journal) puis
+/// coupe toutes les émissions réseau. Au prochain lancement, l'identité
+/// éphémère (UUID) est neuve.
+class _EmergencyWipeBlock extends StatelessWidget {
+  const _EmergencyWipeBlock({required this.strings});
+
+  final AppStrings strings;
+
+  Future<void> _confirmAndWipe(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: StreetPhareTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: StreetPhareTheme.danger, width: 2),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.delete_forever, color: StreetPhareTheme.danger),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(
+                strings.emergencyWipeConfirmTitle,
+                style: TextStyle(color: StreetPhareTheme.textPrimary),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          strings.emergencyWipeConfirmMessage,
+          style: TextStyle(color: StreetPhareTheme.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(strings.cancel),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: StreetPhareTheme.danger,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(strings.emergencyWipeButton),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+
+    // Effacement + coupure des émissions réseau.
+    final report = await EmergencyWipeService.instance.wipe(stopNetwork: true);
+    if (!context.mounted) return;
+
+    final detail = report.isComplete
+        ? strings.emergencyWipeDoneMessage
+        : '${strings.emergencyWipeDoneMessage}\n\n'
+            '⚠️ ${report.failed.length} : ${report.failed.keys.join(', ')}';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: StreetPhareTheme.surface,
+        title: Text(
+          strings.emergencyWipeDoneTitle,
+          style: TextStyle(color: StreetPhareTheme.textPrimary),
+        ),
+        content: Text(
+          detail,
+          style: TextStyle(color: StreetPhareTheme.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(strings.confirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionHeader(
+          icon: Icons.delete_forever,
+          title: strings.emergencyWipeTitle,
+          color: StreetPhareTheme.danger,
+        ),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.only(left: 30),
+          child: Text(
+            strings.emergencyWipeDescription,
+            style: TextStyle(
+              color: onSurface.withValues(alpha: 0.65),
+              fontSize: 12,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: StreetPhareTheme.danger,
+              side: BorderSide(color: StreetPhareTheme.danger),
+            ),
+            onPressed: () => _confirmAndWipe(context),
+            icon: const Icon(Icons.delete_forever),
+            label: Text(strings.emergencyWipeButton),
+          ),
+        ),
+      ],
+    );
   }
 }
 

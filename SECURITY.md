@@ -211,6 +211,39 @@ L'anonymat est préservé :
 - Le danger collectif généré est signé par le serveur (pas de lien avec les émetteurs)
 - Les UUIDs des émetteurs ne sont jamais exposés dans la réponse
 
+### 5.1 Effacement d'urgence (« kill switch PANIC »)
+
+En cas d'arrestation ou de saisie de l'appareil, StreetPhare efface les données
+qui permettraient de remonter à l'utilisateur **ou à ses proches** :
+`lib/services/emergency_wipe_service.dart` (`EmergencyWipeService`).
+
+| Donnée effacée | Opération |
+|---|---|
+| Contacts d'urgence PANIC (noms + numéros réels) | `PanicContactStore.clear()` |
+| Groupe de confiance : alias, ID fixes, positions, photos des amis | `TrustGroupService.panicWipe()` (dissolution + `trust_rotate` + rotation de l'ID fixe local) |
+| Pseudo et photo de profil partagés | `setAlias('Ami')` + `TrustGroupPhotoStore.deleteProfilePhoto()` |
+| Messages P2P, fils temporaires, blocages, outbox | `HiveMessagingService.wipeAll()` |
+| Alertes locales (Hive) | `HiveAlertDatabase.clearAll()` |
+| File d'attente du maillage | `MeshOutbox.clearAll()` |
+| Rapports de bug en attente (infos d'appareil) | `BugReportDatabase.clearAll()` |
+| Journal de debug local (adresses, identifiants) | `ClientDebugLogger.wipe()` |
+| Dernier point utilisateur mémorisé (lat/lng) | `AppPreferencesStore.clearUserPoint()` |
+
+**Deux déclencheurs :**
+
+1. **Bouton PANIC** (`MapScreen._triggerPanic`) — l'effacement est lancé dès la
+   confirmation, **sans couper le réseau** : les numéros sont lus avant la purge
+   et l'alerte part quand même (SMS + diffusion maillage).
+2. **Paramètres → Urgence & sécurité → « EFFACER MAINTENANT »** — effacement
+   « à froid » : la purge est suivie de `stopAllEmissions()` (maillage P2P,
+   relais WebSocket, heartbeat, messagerie, géorepérage, validation de
+   proximité, événements, rapports de bug, connectivité). L'identité éphémère
+   (UUID) n'étant jamais persistée, le prochain lancement repart d'une identité
+   neuve.
+
+Chaque étape est isolée : un échec n'empêche pas les suivantes et le compte
+rendu (`EmergencyWipeReport`) remonte les étapes en échec à l'utilisateur.
+
 ---
 
 ## 6. Kill Switch
@@ -253,9 +286,9 @@ normalement (le kill switch ne doit jamais empêcher l'usage hors-ligne en cas
 d'échec réseau ou d'erreur de configuration).
 
 **Non implémenté** — portée « serveur » du kill switch (invalidation des jetons
-et rejet des alertes d'un client déclaré compromis), purge Hive automatique et
-rotation d'UUID forcée : l'utilisateur bloqué peut quitter l'application, ses
-données locales ne sont pas effacées.
+et rejet des alertes d'un client déclaré compromis). La purge des données
+locales et la coupure des émissions, elles, sont disponibles via l'**effacement
+d'urgence** (§ 5.1), qui n'est pas déclenché automatiquement par le kill switch.
 
 ---
 
