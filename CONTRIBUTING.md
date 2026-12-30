@@ -217,6 +217,18 @@ Workflows GitHub Actions :
 > La résolution de version des jobs de build de `release.yml` (tag poussé ou
 > input `version` → `scripts/set_version.sh` → tag `v<version>`) est factorisée
 > dans l'action composite `.github/actions/set-version/action.yml`.
+>
+> **Release sans version explicite** (`workflow_dispatch` avec `version` vide ou
+> `0.0.0`) : `scripts/set_version.sh` incrémente la version **mineure** de
+> `pubspec.yaml` de 1 (patch remis à 0, suffixe pré-release conservé —
+> `0.6.1-alpha` → `0.7.0-alpha`). Une release est donc toujours une **nouvelle
+> version**, jamais un rebuild de la version déjà publiée.
+>
+> Le job `release` **commite et pousse** ensuite cette version sur la branche par
+> défaut (`chore(release): vX.Y.Z (pubspec X.Y.Z+N)`) avant de créer la release
+> (le tag pointe sur ce commit). Le commit est ignoré si `pubspec.yaml` porte
+> déjà la version — cas d'un tag poussé par `scripts/release.ps1`. `pubspec.yaml`
+> reste ainsi la source de vérité de la version publiée.
 
 > Il n'existe **pas** de workflow de build par plateforme : les builds Android,
 > Windows et Linux sont tous produits par `release.yml` (déclenché par un tag).

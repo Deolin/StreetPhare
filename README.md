@@ -155,6 +155,21 @@ tag `vX.Y.Z` et le pousse. Le build et la création de la release se font ensuit
 sur GitHub Actions :
 <https://github.com/Deolin/StreetPhare/actions/workflows/release.yml>.
 
+> 🖱️ **Déclenchement manuel** (Actions → « StreetPhare — Release (exécutables) » →
+> *Run workflow*) : si le champ `version` est laissé **vide** ou à `0.0.0`, le
+> workflow incrémente automatiquement la **version mineure** de `pubspec.yaml`
+> de 1 (patch remis à 0, suffixe pré-release conservé) : `0.6.1-alpha` →
+> `0.7.0-alpha`. Une release publiée est donc **toujours une nouvelle version**,
+> jamais un rebuild de la version déjà publiée. Règle implémentée par
+> `scripts/set_version.sh` (option `--bump minor` par défaut).
+>
+> 💾 La version retenue est ensuite **committée automatiquement** sur la branche
+> par défaut (`chore(release): vX.Y.Z (pubspec X.Y.Z+N)`) **avant** la création
+> de la release : le tag créé pointe sur ce commit et la release suivante repart
+> de cette base (`0.7.0-alpha` → `0.8.0-alpha`). Le commit n'est pas recréé si
+> `pubspec.yaml` porte déjà la version (cas d'un tag poussé via
+> `scripts/release.ps1`, qui a déjà commité la montée de version).
+
 > ⚠️ Utilisez toujours des tags au format `vX.Y.Z` (ex : `v2.3.0`) : c'est le
 > format attendu par le gestionnaire de mises à jour de l'application.
 > Le suffixe pré-release reste en **minuscules** (`v0.6.1-alpha`, pas `v0.6.1-Alpha`) :

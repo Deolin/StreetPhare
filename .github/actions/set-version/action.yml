@@ -1,8 +1,11 @@
 name: Résoudre et appliquer la version
 description: >
-  Détermine la version à publier (tag poussé ou input `version`), la grave dans
-  `pubspec.yaml` via `scripts/set_version.sh` (numéro de build incrémenté) puis
-  expose le tag normalisé `v<version>` utilisé pour nommer les artefacts.
+  Détermine la version à publier (tag poussé, input `version` ou, si aucune
+  version n'est fournie, incrémentation de la version **mineure** de
+  `pubspec.yaml`), la grave dans `pubspec.yaml` via `scripts/set_version.sh`
+  (numéro de build incrémenté) puis expose le tag normalisé `v<version>`
+  utilisé pour nommer les artefacts. Une release est ainsi **toujours** une
+  nouvelle version, jamais un rebuild de la version déjà publiée.
 
 # Action composite locale (`.github/actions/set-version`) : elle évite de
 # dupliquer le même bloc « Définir la version » dans chaque job de build de
@@ -17,7 +20,9 @@ inputs:
     required: false
     default: ''
   input-version:
-    description: 'Version saisie manuellement (`inputs.version`, workflow_dispatch)'
+    description: >
+      Version saisie manuellement (`inputs.version`, workflow_dispatch).
+      Vide ou `0.0.0` → la version mineure de `pubspec.yaml` est incrémentée de 1.
     required: false
     default: ''
 
@@ -45,9 +50,11 @@ runs:
       run: |
         set -euo pipefail
 
-        # Un tag poussé (événement `push`) est la source de vérité ; sinon on
-        # utilise l'input du workflow_dispatch. `scripts/set_version.sh` gère le
-        # repli sur la version courante de `pubspec.yaml` (input vide ou 0.0.0).
+        # Un tag poussé (événement `push`) fixe la version ; en workflow_dispatch
+        # on utilise l'input `version`. Si aucune version n'est fournie (vide ou
+        # `0.0.0`), `scripts/set_version.sh` incrémente la version MINEURE de
+        # `pubspec.yaml` de 1 : la release produite est donc toujours une
+        # nouvelle version (`0.6.1-alpha` → `0.7.0-alpha`).
         if [ "${EVENT_NAME:-}" = "push" ]; then
           RAW_VERSION="${REF_NAME:-}"
         else

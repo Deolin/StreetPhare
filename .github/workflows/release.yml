@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version à publier (ex: 2.3.0). Ignoré si déclenché par un tag.'
+        description: 'Version à publier (ex: 2.3.0). Vide ou 0.0.0 → incrémente la version mineure de pubspec.yaml de 1. Ignoré si déclenché par un tag.'
         required: false
         default: '0.0.0'
 
@@ -270,6 +270,9 @@ jobs:
   # ═════════════════════════════════════════════════════════════════════════════
   # Release GitHub
   # ═════════════════════════════════════════════════════════════════════════════
+  # ⚠️ Ordre important : la montée de version est COMMITÉE sur la branche par
+  # défaut AVANT la création de la release, afin que le tag créé par
+  # `gh release create` pointe sur le commit qui porte la version.
   release:
     name: Créer la release GitHub
     runs-on: ubuntu-latest
@@ -277,14 +280,20 @@ jobs:
     needs: [build-windows, build-linux, build-android]
 
     steps:
+      # Checkout de la branche par défaut (et non du tag) : ce job persiste la
+      # version dans `pubspec.yaml` pour que la release suivante reparte de
+      # cette base (`0.7.0-alpha` → `0.8.0-alpha`, etc.).
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
 
-      # ⚠️ Ce job ne rejoue PAS `scripts/set_version.sh` (les builds ont déjà
-      # gravé la version sur leurs runners respectifs) : il ne calcule que le
-      # tag, avec la même normalisation que l'action composite
-      # `.github/actions/set-version` pour rester aligné sur le nom des assets
-      # (`streetphare-v<version>-<os>-<arch>`).
+      # ⚠️ Ce job n'est pas un job de build : il calcule le tag avec exactement
+      # la même règle que l'action composite `.github/actions/set-version`
+      # (→ `scripts/set_version.sh`) pour rester aligné sur le nom des assets
+      # (`streetphare-v<version>-<os>-<arch>`). Version non spécifiée
+      # (dispatch vide ou 0.0.0) → +1 sur la MINEURE.
       - name: Résoudre la version
         id: version
         shell: bash
@@ -294,9 +303,11 @@ jobs:
             TAG="${{ github.ref_name }}"
           else
             VER="${{ inputs.version }}"
-            if [ -z "$VER" ] || [ "$VER" = "0.0.0" ]; then
-              VER=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')
-            fi
+            case "$VER" in
+              ""|0.0.0|v0.0.0|V0.0.0)
+                VER="$(bash scripts/set_version.sh --print --bump minor)"
+                ;;
+            esac
             TAG="v$VER"
           fi
           # Normalisation : un seul préfixe « v », jamais « vvX.Y.Z » ni « VX.Y.Z ».
@@ -320,10 +331,60 @@ jobs:
           echo "Assets à publier :"
           ls -la release-assets
 
+      # ── Persistance de la version ──────────────────────────────────────────
+      # Sans ce commit, `pubspec.yaml` resterait sur l'ancienne version et la
+      # release suivante repartirait de la même base (ex. toujours
+      # `0.6.1-alpha` → `0.7.0-alpha`, jamais `0.8.0-alpha`).
+      #
+      # Le commit est poussé AVANT la création de la release (le tag créé
+      # pointera donc sur le commit qui porte la version) et n'est créé que si
+      # la version de base change : un tag poussé depuis un commit déjà bumpé
+      # (cas `scripts/release.ps1`) ne produit aucun commit supplémentaire.
+      - name: Persister la version dans pubspec.yaml (commit automatique)
+        shell: bash
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION="${TAG#v}"
+
+          CURRENT_BASE="$(grep -m1 '^version:' pubspec.yaml \
+            | sed -E 's/^version:[[:space:]]*([^+]+).*/\1/')"
+          if [ "$CURRENT_BASE" = "$VERSION" ]; then
+            echo "pubspec.yaml porte déjà $VERSION : aucun commit nécessaire."
+            exit 0
+          fi
+
+          # Même calcul que les jobs de build (`scripts/set_version.sh`) : le
+          # `+build` commité est donc exactement celui embarqué dans les
+          # binaires publiés.
+          bash scripts/set_version.sh "$VERSION"
+          NEW_LINE="$(grep -m1 '^version:' pubspec.yaml)"
+          NEW_VERSION="${NEW_LINE#version: }"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pubspec.yaml
+          git commit -m "chore(release): ${TAG} (pubspec ${NEW_VERSION})"
+
+          # Un push effectué avec GITHUB_TOKEN ne redéclenche aucun workflow
+          # (pas de boucle CI / release).
+          if ! git push origin "HEAD:${BRANCH}"; then
+            echo "::warning::Push direct refusé sur ${BRANCH} — nouvelle tentative après rebase."
+            git pull --rebase origin "${BRANCH}"
+            if ! git push origin "HEAD:${BRANCH}"; then
+              echo "::error::Impossible de pousser le commit de version sur ${BRANCH} (protection de branche ?). Mettez à jour pubspec.yaml manuellement : version: ${NEW_VERSION}."
+              exit 1
+            fi
+          fi
+          echo "✅ pubspec.yaml → ${NEW_VERSION} commité et poussé sur ${BRANCH}."
+
       - name: Créer la release et uploader les exécutables
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
           REPO="${{ github.repository }}"
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
@@ -341,8 +402,18 @@ jobs:
               done
             gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
           else
+            # Cas d'un dispatch manuel : le tag n'existe pas encore. On le crée
+            # sur le commit courant, c.-à-d. sur le commit de version poussé à
+            # l'étape précédente (le tag porte donc la bonne version). Si le tag
+            # existe déjà côté remote (run précédent), on ne passe pas
+            # `--target` pour rattacher la release au tag existant.
+            TARGET_ARGS=()
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              TARGET_ARGS=(--target "$(git rev-parse HEAD)")
+            fi
             gh release create "$TAG" \
               --repo "$REPO" \
+              "${TARGET_ARGS[@]}" \
               --title "StreetPhare $TAG" \
               --generate-notes \
               release-assets/*
