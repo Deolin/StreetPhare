@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Non hébergée publiquement — compilation locale (flutter build web)",
+    "web_req": "Application web — aucune installation requise",
     "btn_download": "⬇ Télécharger",
-    "btn_web": "📖 Instructions de build",
+    "btn_web": "🌐 Ouvrir l'app Web",
     "btn_coming_soon": "🚧 Prochainement",
     "note": "Les binaires sont compilés depuis le code source public. Vous pouvez également compiler l'application vous-même depuis GitHub en suivant les instructions d'installation."
   },

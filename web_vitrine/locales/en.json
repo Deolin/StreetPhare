@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Not hosted publicly — local build (flutter build web)",
+    "web_req": "Web app — no installation required",
     "btn_download": "⬇ Download",
-    "btn_web": "📖 Build instructions",
+    "btn_web": "🌐 Open the Web app",
     "btn_coming_soon": "🚧 Coming soon",
     "note": "Binaries are compiled from public source code. You can also compile the application yourself from GitHub by following the build instructions."
   },

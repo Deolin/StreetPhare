@@ -132,9 +132,9 @@
     "android_req": "Android 7.0+ (API 24+)",
     "ios_req": "iOS 13+ (iPhone & iPad)",
     "windows_req": "Windows 10/11 (64-bit)",
-    "web_req": "Niet publiek gehost — lokale build (flutter build web)",
+    "web_req": "Web-app — geen installatie nodig",
     "btn_download": "⬇ Downloaden",
-    "btn_web": "📖 Buildinstructies",
+    "btn_web": "🌐 Web-app openen",
     "btn_coming_soon": "🚧 Binnenkort",
     "note": "Binaire bestanden worden gecompileerd vanuit openbare broncode. U kunt de applicatie ook zelf compileren vanaf GitHub door de bouwinstructies te volgen."
   },
