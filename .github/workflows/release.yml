@@ -288,9 +288,10 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    # 25 min : le job installe ClamAV, met à jour la base virale (~350 Mo) et
-    # analyse les fichiers (voir « Analyse antivirus » ci-dessous).
-    timeout-minutes: 25
+    # 35 min : ClamAV + base virale (~4 min), rapport avec VirusTotal (budget
+    # 12 min, API publique 4 req/min — cf. scripts/av_report.mjs), attestations
+    # et publication.
+    timeout-minutes: 35
     needs: [build-windows, build-linux, build-android]
 
     steps:

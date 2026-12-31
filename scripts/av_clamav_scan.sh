@@ -83,12 +83,16 @@ fi
 
 # --max-filesize / --max-scansize : les valeurs par défaut de ClamAV (25 Mo /
 # 100 Mo) feraient SAUTER les APK et archives publiés sans rien analyser.
+# --stdout : INDISPENSABLE en CI. Sans cette option, clamscan n'écrit le détail
+# par fichier (« …: OK ») que si sa sortie est un terminal ; redirigée vers un
+# fichier (cas d'un runner), il ne produit QUE le résumé → le rapport affichait
+# « non analysé » pour tous les fichiers alors que le scan avait bien eu lieu.
 echo "[AV] Analyse de ${DIR} (moteur ${ENGINE}, base ${SIGNATURES})…"
 clamscan --recursive \
   --max-filesize=650M \
   --max-scansize=2000M \
-  --log="$LOG" \
-  "$DIR" >/dev/null 2>&1
+  --stdout \
+  "$DIR" >"$LOG" 2>&1
 CLAM_CODE=$?
 
 write_status "$CLAM_CODE" "$ENGINE" "$SIGNATURES" "$SIGNATURE_DATE"

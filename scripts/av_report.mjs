@@ -57,8 +57,12 @@ const VT_ANALYSIS_TIMEOUT_MS = 3 * 60 * 1000;
 /// Budget TOTAL consacré à VirusTotal pour une release : au-delà, les fichiers
 /// restants sont marqués « délai dépassé » et le job continue. Sans ce plafond,
 /// une file d'attente VirusTotal lente ferait expirer le job `release`
-/// (timeout 25 min) et bloquerait la publication de la release.
-const VT_TOTAL_BUDGET_MS = 5 * 60 * 1000;
+/// (timeout 35 min) et bloquerait la publication de la release.
+///
+/// Mesuré sur v0.7.1-alpha (6 fichiers, API publique 4 req/min) : ~2 min 30 par
+/// fichier (rapport + téléversement + attente de l'analyse) → 12 min couvrent
+/// les 6 fichiers.
+const VT_TOTAL_BUDGET_MS = 12 * 60 * 1000;
 const VT_MAX_MALICIOUS = 3;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
