@@ -52,7 +52,13 @@ const END_MARKER = '<!-- AV-SCAN:END -->';
 const VT_API = 'https://www.virustotal.com/api/v3';
 const VT_RATE_LIMIT_MS = 16_000;
 const VT_DIRECT_UPLOAD_MAX = 32 * 1024 * 1024;
-const VT_ANALYSIS_TIMEOUT_MS = 12 * 60 * 1000;
+/// Attente maximale de la fin d'une analyse (une par fichier).
+const VT_ANALYSIS_TIMEOUT_MS = 3 * 60 * 1000;
+/// Budget TOTAL consacré à VirusTotal pour une release : au-delà, les fichiers
+/// restants sont marqués « délai dépassé » et le job continue. Sans ce plafond,
+/// une file d'attente VirusTotal lente ferait expirer le job `release`
+/// (timeout 25 min) et bloquerait la publication de la release.
+const VT_TOTAL_BUDGET_MS = 5 * 60 * 1000;
 const VT_MAX_MALICIOUS = 3;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -189,7 +195,13 @@ async function virustotalScan(assets, dir) {
   if (!process.env.VIRUSTOTAL_API_KEY) return null;
 
   const results = new Map();
+  const deadline = Date.now() + VT_TOTAL_BUDGET_MS;
   for (const asset of assets) {
+    if (Date.now() >= deadline) {
+      results.set(asset.name, { ok: false, error: 'budget de temps VirusTotal épuisé' });
+      console.log(`::warning::VirusTotal ${asset.name} : budget de temps épuisé (non analysé)`);
+      continue;
+    }
     try {
       const summary = await vtScanFile(path.join(dir, asset.name), asset.sha256);
       results.set(asset.name, { ok: true, ...summary });
