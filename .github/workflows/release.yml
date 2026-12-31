@@ -279,7 +279,9 @@ jobs:
   release:
     name: Créer la release GitHub
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25 min : le job installe ClamAV, met à jour la base virale (~350 Mo) et
+    # analyse les fichiers (voir « Analyse antivirus » ci-dessous).
+    timeout-minutes: 25
     needs: [build-windows, build-linux, build-android]
 
     steps:
@@ -333,6 +335,29 @@ jobs:
           find dist -type f -exec mv {} release-assets/ \;
           echo "Assets à publier :"
           ls -la release-assets
+
+      # ── Analyse antivirus des fichiers publiés (gratuite, sans clé) ─────────
+      # ClamAV (open source, base virale quotidienne) : aucune inscription
+      # requise. Un fichier détecté BLOQUE la publication (le script sort en
+      # erreur). En revanche, une panne de miroir (base virale indisponible) ne
+      # bloque pas la release : le rapport indique alors « analyse non
+      # exécutée » plutôt que de faire croire à un contrôle effectué.
+      - name: Analyser les fichiers publiés (ClamAV)
+        run: bash scripts/av_clamav_scan.sh release-assets
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # Empreintes SHA-256 + rapport texte + section Markdown des notes.
+      # VirusTotal (~70 moteurs) est FACULTATIF : il s'active en ajoutant le
+      # secret de dépôt VIRUSTOTAL_API_KEY (API publique gratuite, 4 requêtes
+      # par minute). Sans ce secret, seul ClamAV est exécuté.
+      - name: Rapport antivirus et empreintes SHA-256
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: node scripts/av_report.mjs generate release-assets "${{ steps.version.outputs.tag }}"
 
       # ── Persistance de la version ──────────────────────────────────────────
       # Sans ce commit, `pubspec.yaml` resterait sur l'ancienne version et la
@@ -399,7 +424,7 @@ jobs:
             gh release view "$TAG" --repo "$REPO" --json assets \
               --jq '.assets[].name' | while read -r name; do
                 case "$name" in
-                  streetphare-*) ;;
+                  streetphare-*|SHA256SUMS.txt|antivirus-report.txt) ;;
                   *) echo "Suppression de l'ancien asset : $name"; gh release delete-asset "$TAG" "$name" --repo "$REPO" --yes || true ;;
                 esac
               done
@@ -421,3 +446,13 @@ jobs:
               --generate-notes \
               release-assets/*
           fi
+
+      # ── Section « 🛡️ Analyse antivirus » dans les notes de release ─────────
+      # Ajoutée APRÈS la création/upload : les notes générées par GitHub
+      # (`--generate-notes`) ne peuvent pas être combinées avec `--notes-file`.
+      # L'insertion est idempotente (marqueurs HTML `AV-SCAN:START/END`) : une
+      # ré-exécution du workflow remplace la section au lieu de la dupliquer.
+      - name: Ajouter la section « Analyse antivirus » aux notes de release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/av_report.mjs attach "${{ steps.version.outputs.tag }}"

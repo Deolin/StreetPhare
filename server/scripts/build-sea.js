@@ -9,6 +9,8 @@
 //   3. Copie l'exécutable Node.js courant et injecte le blob via postject.
 //
 // Prérequis : Node.js ≥ 21, esbuild en devDependencies.
+// Optionnel  : signtool.exe (SDK Windows) pour retirer la signature Authenticode
+//              de node.exe avant l'injection (cf. findSignTool()).
 
 const { execSync } = require('child_process');
 const fs = require('fs');
@@ -39,6 +41,44 @@ function resolveEsbuild() {
   }
   console.error('[SEA] esbuild not found. Run `npm install` first.');
   process.exit(1);
+}
+
+// Résolution de signtool.exe (SDK Windows). Il n'est pas dans le PATH par défaut :
+// le SDK n'ajoute son dossier `bin\<version>\<arch>` que dans le Developer Command
+// Prompt. Retourne null si introuvable — le retrait de signature est optionnel.
+function findSignTool() {
+  if (process.env.SIGNTOOL) return process.env.SIGNTOOL;
+  if (process.platform !== 'win32') return null;
+
+  const arch = { ia32: 'x86', x64: 'x64', arm64: 'arm64' }[process.arch] || 'x64';
+
+  // 1. SDK Windows : %ProgramFiles(x86)%\Windows Kits\10\bin\<version>\<arch>
+  const kitsDir = path.join(
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    'Windows Kits',
+    '10',
+    'bin',
+  );
+  try {
+    const versions = fs
+      .readdirSync(kitsDir)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true })); // la plus récente d'abord
+    for (const version of versions) {
+      const candidate = path.join(kitsDir, version, arch, 'signtool.exe');
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch (_) {
+    // SDK absent → tentative via le PATH ci-dessous.
+  }
+
+  // 2. PATH (Developer Command Prompt, CI Windows avec SDK pré-installé).
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, 'signtool.exe');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  return null;
 }
 
 const esbuild = resolveEsbuild();
@@ -90,15 +130,22 @@ const esbuild = resolveEsbuild();
   console.log(`[SEA] Copying node binary → ${exePath} ...`);
   fs.copyFileSync(process.execPath, exePath);
 
-  console.log("[SEA] Removal of original signature...");
-  try {
-      // Supprime toutes les signatures du binaire copié
-      const signtool = process.env.SIGNTOOL || 'signtool';
-      execSync(`"${signtool}" remove /s "${exePath}"`);
-  } catch (err) {
-      console.log(
-        "Signtool non trouvé ou inutile (" + (err.message || err) + "), tentative alternative...",
-      );
+  // Retrait de la signature Authenticode d'origine de node.exe (OpenJS Foundation).
+  // Node.js documente cette étape comme optionnelle sur Windows : si elle est
+  // ignorée, postject affiche « warning: The signature seems corrupted! » et
+  // l'exécutable produit est de toute façon « NotSigned » (la table de certificats
+  // du PE n'est pas conservée). On la fait donc dès que signtool est disponible,
+  // et on l'ignore sans bruit sinon.
+  const signtool = findSignTool();
+  if (signtool) {
+    console.log(`[SEA] Removing original signature (${signtool}) ...`);
+    try {
+      execSync(`"${signtool}" remove /s "${exePath}"`, { stdio: 'pipe' });
+    } catch (err) {
+      console.log(`[SEA] signtool a échoué (${err.message || err}) — étape ignorée.`);
+    }
+  } else {
+    console.log('[SEA] signtool introuvable — signature non retirée (étape optionnelle).');
   }
   // Injection du blob via postject.
   console.log(`[SEA] Injecting blob into ${exeName} ...`);

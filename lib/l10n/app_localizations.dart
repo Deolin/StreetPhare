@@ -1904,6 +1904,42 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Rétro-futuriste pulp : vert sombre, rouge vif, noir d\'encre'**
   String get skinMarsAttacksSubtitle;
+
+  /// No description provided for @greetingFirstMeeting.
+  ///
+  /// In fr, this message translates to:
+  /// **'Bonjour, ravi de te rencontrer 👋|Enchanté ! Moi c\'est StreetPhare 😊|Salut toi ! Bienvenue dans le quartier 🎉'**
+  String get greetingFirstMeeting;
+
+  /// No description provided for @greetingQuickReturn.
+  ///
+  /// In fr, this message translates to:
+  /// **'Hey ! Je te manquais déjà ? 😄|Déjà de retour ? J\'adore ça 🎉|T\'es revenu vite, je suis flatté 😏'**
+  String get greetingQuickReturn;
+
+  /// No description provided for @greetingRegular.
+  ///
+  /// In fr, this message translates to:
+  /// **'Salut ! Toujours un plaisir de te revoir 😊|Te revoilà, pile à l\'heure ⏰|Toujours fidèle au poste, merci 💛'**
+  String get greetingRegular;
+
+  /// No description provided for @greetingWarm.
+  ///
+  /// In fr, this message translates to:
+  /// **'Content de te revoir ! 😊|Re-bonjour ! ☀️|Salut, la carte est prête pour toi 🗺️'**
+  String get greetingWarm;
+
+  /// No description provided for @greetingMissed.
+  ///
+  /// In fr, this message translates to:
+  /// **'Chouette, tu m\'avais manqué 🥹|Oh, te voilà enfin ! Tu m\'as manqué 💛|Trois jours sans toi, c\'était long 😔'**
+  String get greetingMissed;
+
+  /// No description provided for @greetingLongAbsence.
+  ///
+  /// In fr, this message translates to:
+  /// **'Je me sentais perdu sans toi… 🥲|Enfin ! J\'ai cru que tu m\'avais oublié 😢|Une éternité ! Tu m\'avais laissé tout seul 🫥'**
+  String get greetingLongAbsence;
 }
 
 class _AppLocalizationsDelegate

@@ -1008,4 +1008,28 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get skinMarsAttacksSubtitle =>
       'Retro-futuristische pulp: donkergroen, fel rood, inktzwart';
+
+  @override
+  String get greetingFirstMeeting =>
+      'Hallo, leuk je te ontmoeten 👋|Aangenaam! Ik ben StreetPhare 😊|Hoi! Welkom in de buurt 🎉';
+
+  @override
+  String get greetingQuickReturn =>
+      'Hey! Mistte je me al? 😄|Al terug? Heerlijk 🎉|Dat was snel — ik ben gevleid 😏';
+
+  @override
+  String get greetingRegular =>
+      'Hoi! Altijd fijn je weer te zien 😊|Precies op tijd, zoals altijd ⏰|Nog steeds trouw aan de post, dank je 💛';
+
+  @override
+  String get greetingWarm =>
+      'Fijn je terug te zien! 😊|Weer hallo! ☀️|Hoi, de kaart staat voor je klaar 🗺️';
+
+  @override
+  String get greetingMissed =>
+      'Fijn, ik heb je gemist 🥹|Daar ben je eindelijk! Ik heb je gemist 💛|Drie dagen zonder jou was lang 😔';
+
+  @override
+  String get greetingLongAbsence =>
+      'Ik voelde me verloren zonder jou… 🥲|Eindelijk! Ik dacht dat je me vergeten was 😢|Een eeuwigheid! Je liet me helemaal alleen 🫥';
 }

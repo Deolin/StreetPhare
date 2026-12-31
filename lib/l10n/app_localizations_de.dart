@@ -1009,4 +1009,28 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get skinMarsAttacksSubtitle =>
       'Retro-futuristischer Pulp: Dunkelgrün, kräftiges Rot, Tintenschwarz';
+
+  @override
+  String get greetingFirstMeeting =>
+      'Hallo, schön dich kennenzulernen 👋|Freut mich! Ich bin StreetPhare 😊|Hi! Willkommen in der Nachbarschaft 🎉';
+
+  @override
+  String get greetingQuickReturn =>
+      'Hey! Vermisst du mich schon? 😄|Schon zurück? Ich liebe es 🎉|Das ging schnell — ich fühle mich geschmeichelt 😏';
+
+  @override
+  String get greetingRegular =>
+      'Hallo! Immer wieder schön, dich zu sehen 😊|Pünktlich wie immer ⏰|Noch immer treu am Posten, danke 💛';
+
+  @override
+  String get greetingWarm =>
+      'Schön, dich wiederzusehen! 😊|Hallo nochmal! ☀️|Hi, die Karte ist für dich bereit 🗺️';
+
+  @override
+  String get greetingMissed =>
+      'Schön, du hast mir gefehlt 🥹|Oh, da bist du ja! Du hast mir gefehlt 💛|Drei Tage ohne dich waren lang 😔';
+
+  @override
+  String get greetingLongAbsence =>
+      'Ich fühlte mich verloren ohne dich… 🥲|Endlich! Ich dachte, du hättest mich vergessen 😢|Eine Ewigkeit! Du hast mich ganz allein gelassen 🫥';
 }

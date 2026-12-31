@@ -53,6 +53,7 @@ import '../../../network/collective_panic_service.dart';
 import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
 import '../../../services/emergency_wipe_service.dart';
+import '../../../services/greeting_service.dart';
 import '../../../services/sound_service.dart';
 import '../../../services/version_check_service.dart';
 import '../../events/domain/models/event_model.dart';
@@ -104,6 +105,7 @@ import 'widgets/map_snacks.dart';
 import 'widgets/restricted_segment_layer.dart';
 import 'widgets/safe_route_layer.dart';
 import 'widgets/user_heading_marker.dart';
+import 'widgets/welcome_greeting_toast.dart';
 
 // ── Couleurs des 3 événements : voir `widgets/map_event_colors.dart` ─────────
 // (`kMapEventColors` — partagées avec l'écran Événements et `map_dialogs`.)
@@ -3584,6 +3586,21 @@ class _MapScreenState extends State<MapScreen>
   }
 
   // --------------------------------------------------------------------------
+  // Message de bienvenue de démarrage
+  // --------------------------------------------------------------------------
+
+  /// Affiche le message de bienvenue aléatoire (3 s) choisi par
+  /// [GreetingService] selon l'historique d'utilisation.
+  ///
+  /// Appelé depuis `onMapReady`, en même temps que le son de démarrage :
+  /// le message apparaît donc quand la carte est réellement visible.
+  Future<void> _showWelcomeGreeting() async {
+    final greeting = await GreetingService.instance.nextGreeting();
+    if (greeting == null || !mounted) return;
+    showWelcomeGreetingToast(context, message: greeting.message);
+  }
+
+  // --------------------------------------------------------------------------
   // Build
   // --------------------------------------------------------------------------
 
@@ -3757,6 +3774,10 @@ class _MapScreenState extends State<MapScreen>
             // Son de démarrage : la carte vient d'apparaître (une seule fois
             // par lancement de l'application).
             unawaited(SoundService.instance.playMapStartOnce());
+            // Message de bienvenue éphémère (3 s), affiché en même temps que
+            // le son : le ton s'adapte à l'historique d'utilisation (première
+            // visite, retour rapide, habitude, absence courte ou longue).
+            unawaited(_showWelcomeGreeting());
             // Demande de centrage en attente (ex : app
             // lancée par le tap d'une notification de
             // signalement) : appliquée dès que la carte

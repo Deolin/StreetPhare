@@ -677,5 +677,17 @@
   "skinMarsAttacksLabel": "Mars Attacks",
   "@skinMarsAttacksLabel": {},
   "skinMarsAttacksSubtitle": "Retro-futuristische pulp: donkergroen, fel rood, inktzwart",
-  "@skinMarsAttacksSubtitle": {}
+  "@skinMarsAttacksSubtitle": {},
+  "greetingFirstMeeting": "Hallo, leuk je te ontmoeten 👋|Aangenaam! Ik ben StreetPhare 😊|Hoi! Welkom in de buurt 🎉",
+  "@greetingFirstMeeting": {},
+  "greetingQuickReturn": "Hey! Mistte je me al? 😄|Al terug? Heerlijk 🎉|Dat was snel — ik ben gevleid 😏",
+  "@greetingQuickReturn": {},
+  "greetingRegular": "Hoi! Altijd fijn je weer te zien 😊|Precies op tijd, zoals altijd ⏰|Nog steeds trouw aan de post, dank je 💛",
+  "@greetingRegular": {},
+  "greetingWarm": "Fijn je terug te zien! 😊|Weer hallo! ☀️|Hoi, de kaart staat voor je klaar 🗺️",
+  "@greetingWarm": {},
+  "greetingMissed": "Fijn, ik heb je gemist 🥹|Daar ben je eindelijk! Ik heb je gemist 💛|Drie dagen zonder jou was lang 😔",
+  "@greetingMissed": {},
+  "greetingLongAbsence": "Ik voelde me verloren zonder jou… 🥲|Eindelijk! Ik dacht dat je me vergeten was 😢|Een eeuwigheid! Je liet me helemaal alleen 🫥",
+  "@greetingLongAbsence": {}
 }

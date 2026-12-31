@@ -677,5 +677,17 @@
   "skinMarsAttacksLabel": "Mars Attacks",
   "@skinMarsAttacksLabel": {},
   "skinMarsAttacksSubtitle": "Retro-futuristischer Pulp: Dunkelgrün, kräftiges Rot, Tintenschwarz",
-  "@skinMarsAttacksSubtitle": {}
+  "@skinMarsAttacksSubtitle": {},
+  "greetingFirstMeeting": "Hallo, schön dich kennenzulernen 👋|Freut mich! Ich bin StreetPhare 😊|Hi! Willkommen in der Nachbarschaft 🎉",
+  "@greetingFirstMeeting": {},
+  "greetingQuickReturn": "Hey! Vermisst du mich schon? 😄|Schon zurück? Ich liebe es 🎉|Das ging schnell — ich fühle mich geschmeichelt 😏",
+  "@greetingQuickReturn": {},
+  "greetingRegular": "Hallo! Immer wieder schön, dich zu sehen 😊|Pünktlich wie immer ⏰|Noch immer treu am Posten, danke 💛",
+  "@greetingRegular": {},
+  "greetingWarm": "Schön, dich wiederzusehen! 😊|Hallo nochmal! ☀️|Hi, die Karte ist für dich bereit 🗺️",
+  "@greetingWarm": {},
+  "greetingMissed": "Schön, du hast mir gefehlt 🥹|Oh, da bist du ja! Du hast mir gefehlt 💛|Drei Tage ohne dich waren lang 😔",
+  "@greetingMissed": {},
+  "greetingLongAbsence": "Ich fühlte mich verloren ohne dich… 🥲|Endlich! Ich dachte, du hättest mich vergessen 😢|Eine Ewigkeit! Du hast mich ganz allein gelassen 🫥",
+  "@greetingLongAbsence": {}
 }

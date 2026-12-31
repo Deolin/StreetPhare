@@ -55,6 +55,7 @@ import 'services/background_monitor_guard.dart';
 import 'services/background_surveillance.dart';
 import 'services/connectivity_service.dart';
 import 'services/github_update_service.dart';
+import 'services/greeting_service.dart';
 import 'services/notification_dedup_store.dart';
 import 'services/notification_service.dart';
 import 'services/server_config_service.dart';
@@ -219,6 +220,7 @@ Future<void> _bootstrapApp(Future<void> orientationFuture) async {
       _safeInit('filtres Safe Path', AvoidanceFilterStore.instance.load),
       _safeInit('préférences', AppPreferencesStore.instance.load),
       _safeInit('tutoriel', TutorialStore.instance.load),
+      _safeInit('message de bienvenue', GreetingService.instance.load),
       _safeInit('écran de démarrage', StartScreenStore.instance.load),
       _safeInit('orientation', () => orientationFuture),
     ]);

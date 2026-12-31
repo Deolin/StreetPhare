@@ -338,3 +338,33 @@ Délai de réponse cible : 72 heures ouvrées.
 | Notification de violation | Transparence via GitHub + site vitrine                 |
 | DPO                       | Non requis (pas de traitement de données personnelles) |
 | Registre des traitements  | Documenté dans ce fichier                              |
+
+---
+
+## 11. Intégrité des releases (analyses antivirus)
+
+Les exécutables publiés (`.apk`, `.aab`, `.zip`, `.tar.gz`) sont analysés
+**automatiquement avant leur publication**, par le job `release` de
+`.github/workflows/release.yml` :
+
+| Contrôle | Outil | Coût | Condition |
+|----------|-------|------|-----------|
+| Antivirus | **ClamAV** (base virale quotidienne) | gratuit, aucune clé | toujours exécuté |
+| Multi-moteurs | **VirusTotal** (~70 moteurs : Defender, ESET, Kaspersky…) | API publique gratuite (4 req/min) | secret `VIRUSTOTAL_API_KEY` |
+| Intégrité | **SHA-256** de chaque fichier (`SHA256SUMS.txt`) | gratuit | toujours exécuté |
+
+- Le résultat est **public** : section « 🛡️ Analyse antivirus » ajoutée
+  automatiquement aux notes de chaque release, plus deux assets
+  (`antivirus-report.txt`, `SHA256SUMS.txt`).
+- Une détection ClamAV (ou ≥ 3 moteurs « malicious » sur VirusTotal) **bloque
+  la publication**. Une panne d'infrastructure (miroir ClamAV indisponible,
+  quota VirusTotal) ne la bloque pas : le rapport indique explicitement
+  « analyse non exécutée ».
+- Ces analyses sont **informatives** : aucun antivirus ne garantit l'absence de
+  faux positif ou de faux négatif. La vérification faisant foi côté utilisateur
+  reste la comparaison de l'empreinte SHA-256 (procédure dans `README.md` →
+  « Vérifier un téléchargement »).
+- ⚠️ Un fichier soumis à VirusTotal rejoint son jeu de données public. C'est
+  acceptable pour des binaires déjà distribués en release publique — ne
+  soumettez jamais de fichier contenant des secrets.
+

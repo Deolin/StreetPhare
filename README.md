@@ -55,7 +55,7 @@ lib/
 | **Serveur** | Node.js + Express 5 (primary/backup, JWT, rate-limiting) |
 | **Reverse proxy** | Caddy (TLS Let's Encrypt, HSTS) |
 | **Packaging serveur** | `esbuild` + Node SEA (exécutable autonome) |
-| **CI/CD** | GitHub Actions : `ci.yml` (contrainte SDK Dart, format, analyse, tests Flutter + serveur, lint scripts/workflows, branding), `release.yml` (builds Windows/Linux/Android + release GitHub), `static.yml` (site vitrine sur Pages), `verify-signing.yml` (secrets et empreinte de la clé de signature Android) |
+| **CI/CD** | GitHub Actions : `ci.yml` (contrainte SDK Dart, format, analyse, tests Flutter + serveur, lint scripts/workflows, branding), `release.yml` (builds Windows/Linux/Android, analyse antivirus ClamAV/VirusTotal, empreintes SHA-256, release GitHub), `static.yml` (site vitrine sur Pages), `verify-signing.yml` (secrets et empreinte de la clé de signature Android) |
 
 ### Infrastructure réseau
 
@@ -184,6 +184,45 @@ Les artefacts publiés suivent la nomenclature
 `streetphare-<tag>-<os>-<arch>.<ext>` (ex. `streetphare-v0.6.0-alpha-android-arm64.apk`,
 `streetphare-v0.6.0-alpha-windows-x64.zip`, `streetphare-v0.6.0-alpha-linux-x64.tar.gz`,
 `streetphare-v0.6.0-alpha-android.aab`).
+
+### 🛡️ Vérifier un téléchargement (antivirus + empreinte SHA-256)
+
+Chaque release est **analysée automatiquement avant publication** (job
+`release` de `.github/workflows/release.yml`) :
+
+| Contrôle | Outil | Coût | Condition |
+| --- | --- | --- | --- |
+| Antivirus | **ClamAV** (base virale quotidienne) | gratuit, sans clé | toujours exécuté |
+| ~70 moteurs | **VirusTotal** (Defender, ESET, Kaspersky…) | API publique gratuite | secret `VIRUSTOTAL_API_KEY` |
+| Intégrité | **SHA-256** de chaque fichier | gratuit | toujours exécuté |
+
+Le résultat est visible par tous, directement dans les notes de la release
+(section « 🛡️ Analyse antivirus », avec un lien vers le rapport VirusTotal de
+chaque fichier) et dans deux assets : `antivirus-report.txt` (détail par
+fichier, versions du moteur et de la base virale) et `SHA256SUMS.txt`.
+
+Vérifier qu'un fichier téléchargé est intact :
+
+```powershell
+# Windows (PowerShell) — comparer avec la ligne correspondante de SHA256SUMS.txt
+Get-FileHash .\streetphare-v0.8.0-alpha-windows-x64.zip -Algorithm SHA256
+```
+
+```bash
+# Linux / macOS — vérification automatique de tous les fichiers du dossier
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+> ⚙️ **Activer VirusTotal** (facultatif) : créer une clé gratuite sur
+> <https://www.virustotal.com/gui/my-apikey>, puis l'enregistrer dans
+> *Settings → Secrets and variables → Actions → New repository secret* sous le
+> nom `VIRUSTOTAL_API_KEY`. Sans ce secret, seul ClamAV est exécuté — le rapport
+> l'indique explicitement. ⚠️ Un fichier soumis à VirusTotal rejoint son jeu de
+> données public (acceptable pour des binaires déjà publiés en release).
+>
+> 🚦 Une détection ClamAV (ou ≥ 3 moteurs « malicious » sur VirusTotal)
+> **bloque la publication** ; une panne de miroir / de base virale ne la bloque
+> pas (le rapport mentionne alors « analyse non exécutée »).
 
 > 🔐 **Signature Android** : pour que les mises à jour Android s'installent
 > **en place** (sans désinstallation), toutes les releases doivent être signées

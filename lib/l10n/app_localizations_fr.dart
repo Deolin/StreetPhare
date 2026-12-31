@@ -1007,4 +1007,28 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get skinMarsAttacksSubtitle =>
       'Rétro-futuriste pulp : vert sombre, rouge vif, noir d\'encre';
+
+  @override
+  String get greetingFirstMeeting =>
+      'Bonjour, ravi de te rencontrer 👋|Enchanté ! Moi c\'est StreetPhare 😊|Salut toi ! Bienvenue dans le quartier 🎉';
+
+  @override
+  String get greetingQuickReturn =>
+      'Hey ! Je te manquais déjà ? 😄|Déjà de retour ? J\'adore ça 🎉|T\'es revenu vite, je suis flatté 😏';
+
+  @override
+  String get greetingRegular =>
+      'Salut ! Toujours un plaisir de te revoir 😊|Te revoilà, pile à l\'heure ⏰|Toujours fidèle au poste, merci 💛';
+
+  @override
+  String get greetingWarm =>
+      'Content de te revoir ! 😊|Re-bonjour ! ☀️|Salut, la carte est prête pour toi 🗺️';
+
+  @override
+  String get greetingMissed =>
+      'Chouette, tu m\'avais manqué 🥹|Oh, te voilà enfin ! Tu m\'as manqué 💛|Trois jours sans toi, c\'était long 😔';
+
+  @override
+  String get greetingLongAbsence =>
+      'Je me sentais perdu sans toi… 🥲|Enfin ! J\'ai cru que tu m\'avais oublié 😢|Une éternité ! Tu m\'avais laissé tout seul 🫥';
 }
