@@ -343,6 +343,18 @@ partout** (jsonwebtoken, nodemon, pm2), `npm audit` → **0 vulnérabilité**, `
 fonctionnel, `npm test` → 122/122. Le daemon PM2 démarré par la vérification a été arrêté
 (`pm2 kill`, aucun process supervisé).
 
+**✅ Appliqué le 31/12/2026** (alerte Dependabot « ws ») : même cause, même correctif. `pm2@7.1.4`
+est la **dernière** version publiée (aucune 7.1.x corrigée en amont) et elle **épingle** également
+`ws` à `8.23.1` et `js-yaml` à `4.3.2` (dépendances exactes, pas de plage). Le bloc `overrides`
+force donc `ws: ^8.23.4` (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w,
+GHSA-25qv-j4h4-x525 — toutes corrigées en 8.23.4) et `js-yaml: ^4.3.3` (GHSA-2xrw-5p2q-h55j)
+sous `pm2` ; la dépendance directe `ws` passe de `^8.18.0` à `^8.23.4` (plancher corrigé pour
+l'application elle-même). Le sous-arbre `node_modules/pm2/node_modules/ws` disparaît (dédupliqué).
+Résultat : `npm ls ws` → **8.23.4 partout** (racine, `pm2`, `@pm2/js-api`), `npm ls js-yaml` →
+**4.3.3**, `npm audit` → **0 vulnérabilité**, `npm outdated` → vide, `pm2 --version` → 7.1.4
+fonctionnel (`pm2 kill` ensuite), `npm test` → **134/134**, `npm run lint` → 0 problème,
+`mcp-server` → `npm audit` 0 vulnérabilité.
+
 ### 1.11 Points forts à conserver
 
 - `server/src/config.js` **refuse de démarrer** en `NODE_ENV=production` avec `MASTER_KEY`,
@@ -831,6 +843,10 @@ npm test           # 83 tests, ~6 s
 **✅ Fait le 30/12/2026** : `npm update` → `node-cron` 4.7.0, `nodemailer` 11.4.1,
 `nodemon` 3.1.15 ; `overrides` → `semver` 7.8.6 sous `pm2` ; **`npm outdated` vide**,
 **`npm audit` 0 vulnérabilité**, `npm test` 122/122. (`package-lock.json` mis à jour.)
+
+**✅ Fait le 31/12/2026** (alerte Dependabot `ws`) : `overrides` étendus sous `pm2` à
+`ws: ^8.23.4` et `js-yaml: ^4.3.3` ; dépendance directe `ws` bumpée à `^8.23.4` ;
+`package-lock.json` régénéré, **`npm audit` 0 vulnérabilité**, `npm test` 134/134 — détail en §1.10.
 
 Node.js 26.3.0 est installé localement ; la CI utilise `node-version: "22"`. Aligner (passer la CI
 en 24 LTS, ou fixer `.nvmrc`/`engines` dans `package.json` pour rendre l'attendu explicite).
