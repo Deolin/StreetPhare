@@ -65,7 +65,7 @@ publish_to: "none"
 # Read more about iOS versioning at
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as product and file version while build-number is used as numeric part of file version.
-version: 0.7.0-alpha+8
+version: 0.7.1-alpha+9
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
