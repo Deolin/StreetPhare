@@ -1,15 +1,19 @@
 // lib/features/tutorial/presentation/tutorial_screen.dart
 //
-// Écran de tutoriel StreetPhare — affiché automatiquement au premier
-// démarrage (via le flag `isFirstLaunch`) et consultable à tout moment
+// Écran du MANUEL D'UTILISATION StreetPhare — affiché automatiquement au
+// premier démarrage (via le flag `isFirstLaunch`) et consultable à tout moment
 // depuis l'écran Paramètres.
 //
 // Structure de l'interface :
 //   - En-tête de bienvenue avec bouton "Passer" visible dès l'ouverture.
-//   - Tableau de données catégorisées :
-//       Catégorie | Fonctionnalité | Description utilisateur
-//   - Les lignes peuvent être filtrées par catégorie (onglets / chips).
+//   - Fiches catégorisées, une par fonction :
+//       Catégorie | Fonctionnalité | À quoi ça sert | Comment faire (étapes
+//       numérotées) | À éviter (encadré rouge)
+//   - Les fiches peuvent être filtrées par catégorie (onglets / chips).
 //   - Bouton "Terminer" en bas de page (= même effet que "Passer").
+//
+// Le CONTENU des fiches vit dans `domain/tutorial_manual.dart` : ce fichier
+// ne contient que la présentation.
 //
 // FORMALISME DE SÉCURITÉ D'INTERFACE :
 //   Toutes les descriptions sont FONCTIONNELLES et ABSTRAITES.
@@ -23,6 +27,7 @@ import '../../../core/theme/streetphare_theme.dart';
 import '../../streetmedic/presentation/streetmedic_service.dart';
 import '../data/tutorial_store.dart';
 import '../domain/tutorial_entry.dart';
+import '../domain/tutorial_manual.dart';
 
 /// Écran de tutoriel — peut être poussé via `Navigator.push` ou
 /// affiché en remplacement de la SplashScreen lors du premier démarrage.
@@ -110,6 +115,9 @@ class _TutorialScreenState extends State<TutorialScreen> {
           // ── Bandeau de bienvenue (premier démarrage uniquement) ────────────
           if (widget.isFirstLaunch) _WelcomeBanner(onSkip: _dismiss),
 
+          // ── Rappel du mode consultation (ouvert depuis les Paramètres) ────
+          if (!widget.isFirstLaunch) const _ManualIntroBanner(),
+
           // ── Chips de filtre par catégorie ─────────────────────────────────
           _CategoryFilterBar(
             selected: _selectedCategory,
@@ -190,14 +198,50 @@ class _WelcomeBanner extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            'Découvrez les fonctionnalités de l\'application. '
-            'Ce guide est consultable à tout moment depuis les Paramètres.',
+            'Ce manuel explique chaque fonction et la façon de s\'en servir. '
+            'Vous pouvez le rouvrir à tout moment : Paramètres › Guide de '
+            'l\'application.',
             style: TextStyle(
               color: Theme.of(context)
                   .colorScheme
                   .onSurface
                   .withValues(alpha: 0.7),
               fontSize: 13,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Rappel affiché quand le manuel est ouvert depuis les Paramètres (pas de
+/// bandeau de bienvenue dans ce cas) : il sert de mode d'emploi permanent.
+class _ManualIntroBanner extends StatelessWidget {
+  const _ManualIntroBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Container(
+      width: double.infinity,
+      color: StreetPhareTheme.primary.withValues(alpha: 0.08),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.menu_book_outlined,
+              size: 18, color: StreetPhareTheme.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Manuel d\'utilisation : à quoi sert chaque fonction, comment '
+              's\'en servir (« Comment faire ») et ce qu\'il faut éviter.',
+              style: TextStyle(
+                color: onSurface.withValues(alpha: 0.75),
+                fontSize: 12.5,
+                height: 1.35,
+              ),
             ),
           ),
         ],
@@ -291,6 +335,8 @@ class _TutorialTable extends StatelessWidget {
   // Couleur associée à chaque catégorie pour les badges.
   static Color _catColor(TutorialCategory cat) {
     switch (cat) {
+      case TutorialCategory.priseEnMain:
+        return const Color(0xFF00897B); // Sarcelle
       case TutorialCategory.navigation:
         return const Color(0xFF2196F3); // Bleu
       case TutorialCategory.coordination:
@@ -301,12 +347,16 @@ class _TutorialTable extends StatelessWidget {
         return const Color(0xFFFF9800); // Orange
       case TutorialCategory.configuration:
         return StreetPhareTheme.primary; // Ambre
+      case TutorialCategory.depannage:
+        return const Color(0xFF546E7A); // Gris bleuté
     }
   }
 
   // Icône associée à chaque catégorie.
   static IconData _catIcon(TutorialCategory cat) {
     switch (cat) {
+      case TutorialCategory.priseEnMain:
+        return Icons.rocket_launch_outlined;
       case TutorialCategory.navigation:
         return Icons.map_outlined;
       case TutorialCategory.coordination:
@@ -317,6 +367,8 @@ class _TutorialTable extends StatelessWidget {
         return Icons.warning_amber_outlined;
       case TutorialCategory.configuration:
         return Icons.settings_outlined;
+      case TutorialCategory.depannage:
+        return Icons.build_outlined;
     }
   }
 
@@ -402,6 +454,12 @@ class _TutorialTable extends StatelessWidget {
                           height: 1.45,
                         ),
                       ),
+                      // Mode opératoire (« Comment faire »)
+                      if (entry.steps.isNotEmpty)
+                        _EntrySteps(steps: entry.steps, color: color),
+                      // Point de vigilance
+                      if (entry.warning != null)
+                        _EntryWarning(text: entry.warning!),
                     ],
                   ),
                 ),
@@ -410,6 +468,127 @@ class _TutorialTable extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Liste numérotée des gestes à faire (« Comment faire »).
+///
+/// C'est la partie « manuel » de chaque fiche : les étapes sont numérotées
+/// dans l'ordre d'exécution pour qu'on puisse suivre la procédure telle quelle.
+class _EntrySteps extends StatelessWidget {
+  const _EntrySteps({required this.steps, required this.color});
+
+  final List<String> steps;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.playlist_add_check, size: 14, color: color),
+              const SizedBox(width: 6),
+              Text(
+                'COMMENT FAIRE',
+                style: TextStyle(
+                  color: color,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (var i = 0; i < steps.length; i++)
+            Padding(
+              padding: EdgeInsets.only(bottom: i == steps.length - 1 ? 0 : 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 18,
+                    height: 18,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '${i + 1}',
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      steps[i],
+                      style: TextStyle(
+                        color: onSurface.withValues(alpha: 0.85),
+                        fontSize: 12.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Encadré « À éviter » — point de vigilance d'une fiche du manuel.
+class _EntryWarning extends StatelessWidget {
+  const _EntryWarning({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: StreetPhareTheme.danger.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: StreetPhareTheme.danger.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.report_problem_outlined,
+            size: 15,
+            color: StreetPhareTheme.danger,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: StreetPhareTheme.danger,
+                fontSize: 12,
+                height: 1.4,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

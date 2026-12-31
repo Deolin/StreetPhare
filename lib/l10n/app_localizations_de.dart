@@ -360,7 +360,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get tutorialDescription =>
-      'Konsultieren Sie die StreetPhare-Funktionen jederzeit.';
+      'Benutzerhandbuch: was jede Funktion tut, wie man sie nutzt und was zu vermeiden ist.';
 
   @override
   String get aboutTitle => 'Über';

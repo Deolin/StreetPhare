@@ -45,6 +45,7 @@ import '../features/trust_group/presentation/trust_group_service.dart';
 import '../services/connectivity_service.dart';
 import '../services/notification_dedup_store.dart';
 import '../services/notification_service.dart';
+import '../services/sound_service.dart';
 import '../services/streetphare_foreground_task.dart';
 import 'collective_panic_service.dart';
 import 'failover_manager.dart';
@@ -1161,6 +1162,13 @@ class NetworkCoordinator with WidgetsBindingObserver {
         id: alert.id.hashCode,
         latitude: alert.latitude,
         longitude: alert.longitude,
+      );
+      // Son applicatif (premier plan uniquement) : son dédié pour une alerte
+      // panic (collective ou individuelle), son d'alerte générique sinon.
+      final isPanic = local.type == AlertType.panic ||
+          local.type == AlertType.dangerCollectif;
+      unawaited(
+        SoundService.instance.play(isPanic ? AppSound.panic : AppSound.alert),
       );
     }
 

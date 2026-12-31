@@ -26,6 +26,7 @@ import '../../../network/network_coordinator.dart';
 import '../../../services/connectivity_service.dart';
 import '../../../services/notification_dedup_store.dart';
 import '../../../services/notification_service.dart';
+import '../../../services/sound_service.dart';
 import '../../settings/data/app_preferences_store.dart';
 import '../data/hive_block_service.dart';
 import '../domain/models/hive_message.dart';
@@ -571,6 +572,8 @@ class HiveMessagingService extends ValueNotifier<List<HiveMessage>> {
           DateTime.now().toUtc().difference(msg.sentAt) <= _kNotifyFreshness;
       if (isNewNotification && isFresh) {
         NotificationService.instance.enqueueHiveMessage(msg);
+        // Son de message (premier plan uniquement).
+        unawaited(SoundService.instance.play(AppSound.message));
       }
     } catch (e) {
       debugPrint('[HiveMessaging] erreur réception: $e');

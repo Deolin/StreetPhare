@@ -738,7 +738,7 @@ abstract class AppLocalizations {
   /// No description provided for @tutorialDescription.
   ///
   /// In fr, this message translates to:
-  /// **'Consultez les fonctionnalités de StreetPhare à tout moment.'**
+  /// **'Manuel d\'utilisation : à quoi sert chaque fonction, comment s\'en servir et ce qu\'il faut éviter.'**
   String get tutorialDescription;
 
   /// No description provided for @aboutTitle.

@@ -53,6 +53,7 @@ import '../../../network/collective_panic_service.dart';
 import '../../../network/network_config.dart';
 import '../../../network/network_coordinator.dart';
 import '../../../services/emergency_wipe_service.dart';
+import '../../../services/sound_service.dart';
 import '../../../services/version_check_service.dart';
 import '../../events/domain/models/event_model.dart';
 import '../../events/presentation/event_manager.dart';
@@ -2786,6 +2787,8 @@ class _MapScreenState extends State<MapScreen>
 
   void _onCollectivePanicAlert(CollectivePanicEvent event) {
     if (!mounted) return;
+    // Son dédié aux alertes panic collectives (premier plan uniquement).
+    unawaited(SoundService.instance.play(AppSound.panic));
     final s = lookupAppLocalizations(AppLocale.instance.value.locale);
     showDialog<void>(
       context: context,
@@ -3751,6 +3754,9 @@ class _MapScreenState extends State<MapScreen>
           onMapReady: () {
             if (!mounted) return;
             setState(() => _mapReady = true);
+            // Son de démarrage : la carte vient d'apparaître (une seule fois
+            // par lancement de l'application).
+            unawaited(SoundService.instance.playMapStartOnce());
             // Demande de centrage en attente (ex : app
             // lancée par le tap d'une notification de
             // signalement) : appliquée dès que la carte

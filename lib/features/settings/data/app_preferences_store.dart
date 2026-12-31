@@ -193,6 +193,7 @@ class AppPreferences {
       defaultTransportMode: v2Settings ? rawDefault : null,
       lastTransportMode: rawLast ?? rawDefault,
       transitAlightSoundEnabled: (json['transitAlightSound'] as bool?) ?? true,
+      soundEffectsEnabled: (json['soundEffects'] as bool?) ?? true,
       receiveValidationRequests:
           (json['receiveValidationRequests'] as bool?) ?? true,
     );
@@ -213,6 +214,7 @@ class AppPreferences {
     this.lastTransportMode,
     this.transitAlightSoundEnabled = true,
     this.receiveValidationRequests = true,
+    this.soundEffectsEnabled = true,
   });
 
   final bool batterySaverEnabled;
@@ -257,6 +259,12 @@ class AppPreferences {
   /// (avant-dernier arrêt, arrivée −20 s / −5 s). Activé par défaut.
   final bool transitAlightSoundEnabled;
 
+  /// Sons de l'application (effets sonores générés depuis
+  /// `assets/audio/sourceaudio.js`) : démarrage de la carte, nouvelle alerte,
+  /// nouveau message, alerte panic collective. Activés par défaut ; les
+  /// notifications système et les vibrations ne sont pas concernées.
+  final bool soundEffectsEnabled;
+
   /// Participation active aux demandes de confirmation de signalements.
   ///
   /// `true` (défaut) : l'utilisateur peut être sollicité (carte centrée +
@@ -292,6 +300,7 @@ class AppPreferences {
     String? lastTransportMode,
     bool? transitAlightSoundEnabled,
     bool? receiveValidationRequests,
+    bool? soundEffectsEnabled,
   }) {
     return AppPreferences(
       batterySaverEnabled: batterySaverEnabled ?? this.batterySaverEnabled,
@@ -317,6 +326,7 @@ class AppPreferences {
           transitAlightSoundEnabled ?? this.transitAlightSoundEnabled,
       receiveValidationRequests:
           receiveValidationRequests ?? this.receiveValidationRequests,
+      soundEffectsEnabled: soundEffectsEnabled ?? this.soundEffectsEnabled,
     );
   }
 
@@ -337,6 +347,7 @@ class AppPreferences {
         'transportDefaultV2': true,
         'transitAlightSound': transitAlightSoundEnabled,
         'receiveValidationRequests': receiveValidationRequests,
+        'soundEffects': soundEffectsEnabled,
       };
 }
 
@@ -446,6 +457,11 @@ class AppPreferencesStore extends ValueNotifier<AppPreferences> {
   /// (la vibration et le message visuel restent toujours actifs).
   Future<void> setTransitAlightSound(bool enabled) =>
       update(value.copyWith(transitAlightSoundEnabled: enabled));
+
+  /// Active/désactive les sons de l'application (démarrage de la carte,
+  /// nouvelle alerte, nouveau message, alerte panic collective).
+  Future<void> setSoundEffectsEnabled(bool enabled) =>
+      update(value.copyWith(soundEffectsEnabled: enabled));
 
   /// Active/désactive la participation active aux demandes de confirmation de
   /// signalements (feuille de validation + notification de demande).

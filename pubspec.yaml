@@ -13,6 +13,17 @@ flutter:
     - assets/mars/cow.svg
     - assets/mars/mars_background.svg
     - assets/mars/spaceship.svg
+    # Sons de l'application (WAV générés par `scripts/generate_audio_assets.mjs`
+    # à partir des tonalités de `assets/audio/sourceaudio.js` — ce fichier .js
+    # de référence n'est PAS embarqué dans l'application).
+    - assets/audio/sfx_welcome_long_harmonic.wav
+    - assets/audio/sfx_welcome_long_neutral.wav
+    - assets/audio/sfx_danger_harmonic.wav
+    - assets/audio/sfx_danger_neutral.wav
+    - assets/audio/sfx_info_harmonic.wav
+    - assets/audio/sfx_info_neutral.wav
+    - assets/audio/sfx_streetphare_alert_harmonic.wav
+    - assets/audio/sfx_streetphare_alert_neutral.wav
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware
@@ -101,6 +112,10 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   qr_flutter: ^4.1.0
   flutter_svg: ^2.4.0
+  # Lecture des effets sonores embarqués (`assets/audio/sfx_*.wav`).
+  # Build Linux : nécessite GStreamer (paquets `libgstreamer1.0-dev` +
+  # `libgstreamer-plugins-base1.0-dev`, installés dans `.github/workflows/release.yml`).
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:

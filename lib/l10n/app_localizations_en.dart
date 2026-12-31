@@ -354,7 +354,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tutorialButton => 'View tutorial';
 
   @override
-  String get tutorialDescription => 'Consult StreetPhare features at any time.';
+  String get tutorialDescription =>
+      'User manual: what each feature does, how to use it and what to avoid.';
 
   @override
   String get aboutTitle => 'About';

@@ -361,7 +361,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get tutorialDescription =>
-      'Raadpleeg StreetPhare-functies op elk moment.';
+      'Gebruikershandleiding: wat elke functie doet, hoe je ze gebruikt en wat je moet vermijden.';
 
   @override
   String get aboutTitle => 'Over';

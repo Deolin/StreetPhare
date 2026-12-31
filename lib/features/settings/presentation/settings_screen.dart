@@ -514,6 +514,8 @@ List<Widget> _sectionWidgetsFor(SettingsSectionId id, AppLocalizations s) {
       return [_BackgroundServiceSection(strings: s)];
     case SettingsSectionId.transitAlerts:
       return const [_TransitAlertsSection()];
+    case SettingsSectionId.appSounds:
+      return const [_AppSoundsSection()];
     case SettingsSectionId.panicContacts:
       return [_PanicContactsSection(strings: s)];
     case SettingsSectionId.trustGroup:
@@ -1939,6 +1941,73 @@ class _TransitAlertsSection extends StatelessWidget {
                 onChanged: (v) =>
                     AppPreferencesStore.instance.setTransitAlightSound(v),
                 activeThumbColor: const Color(0xFFE65100),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// [8c] Section SONS DE L'APPLICATION (effets sonores)
+// ============================================================================
+
+class _AppSoundsSection extends StatelessWidget {
+  const _AppSoundsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return _Card(
+      child: ValueListenableBuilder<AppPreferences>(
+        valueListenable: AppPreferencesStore.instance,
+        builder: (context, prefs, _) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                icon: Icons.volume_up,
+                title: "Sons de l'application",
+                color: Color(0xFF6A1B9A),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 30),
+                child: Text(
+                  'Effets sonores de StreetPhare : démarrage de la carte, '
+                  'nouvelle alerte, nouveau message et alerte panic '
+                  'collective. Le timbre suit le skin actif (classique ou '
+                  '« Mars Attacks »). Les notifications système et les '
+                  'vibrations ne sont pas concernées.',
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.65),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                title: Text(
+                  "Sons de l'application",
+                  style: TextStyle(color: onSurface, fontSize: 14),
+                ),
+                subtitle: Text(
+                  prefs.soundEffectsEnabled
+                      ? 'Sons activés'
+                      : 'Sons coupés (alertes et messages restent visibles)',
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+                value: prefs.soundEffectsEnabled,
+                onChanged: (v) =>
+                    AppPreferencesStore.instance.setSoundEffectsEnabled(v),
+                activeThumbColor: const Color(0xFF6A1B9A),
                 contentPadding: EdgeInsets.zero,
                 dense: true,
               ),
