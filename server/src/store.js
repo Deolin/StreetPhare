@@ -296,7 +296,17 @@ class Store {
       if (alert.scoutValidated !== undefined) existing.scoutValidated = alert.scoutValidated;
       if (alert.voidedBy !== undefined) existing.voidedBy = alert.voidedBy;
       if (alert.voidedAt !== undefined) existing.voidedAt = alert.voidedAt;
-      if (alert.lastVoteAt !== undefined) existing.lastVoteAt = alert.lastVoteAt;
+      if (alert.lastVoteAt !== undefined) {
+        // `lastVoteAt` est l'ancre de la fenêtre d'affichage : on ne la
+        // fait jamais reculer (réplication tardive d'une copie obsolète).
+        const incomingVoteTs = new Date(alert.lastVoteAt).getTime();
+        const existingVoteTs = existing.lastVoteAt
+          ? new Date(existing.lastVoteAt).getTime()
+          : 0;
+        if (!isNaN(incomingVoteTs) && incomingVoteTs > existingVoteTs) {
+          existing.lastVoteAt = alert.lastVoteAt;
+        }
+      }
       if (alert.downvotes !== undefined) existing.downvotes = alert.downvotes;
       // Consensus atteint par la fusion des votes → validation automatique.
       this.promoteIfConsensus(existing);
@@ -389,10 +399,10 @@ class Store {
       const ageMinutes = (now - new Date(a.createdAt).getTime()) / 60000;
       if (ageMinutes > config.ttls.absoluteRgpd) continue;
       // Expiration par type (même logique que getActiveAlerts) : ne jamais
-      // solliciter de confirmation pour un signalement déjà expiré.
-      const staleTtls = { mobile_danger: config.ttls.mobileDanger, police: config.ttls.staticDanger, fire_truck: config.ttls.staticDanger, filter: config.ttls.staticDanger, panic: config.ttls.panic, collective_danger: config.ttls.collectiveDanger, tear_gas: config.ttls.mobileDanger };
-      const staleMaxAge = staleTtls[a.type] || config.ttls.mobileDanger;
-      if (ageMinutes > staleMaxAge) continue;
+      // solliciter de confirmation pour un signalement déjà expiré. Le TTL
+      // repart de la dernière confirmation (`lastVoteAt`).
+      const staleMaxAge = this.ttlMinutesForType(a.type);
+      if (this.alertDisplayAgeMinutes(a, new Date(now)) > staleMaxAge) continue;
 
       const lastVoteTs = new Date(a.lastVoteAt || a.updatedAt || a.createdAt).getTime();
       if (isNaN(lastVoteTs) || (now - lastVoteTs) < inactivityMs) continue;
@@ -478,6 +488,35 @@ class Store {
     return up - down;
   }
 
+  /// Instant de DÉPART de la fenêtre d'affichage d'un signalement (ms epoch).
+  ///
+  /// Par défaut `createdAt`, repoussé à `lastVoteAt` (date de la dernière
+  /// confirmation positive) dès qu'une confirmation a été enregistrée :
+  /// une confirmation « reset » donc le temps d'apparition du signalement.
+  /// La valeur ne recule jamais (`max`), même si une réplication tardive
+  /// apporte un `lastVoteAt` plus ancien.
+  alertDisplayOriginMs(alert) {
+    if (!alert) return 0;
+    const created = new Date(alert.createdAt).getTime();
+    const lastVote = alert.lastVoteAt ? new Date(alert.lastVoteAt).getTime() : 0;
+    const safeCreated = isNaN(created) ? 0 : created;
+    const safeVote = isNaN(lastVote) ? 0 : lastVote;
+    return Math.max(safeCreated, safeVote);
+  }
+
+  /// Âge (en minutes) de la fenêtre d'affichage courante : temps écoulé
+  /// depuis la dernière confirmation, ou depuis la création si le
+  /// signalement n'a jamais été confirmé.
+  alertDisplayAgeMinutes(alert, now = new Date()) {
+    return (now.getTime() - this.alertDisplayOriginMs(alert)) / 60000;
+  }
+
+  /// TTL métier (en minutes) applicable à un type de signalement.
+  ttlMinutesForType(type) {
+    const ttls = { mobile_danger: config.ttls.mobileDanger, police: config.ttls.staticDanger, fire_truck: config.ttls.staticDanger, filter: config.ttls.staticDanger, panic: config.ttls.panic, collective_danger: config.ttls.collectiveDanger, tear_gas: config.ttls.mobileDanger };
+    return ttls[type] || config.ttls.mobileDanger;
+  }
+
   getActiveAlerts() {
     const now = new Date();
     const minDensity = config.crowdDensityThreshold || 25;
@@ -488,11 +527,12 @@ class Store {
         const dv = Number(a.density_value ?? a.densityValue ?? 0);
         if (dv < minDensity) return false;
       }
+      // Limite RGPD absolue : toujours comptée depuis la création.
       const ageMinutes = (now - new Date(a.createdAt)) / 60000;
       if (ageMinutes > config.ttls.absoluteRgpd) return false;
-      const ttls = { mobile_danger: config.ttls.mobileDanger, police: config.ttls.staticDanger, fire_truck: config.ttls.staticDanger, filter: config.ttls.staticDanger, panic: config.ttls.panic, collective_danger: config.ttls.collectiveDanger, tear_gas: config.ttls.mobileDanger };
-      const maxAge = ttls[a.type] || config.ttls.mobileDanger;
-      if (ageMinutes > maxAge) return false;
+      // TTL métier : compté depuis la dernière confirmation (ou la création).
+      const maxAge = this.ttlMinutesForType(a.type);
+      if (this.alertDisplayAgeMinutes(a, now) > maxAge) return false;
       if (a.scoutValidated || a.status === 'validated') return true;
       return (a.votes?.length || 0) >= config.consensusThreshold;
     });
@@ -1406,7 +1446,9 @@ class Store {
 
     this.alerts = this.alerts.filter(a => {
       const isPending = a && a.status === 'pending';
-      const ts = a ? new Date(a.createdAt || a.lastVoteAt).getTime() : 0;
+      // La fenêtre d'affichage repart de la dernière confirmation
+      // (`lastVoteAt`) : un signalement pending confirmé n'est pas purgé.
+      const ts = this.alertDisplayOriginMs(a);
       const stale = isPending && ts < cutoff;
       if (stale) tombstoned.push(a.id);
       return !stale;

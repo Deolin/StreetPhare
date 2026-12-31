@@ -132,9 +132,12 @@ class ProximityValidationService {
   ///
   /// Effets :
   ///   1. Ajoute une confirmation anonyme (mécanisme consensus).
-  ///   2. Envoie la confirmation au serveur (`POST /api/alerts/:id/verify`)
+  ///   2. RESET le temps d'apparition du signalement : sa fenêtre d'affichage
+  ///      (TTL métier du type) repart de maintenant, il ne disparaît donc pas
+  ///      à l'expiration de son TTL initial.
+  ///   3. Envoie la confirmation au serveur (`POST /api/alerts/:id/verify`)
   ///      pour rafraîchir `lastVoteAt`.
-  ///   3. Met à jour le cooldown anti-spam.
+  ///   4. Met à jour le cooldown anti-spam.
   Future<bool> castYes(GeofenceEvent event) async {
     _lastVoteTimestamps[event.alert.id] = DateTime.now().toUtc();
     final reached = await NetworkCoordinator.instance.confirmAlert(

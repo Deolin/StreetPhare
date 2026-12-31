@@ -13,6 +13,12 @@
 //     malgré tout un TTL court pour ne pas surcharger la carte
 //     d'informations obsolètes.
 //
+// Le TTL court d'un signalement est compté depuis son ANCRE D'AFFICHAGE
+// (`Alert.displayAnchorAt`) : `createdAt` par défaut, repoussée à
+// `lastConfirmedAt` à chaque confirmation positive. Une confirmation
+// « reset » donc le temps d'apparition du signalement — un signalement
+// confirmé ne disparaît pas à l'expiration de son TTL initial.
+//
 // Cette politique est combinée à la règle de VISIBILITÉ : un point
 // d'alerte n'apparaît sur la carte générale que s'il cumule au
 // moins 3 signalements/votes actifs (de moins de 24h) ou s'il a
@@ -96,28 +102,37 @@ class AlertTtlPolicy {
   /// instant `now`, en tenant compte du TTL choisi dynamiquement.
   ///
   /// Cette méthode est l'extension "Phase 2" de `Alert.isExpired` :
-  /// elle prend en compte le `createdAt` ET le TTL du TYPE, sans
-  /// dépendre du `ttlHours` (qui reste fixé à 24h pour la limite
-  /// réglementaire / RGPD absolue).
+  /// elle prend en compte l'ancre d'affichage ([Alert.displayAnchorAt]) ET
+  /// le TTL du TYPE, sans dépendre du `ttlHours` (qui reste fixé à 24h
+  /// pour la limite réglementaire / RGPD absolue).
+  ///
+  /// L'ancre d'affichage vaut `createdAt` jusqu'à la première confirmation
+  /// positive, puis [Alert.lastConfirmedAt] : une confirmation « reset » donc
+  /// le temps d'apparition du signalement (le TTL repart de zéro).
   static bool isAlertAlive(Alert alert, {DateTime? now}) {
     final reference = now ?? DateTime.now().toUtc();
-    final expiry = alert.createdAt.add(ttlForAlertType(alert.type));
+    final expiry = alert.displayAnchorAt.add(ttlForAlertType(alert.type));
     return reference.isBefore(expiry);
   }
 
   /// Indique si un signalement PENDING a dépassé sa durée d'affichage
   /// (disparition basée sur l'affichage de l'utilisateur). N'affecte pas
   /// les signalements validés, qui conservent leur TTL par type.
+  ///
+  /// Comme pour [isAlertAlive], la fenêtre repart de la dernière
+  /// confirmation positive : un signalement pending confirmé (même sans
+  /// avoir encore atteint le consensus de 3 votes) reste affiché une durée
+  /// complète de plus.
   static bool isPendingExpired(Alert alert, {DateTime? now}) {
     if (alert.status != AlertStatus.pending) return false;
     final reference = now ?? DateTime.now().toUtc();
-    return reference.isAfter(alert.createdAt.add(pendingDisplay));
+    return reference.isAfter(alert.displayAnchorAt.add(pendingDisplay));
   }
 
   /// Renvoie l'instant exact d'expiration du TTL "Phase 2" pour
   /// une alerte donnée. Utile pour afficher un compte à rebours
   /// dans la feuille de validation de proximité.
   static DateTime expiryInstant(Alert alert) {
-    return alert.createdAt.add(ttlForAlertType(alert.type));
+    return alert.displayAnchorAt.add(ttlForAlertType(alert.type));
   }
 }

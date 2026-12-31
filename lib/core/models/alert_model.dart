@@ -67,9 +67,11 @@ class Alert {
     this.uploadedTo = '',
     this.eventId,
     DateTime? lastModifiedAt,
+    DateTime? lastConfirmedAt,
   })  : createdAt = createdAt ?? DateTime.now().toUtc(),
         confirmations = Set<String>.from(confirmations ?? <String>{}),
-        lastModifiedAt = lastModifiedAt ?? DateTime.now().toUtc();
+        lastModifiedAt = lastModifiedAt ?? DateTime.now().toUtc(),
+        lastConfirmedAt = lastConfirmedAt?.toUtc();
 
   /// Désérialisation depuis le format JSON serveur Node.js
   /// (GET /v1/reports + POST /alerts).
@@ -97,6 +99,10 @@ class Alert {
           '',
       eventId: (json['eventId'] as String?) ?? (json['event_code'] as String?),
       lastModifiedAt: _parseDate(json['updatedAt'] ?? json['last_modified_at']),
+      // Dernière confirmation positive : contrat serveur (`lastVoteAt`) ou
+      // payload P2P (`lastConfirmedAt`).
+      lastConfirmedAt: _parseDateOrNull(
+          json['lastConfirmedAt'] ?? json['lastVoteAt']),
     );
   }
 
@@ -115,6 +121,16 @@ class Alert {
     if (value == null) return DateTime.now().toUtc();
     final parsed = DateTime.tryParse(value.toString());
     return (parsed ?? DateTime.now()).toUtc();
+  }
+
+  /// Parse une date ISO optionnelle : retourne `null` si la valeur est
+  /// absente ou invalide (contrairement à [_parseDate], qui retombe sur
+  /// `now` — inadapté à une date de confirmation, car cela relancerait
+  /// artificiellement le TTL d'un signalement qui n'a jamais été confirmé).
+  static DateTime? _parseDateOrNull(Object? value) {
+    if (value == null) return null;
+    final parsed = DateTime.tryParse(value.toString());
+    return parsed?.toUtc();
   }
 
   /// Résout un [AlertStatus] à partir d'un identifiant texte serveur :
@@ -238,8 +254,31 @@ class Alert {
   /// Utilisé pour la synchronisation différentielle Hive ↔ Serveur.
   DateTime lastModifiedAt;
 
+  /// Horodatage de la dernière confirmation POSITIVE reçue (vote OUI,
+  /// vérification de proximité, fusion d'un signalement identique, écho
+  /// serveur `lastVoteAt`).
+  ///
+  /// Il sert d'ancre à la fenêtre d'affichage du signalement (voir
+  /// [displayAnchorAt]) : chaque confirmation relance le TTL métier du type,
+  /// afin qu'un signalement confirmé ne disparaisse pas à l'expiration de
+  /// son TTL initial.
+  DateTime? lastConfirmedAt;
+
   /// Coordonnées LatLng (utile pour flutter_map).
   LatLng get position => LatLng(latitude, longitude);
+
+  /// Instant de DÉPART de la fenêtre d'affichage du signalement (TTL métier).
+  ///
+  /// Par défaut `createdAt` ; dès qu'une confirmation positive a été
+  /// enregistrée, la fenêtre repart de [lastConfirmedAt]. C'est cette date
+  /// qui est utilisée par `AlertTtlPolicy` pour décider si le signalement
+  /// est encore affichable : une confirmation « reset » donc son temps
+  /// d'apparition.
+  DateTime get displayAnchorAt {
+    final confirmed = lastConfirmedAt;
+    if (confirmed != null && confirmed.isAfter(createdAt)) return confirmed;
+    return createdAt;
+  }
 
   /// Indique si l'alerte a atteint ou dépassé son TTL de 24h.
   bool isExpired([DateTime? now]) {
@@ -259,16 +298,37 @@ class Alert {
   /// Ajoute une confirmation. Passe le statut à [AlertStatus.active]
   /// dès que le seuil de consensus est atteint (sans rétrograder un statut
   /// déjà `validated`).
-  /// Met à jour [lastModifiedAt] à chaque ajout.
+  /// Met à jour [lastModifiedAt] et repousse la fenêtre d'affichage
+  /// ([refreshDisplayWindow]) à chaque ajout.
   bool addConfirmation(String ephemeralUserId) {
     if (confirmations.add(ephemeralUserId)) {
       if (isValidatedByConsensus && status == AlertStatus.pending) {
         status = AlertStatus.active;
       }
-      lastModifiedAt = DateTime.now().toUtc();
+      // Une confirmation relance le temps d'apparition du signalement.
+      refreshDisplayWindow();
       return isValidatedByConsensus;
     }
     return false;
+  }
+
+  /// Repousse la fenêtre d'affichage du signalement : le TTL métier du type
+  /// repart de [at] (par défaut maintenant).
+  ///
+  /// Appelée à chaque confirmation positive (vote OUI, fusion d'un
+  /// signalement identique, vérification de proximité, écho serveur) — y
+  /// compris lorsqu'un utilisateur déjà compté reconfirme, afin qu'un
+  /// signalement confirmé ne disparaisse pas à l'expiration de son TTL
+  /// initial. La date n'est jamais reculée (monotone croissante).
+  void refreshDisplayWindow([DateTime? at]) {
+    final ts = (at ?? DateTime.now()).toUtc();
+    final current = lastConfirmedAt;
+    if (current == null || ts.isAfter(current)) {
+      lastConfirmedAt = ts;
+    }
+    if (ts.isAfter(lastModifiedAt)) {
+      lastModifiedAt = ts;
+    }
   }
 
   /// Copie l'alerte en remplaçant la position (lat/lon).
@@ -295,6 +355,7 @@ class Alert {
       uploadedTo: uploadedTo,
       eventId: eventId,
       lastModifiedAt: lastModifiedAt,
+      lastConfirmedAt: lastConfirmedAt,
     );
   }
 
@@ -320,6 +381,10 @@ class Alert {
         if (eventId != null) 'eventId': eventId,
         'updatedAt': lastModifiedAt.toUtc().toIso8601String(),
         'last_modified_at': lastModifiedAt.toUtc().toIso8601String(),
+        if (lastConfirmedAt != null)
+          'lastConfirmedAt': lastConfirmedAt!.toUtc().toIso8601String(),
+        if (lastConfirmedAt != null)
+          'lastVoteAt': lastConfirmedAt!.toUtc().toIso8601String(),
       };
 
   /// Sérialisation compacte (string) pour transport BLE / Wi-Fi.

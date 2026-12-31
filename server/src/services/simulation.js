@@ -8,7 +8,7 @@
 
 const { v4: uuidv4 } = require('uuid');
 const store = require('../store');
-const { broadcast } = require('./broadcast');
+const { broadcast, broadcastToAll } = require('./broadcast');
 const simulationGps = require('./simulationGps');
 
 const { logFor } = require('../logger');
@@ -419,7 +419,17 @@ function injectChat(count = 10) {
 function purge() {
   stopBots();
   simulationGps.purge();
+  // Identifiants des signalements simulés AVANT suppression : on rediffuse
+  // un `report_deleted` par signalement pour que TOUS les clients (dashboard
+  // admin + applications mobiles) retirent immédiatement leurs marqueurs,
+  // sans attendre le rafraîchissement périodique ni l'expiration du TTL.
+  const simulatedAlertIds = store.alerts
+    .filter((a) => a && a.simulated)
+    .map((a) => a.id);
   const removed = store.removeSimulatedEntities();
+  for (const id of simulatedAlertIds) {
+    broadcastToAll('report_deleted', { id, alert: { id }, reason: 'simulation_purge' });
+  }
   state.totalInjected = 0;
   broadcast('simulation_changed', { purged: true, ...removed });
   log('PURGE', `Entités simulées supprimées : ${JSON.stringify(removed)}`);

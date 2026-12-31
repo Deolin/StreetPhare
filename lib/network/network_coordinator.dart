@@ -1101,11 +1101,20 @@ class NetworkCoordinator with WidgetsBindingObserver {
 
   /// Confirme manuellement une alerte (par ex. si l'utilisateur
   /// appuie sur "Je confirme" sur la carte).
+  ///
+  /// Une confirmation RESET le temps d'apparition du signalement : sa
+  /// fenêtre d'affichage (TTL métier du type) repart de maintenant, même
+  /// si l'utilisateur avait déjà voté (re-confirmation après le délai
+  /// anti-spam de 5 min). Sans cela, un signalement confirmé disparaissait
+  /// quand même à l'expiration de son TTL initial (`createdAt`).
   Future<bool> confirmAlert(String alertId) async {
     final alert = _db.getById(alertId);
     if (alert == null) return false;
     if (alert.isExpired()) return false;
     final reached = alert.addConfirmation(_ephemeralUserId);
+    // Re-confirmation par un utilisateur déjà compté : `addConfirmation` ne
+    // fait rien, on repousse malgré tout la fenêtre d'affichage.
+    alert.refreshDisplayWindow();
     await _db.upsert(alert);
     if (reached) {
       await _mesh?.broadcastAlert(alert);

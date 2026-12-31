@@ -768,6 +768,13 @@
           refreshSnapshot();
         } else if (d.type === 'report_rejected') {
           refreshSnapshot();
+        } else if (d.type === 'report_deleted' || d.type === 'report_voided') {
+          // Signalement supprimé / annulé côté serveur : retrait immédiat du
+          // marqueur (sans attendre le rafraîchissement périodique de 4 s),
+          // puis resynchronisation liste + carte.
+          const goneId = (d.alert && d.alert.id) || d.id;
+          if (goneId) removeAlertMarker(goneId);
+          refreshSnapshot();
         } else if (d.type === 'geofencing_changed') {
           loadZones();
         } else if (d.type === 'events_changed') {
@@ -885,16 +892,46 @@
       return (a.votes || []).length - (a.downvotes || []).length;
     }
 
+    /// Retire un marqueur d'alerte de la carte, quel que soit l'état du calque.
+    ///
+    /// ⚠️ `map.removeLayer(marker)` est sans effet quand le LayerGroup parent
+    /// (police, danger, …) n'est pas sur la carte : le marqueur restait alors
+    /// orphelin dans le groupe et réapparaissait au basculement du filtre. On
+    /// retire donc explicitement le marqueur de son groupe avant de l'oublier.
+    function removeAlertMarker(id) {
+      const marker = markersById[id];
+      if (!marker) return false;
+      try { marker.remove(); } catch (_) {}
+      Object.keys(layerGroups).forEach(k => {
+        try { layerGroups[k].removeLayer(marker); } catch (_) {}
+      });
+      delete markersById[id];
+      return true;
+    }
+    /// Retire TOUS les marqueurs de signalements de la carte.
+    function clearAlertMarkers() {
+      Object.keys(markersById).forEach(id => removeAlertMarker(id));
+    }
     function addAlertMarker(a) {
+      if (!a || a.id == null) return;
+      const lat = Number(a.lat), lng = Number(a.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      // Anti-doublon : un même signalement est rediffusé plusieurs fois
+      // (`new_alert`, puis `report_validated` lors d'un vote / d'une
+      // validation / d'une vérification de proximité…). Sans ce nettoyage
+      // préalable, l'ancien marqueur devenait orphelin (plus référencé dans
+      // `markersById`, donc jamais retiré) et restait « bloqué » sur la carte
+      // alors que le signalement avait disparu de la liste.
+      removeAlertMarker(a.id);
       const key = layerKeyFor(a.type);
       const color = key === 'police' ? '#79c0ff' : key === 'fire_truck' ? '#ff7b72' : key === 'filter' ? '#ffa657' : key === 'collective' ? '#bc8cff' : key === 'panic' ? '#f85149' : '#d29922';
-      const marker = L.circleMarker([a.lat, a.lng], { radius: 8, color, fillOpacity: 0.7 })
+      const marker = L.circleMarker([lat, lng], { radius: 8, color, fillOpacity: 0.7 })
         .bindPopup(`<b>${escapeHtml(a.type)}</b><br>${escapeHtml(a.description || '')}<br><small>${a.id}</small><br><small>votes=${netVotes(a)} (▲${(a.votes || []).length}/▼${(a.downvotes || []).length}) statut=${a.status}</small><br><button onclick="copyText('${a.id}')">📋 UUID</button> <button onclick="copyText('${a.lat}, ${a.lng}')">📍 GPS</button>`);
       marker.addTo(layerGroups[key]);
       markersById[a.id] = marker;
     }
     function renderAlerts(alerts) {
-      Object.keys(markersById).forEach(id => { try { map.removeLayer(markersById[id]); } catch (_) {} delete markersById[id]; });
+      clearAlertMarkers();
       document.getElementById('active-count').textContent = alerts.length;
       const list = document.getElementById('alerts-list');
       if (!alerts.length) { list.innerHTML = 'Aucun signalement'; return; }

@@ -151,8 +151,19 @@ class HiveAlertDatabase {
     }
 
     // Fusion des confirmations pour le consensus.
+    var newConfirmations = 0;
     for (final uid in incoming.confirmations) {
+      if (existing.confirmations.contains(uid)) continue;
       existing.addConfirmation(uid);
+      newConfirmations++;
+    }
+    // Confirmation reçue d'un pair → la fenêtre d'affichage du signalement
+    // repart de la date de confirmation (distante si elle est plus récente).
+    if (incoming.lastConfirmedAt != null) {
+      existing.refreshDisplayWindow(incoming.lastConfirmedAt);
+    }
+    if (newConfirmations > 0) {
+      existing.refreshDisplayWindow();
     }
     // Propagation d'un statut plus avancé (ex : `validated` diffusé par un
     // pair/serveur), sans jamais rétrograder le statut local.
@@ -184,11 +195,22 @@ class HiveAlertDatabase {
     }
 
     // Fusion des confirmations + statut serveur (progression uniquement).
+    var newConfirmations = 0;
     for (final uid in incoming.confirmations) {
+      if (existing.confirmations.contains(uid)) continue;
       existing.addConfirmation(uid);
+      newConfirmations++;
     }
     if (statusRank(incoming.status) >= statusRank(existing.status)) {
       existing.status = incoming.status;
+    }
+    // Le serveur est la source de vérité pour `lastVoteAt` (= date de
+    // dernière confirmation) : la fenêtre d'affichage repart de cette date,
+    // ce qui propage la remise à zéro du temps d'apparition.
+    if (incoming.lastConfirmedAt != null) {
+      existing.refreshDisplayWindow(incoming.lastConfirmedAt);
+    } else if (newConfirmations > 0) {
+      existing.refreshDisplayWindow();
     }
     existing.lastModifiedAt = incoming.lastModifiedAt;
     if (incoming.uploadedTo.isNotEmpty) {
@@ -387,6 +409,10 @@ class AlertAdapter extends TypeAdapter<Alert> {
             ((fields[10] as List?) ?? const []).cast<String>().toSet(),
         uploadedTo: (fields[11] as String?) ?? '',
         lastModifiedAt: (fields[12] as DateTime?) ?? DateTime.now().toUtc(),
+        // Champ 13 (optionnel) : date de dernière confirmation positive.
+        // Absent des enregistrements écrits avant son introduction → `null`,
+        // c.-à-d. ancre d'affichage = `createdAt` (rétro-compatible).
+        lastConfirmedAt: (fields[13] as DateTime?)?.toUtc(),
       );
     } catch (e, st) {
       if (kDebugMode) {
@@ -418,7 +444,7 @@ class AlertAdapter extends TypeAdapter<Alert> {
   @override
   void write(BinaryWriter writer, Alert obj) {
     writer
-      ..writeByte(13)
+      ..writeByte(14)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -444,7 +470,9 @@ class AlertAdapter extends TypeAdapter<Alert> {
       ..writeByte(11)
       ..write(obj.uploadedTo)
       ..writeByte(12)
-      ..write(obj.lastModifiedAt);
+      ..write(obj.lastModifiedAt)
+      ..writeByte(13)
+      ..write(obj.lastConfirmedAt);
   }
 
   @override

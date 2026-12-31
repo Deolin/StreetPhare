@@ -283,10 +283,15 @@ router.post('/alerts/:id/vote', (req, res) => {
   if (!alert.votes.includes(userId)) {
     alert.votes.push(userId);
     addedVote = true;
-    const nowIso = new Date().toISOString();
-    alert.lastVoteAt = nowIso;
-    alert.updatedAt = nowIso;
+  }
+  // Toute confirmation (y compris d'un utilisateur déjà compté) RESET le
+  // temps d'apparition du signalement : `lastVoteAt` est l'ancre de sa
+  // fenêtre d'affichage (TTL métier recalculé à partir de maintenant).
+  const nowIso = new Date().toISOString();
+  alert.lastVoteAt = nowIso;
+  alert.updatedAt = nowIso;
 
+  if (addedVote) {
     // Réplication vers le Backup via outbox.
     sync.enqueueAlert(alert);
   }
@@ -335,7 +340,11 @@ router.post('/alerts/:id/verify', (req, res) => {
       alert: { ...result.alert, votes: result.alert.votes || [] },
       reason: 'community_refuted',
     });
-  } else if (result.validated) {
+  } else if (isConfirmed) {
+    // Confirmation enregistrée : le signalement est rediffusé même s'il n'a
+    // pas encore atteint le consensus, afin que la remise à zéro de sa
+    // fenêtre d'affichage (`lastVoteAt`) soit connue de tous les clients en
+    // temps réel (le statut, lui, n'est jamais rétrogradé côté client).
     broadcastToAll('report_validated', {
       alert: { ...result.alert, votes: result.alert.votes || [] },
     });
