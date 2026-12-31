@@ -237,17 +237,17 @@ void main() {
       now = DateTime(2026, 3, 15, 10);
     });
 
-    test('1er appel → firstMeeting, 2e appel rapproché → quickReturn',
+    test('1er lancement → firstMeeting, 2e lancement rapproché → quickReturn',
         () async {
-      final s = service();
-
-      final first = await s.nextGreeting();
+      // `service()` crée une nouvelle instance = un nouveau lancement de l'app
+      // (la garde « un seul message par lancement » est portée par l'instance).
+      final first = await service().nextGreeting();
       expect(first, isNotNull);
       expect(first!.mood, GreetingMood.firstMeeting);
       expect(first.message.trim(), isNotEmpty);
 
       now = now.add(const Duration(minutes: 10));
-      final second = await s.nextGreeting();
+      final second = await service().nextGreeting();
       expect(second!.mood, GreetingMood.quickReturn);
       expect(second.message, isNot(first.message), reason: 'pas de répétition');
 
@@ -255,6 +255,15 @@ void main() {
       expect(prefs.getInt(_kLaunchCount), 2);
       expect(prefs.getString(_kLastLaunch), now.toIso8601String());
       expect(prefs.getInt(_kStreak), 1, reason: 'même jour → série inchangée');
+    });
+
+    test('un seul message par lancement : le 2e appel est ignoré', () async {
+      final s = service();
+      expect(await s.nextGreeting(), isNotNull);
+      expect(await s.nextGreeting(), isNull);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(_kLaunchCount), 1, reason: 'compteur inchangé');
     });
 
     test('8 jours d\'absence → longAbsence et série remise à 1', () async {

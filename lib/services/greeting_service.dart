@@ -107,6 +107,9 @@ class GreetingService {
   final math.Random _random;
   SharedPreferences? _prefs;
 
+  /// Vrai dès que le message de bienvenue a été servi pour ce lancement.
+  bool _shownThisLaunch = false;
+
   /// Charge les préférences (appelé au démarrage par `main.dart`).
   Future<void> load() async {
     await _prefsInstance();
@@ -123,9 +126,15 @@ class GreetingService {
   /// l'historique d'utilisation (nombre de lancements, date, série de jours,
   /// dernier message).
   ///
+  /// Un seul message par lancement de l'application (même garde-fou que
+  /// `SoundService.playMapStartOnce`) : un second appel retourne `null` sans
+  /// toucher au compteur de lancements.
+  ///
   /// Retourne `null` si le stockage est indisponible : ce message est
   /// décoratif, il ne doit jamais empêcher l'affichage de la carte.
   Future<Greeting?> nextGreeting() async {
+    if (_shownThisLaunch) return null;
+    _shownThisLaunch = true;
     try {
       final prefs = await _prefsInstance();
       final now = _clock();
@@ -280,6 +289,7 @@ class GreetingService {
   @visibleForTesting
   Future<void> resetForTesting() async {
     if (!kDebugMode) return;
+    _shownThisLaunch = false;
     final prefs = await _prefsInstance();
     await prefs.remove(_kLaunchCountKey);
     await prefs.remove(_kLastLaunchKey);

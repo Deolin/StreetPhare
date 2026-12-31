@@ -77,7 +77,7 @@ lib/
 
 | Domaine | Fonctionnalités |
 | --- | --- |
-| **Onboarding** | Splash + cache 24 h, écran d'accueil, **manuel d'utilisation intégré** (une fiche par fonction : à quoi ça sert, comment faire, à éviter) |
+| **Onboarding** | Splash + cache 24 h, écran d'accueil, **manuel d'utilisation intégré** (une fiche par fonction : à quoi ça sert, comment faire, à éviter), message de bienvenue aléatoire au démarrage (3 s, ton adapté à l'usage : première visite, retour rapide, habitude, absence) |
 | **Carte** | Carte OSM interactive, couche « safe route », marqueur de cap, tuiles hors-ligne |
 | **Signalements** | 9 types (barrages, gaz lacrymogènes, policiers, Zone Safe…), alertes avec TTL, validation par consensus (anti-spam) |
 | **Panic** | Alerte PANIC individuelle & collective (agrégation par proximité), contacts d'urgence, **effacement d'urgence** (contacts, amis, messages, photos, journal + coupure réseau) |
