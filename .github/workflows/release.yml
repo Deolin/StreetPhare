@@ -279,6 +279,15 @@ jobs:
   release:
     name: Créer la release GitHub
     runs-on: ubuntu-latest
+    # Attestations de provenance (`actions/attest`) : jeton OIDC éphémère
+    # (`id-token`) pour la signature Sigstore + écriture des attestations
+    # (`attestations`). `contents: write` reste nécessaire (commit de version
+    # dans `pubspec.yaml` + création de la release). Déclaré au niveau du job
+    # (et non du workflow) : les jobs de build n'ont pas besoin de l'OIDC.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     # 25 min : le job installe ClamAV, met à jour la base virale (~350 Mo) et
     # analyse les fichiers (voir « Analyse antivirus » ci-dessous).
     timeout-minutes: 25
@@ -358,6 +367,21 @@ jobs:
         env:
           VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
         run: node scripts/av_report.mjs generate release-assets "${{ steps.version.outputs.tag }}"
+
+      # ── Attestation de provenance (SLSA build provenance) ──────────────────
+      # Gratuit sur dépôt public. Prouve de façon vérifiable que chaque fichier
+      # publié a été construit par CE workflow, sur CE commit :
+      #     gh attestation verify <fichier> --repo Deolin/StreetPhare
+      # Signature par certificat Sigstore éphémère (OIDC GitHub) : aucune clé à
+      # gérer ; les attestations sont stockées dans le dépôt. Placée AVANT la
+      # publication : une release n'est publiée que si ses fichiers sont
+      # attestés. `push-to-registry: false` (pas d'image OCI) → ni
+      # `artifact-metadata` ni « storage record » (réservés aux organisations).
+      # `subject-path` couvre aussi SHA256SUMS.txt et antivirus-report.txt.
+      - name: Attestation de provenance des fichiers publiés
+        uses: actions/attest@v4
+        with:
+          subject-path: release-assets/*
 
       # ── Persistance de la version ──────────────────────────────────────────
       # Sans ce commit, `pubspec.yaml` resterait sur l'ancienne version et la

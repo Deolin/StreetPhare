@@ -250,6 +250,9 @@ function virustotalSummary(virustotal) {
 const vtLink = (sha256) => `https://www.virustotal.com/gui/file/${sha256}`;
 const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 
+/// Dépôt GitHub courant (`owner/repo`) — libellé neutre hors Actions.
+const releaseRepo = () => process.env.GITHUB_REPOSITORY || '<owner>/<repo>';
+
 /// Lien vers l'exécution GitHub Actions courante (vide hors Actions).
 function currentRunUrl() {
   const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
@@ -294,6 +297,7 @@ function buildSection({ tag, assets, clamav, virustotal, generatedAt, runUrl }) 
       ? `- **VirusTotal** (API publique, ~70 moteurs) : ${virustotalSummary(virustotal)}`
       : '- **VirusTotal** : non exécuté (secret `VIRUSTOTAL_API_KEY` absent du dépôt).',
     '- Empreintes complètes : `SHA256SUMS.txt` · rapport détaillé : `antivirus-report.txt` (assets de cette release).',
+    `- **Provenance** : chaque fichier est attesté par GitHub Actions — vérifiable avec \`gh attestation verify <fichier> --repo ${releaseRepo()}\`.`,
     '',
     "> ℹ️ Analyses **informatives** : aucun antivirus ne garantit l'absence de faux positif ou de faux négatif.",
     "> Vérifiez l'empreinte SHA-256 du fichier téléchargé (voir `README.md` → « Vérifier un téléchargement »).",
@@ -356,6 +360,9 @@ function buildReport({ tag, assets, clamav, virustotal, generatedAt, runUrl }) {
   lines.push('Vérification manuelle : téléchargez SHA256SUMS.txt puis, dans le dossier des');
   lines.push('fichiers téléchargés :  sha256sum -c SHA256SUMS.txt   (Linux/macOS)');
   lines.push('                        Get-FileHash <fichier> -Algorithm SHA256   (Windows)');
+  lines.push('');
+  lines.push('Provenance (attestation GitHub Actions, gratuit sur dépôt public) :');
+  lines.push(`  gh attestation verify <fichier> --repo ${releaseRepo()}`);
   return `${lines.join('\n')}\n`;
 }
 

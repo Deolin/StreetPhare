@@ -341,7 +341,7 @@ Délai de réponse cible : 72 heures ouvrées.
 
 ---
 
-## 11. Intégrité des releases (analyses antivirus)
+## 11. Intégrité des releases (analyses antivirus et provenance)
 
 Les exécutables publiés (`.apk`, `.aab`, `.zip`, `.tar.gz`) sont analysés
 **automatiquement avant leur publication**, par le job `release` de
@@ -352,14 +352,23 @@ Les exécutables publiés (`.apk`, `.aab`, `.zip`, `.tar.gz`) sont analysés
 | Antivirus | **ClamAV** (base virale quotidienne) | gratuit, aucune clé | toujours exécuté |
 | Multi-moteurs | **VirusTotal** (~70 moteurs : Defender, ESET, Kaspersky…) | API publique gratuite (4 req/min) | secret `VIRUSTOTAL_API_KEY` |
 | Intégrité | **SHA-256** de chaque fichier (`SHA256SUMS.txt`) | gratuit | toujours exécuté |
+| Provenance | **Attestation GitHub Actions** (SLSA build provenance, signature Sigstore éphémère via OIDC) | gratuit sur dépôt public | toujours exécuté |
 
 - Le résultat est **public** : section « 🛡️ Analyse antivirus » ajoutée
   automatiquement aux notes de chaque release, plus deux assets
   (`antivirus-report.txt`, `SHA256SUMS.txt`).
+- **Provenance vérifiable** : chaque fichier est attesté avant publication
+  (`actions/attest`, permissions `id-token: write` + `attestations: write`
+  limitées au job `release`). L'attestation lie l'empreinte SHA-256 du fichier
+  au commit, au tag et au workflow qui l'ont produit — elle est stockée dans le
+  dépôt et se vérifie côté utilisateur :
+  `gh attestation verify <fichier> --repo Deolin/StreetPhare`
+  (variante durcie avec `--signer-workflow Deolin/StreetPhare/.github/workflows/release.yml`).
+  Aucune clé privée à gérer : le certificat de signature est éphémère.
 - Une détection ClamAV (ou ≥ 3 moteurs « malicious » sur VirusTotal) **bloque
-  la publication**. Une panne d'infrastructure (miroir ClamAV indisponible,
-  quota VirusTotal) ne la bloque pas : le rapport indique explicitement
-  « analyse non exécutée ».
+  la publication**, tout comme un échec d'attestation. Une panne
+  d'infrastructure (miroir ClamAV indisponible, quota VirusTotal) ne la bloque
+  pas : le rapport indique explicitement « analyse non exécutée ».
 - Ces analyses sont **informatives** : aucun antivirus ne garantit l'absence de
   faux positif ou de faux négatif. La vérification faisant foi côté utilisateur
   reste la comparaison de l'empreinte SHA-256 (procédure dans `README.md` →

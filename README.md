@@ -185,7 +185,7 @@ Les artefacts publiés suivent la nomenclature
 `streetphare-v0.6.0-alpha-windows-x64.zip`, `streetphare-v0.6.0-alpha-linux-x64.tar.gz`,
 `streetphare-v0.6.0-alpha-android.aab`).
 
-### 🛡️ Vérifier un téléchargement (antivirus + empreinte SHA-256)
+### 🛡️ Vérifier un téléchargement (antivirus, SHA-256, provenance)
 
 Chaque release est **analysée automatiquement avant publication** (job
 `release` de `.github/workflows/release.yml`) :
@@ -195,6 +195,7 @@ Chaque release est **analysée automatiquement avant publication** (job
 | Antivirus | **ClamAV** (base virale quotidienne) | gratuit, sans clé | toujours exécuté |
 | ~70 moteurs | **VirusTotal** (Defender, ESET, Kaspersky…) | API publique gratuite | secret `VIRUSTOTAL_API_KEY` |
 | Intégrité | **SHA-256** de chaque fichier | gratuit | toujours exécuté |
+| Provenance | **Attestation GitHub** (SLSA, signature Sigstore/OIDC) | gratuit (dépôt public) | toujours exécuté |
 
 Le résultat est visible par tous, directement dans les notes de la release
 (section « 🛡️ Analyse antivirus », avec un lien vers le rapport VirusTotal de
@@ -212,6 +213,23 @@ Get-FileHash .\streetphare-v0.8.0-alpha-windows-x64.zip -Algorithm SHA256
 # Linux / macOS — vérification automatique de tous les fichiers du dossier
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
+
+Vérifier que le fichier provient bien du workflow officiel (attestation de
+provenance, gratuite sur dépôt public) — nécessite la [GitHub CLI](https://cli.github.com/) :
+
+```bash
+# Le fichier a été construit par .github/workflows/release.yml de ce dépôt
+gh attestation verify streetphare-v0.8.0-alpha-windows-x64.zip \
+  --repo Deolin/StreetPhare \
+  --signer-workflow Deolin/StreetPhare/.github/workflows/release.yml
+```
+
+> 🔏 L'attestation est un reçu SLSA signé par un certificat Sigstore éphémère
+> (OIDC GitHub, aucune clé à gérer) : elle lie l'empreinte du fichier au commit,
+> au tag et au workflow qui l'ont produit. Elle est publiée **avant** la release
+> (une release n'est créée que si ses fichiers sont attestés) et attachée au
+> dépôt — consultable dans l'onglet *Actions* (résumé du run) ou via
+> `gh attestation verify`.
 
 > ⚙️ **Activer VirusTotal** (facultatif) : créer une clé gratuite sur
 > <https://www.virustotal.com/gui/my-apikey>, puis l'enregistrer dans
