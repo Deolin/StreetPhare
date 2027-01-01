@@ -603,6 +603,9 @@ adminWss.on('connection', (ws, req) => {
       syncState: store.syncState,
       meshClients: store.meshClients.size,
       activePeers: store.getActivePeerCount(),
+      // Comptage « mesh / pairs » : listes de pairs directes confirmées < 1 min.
+      meshCount: store.getMeshCount(),
+      peerCount: store.getReportedPeerCount(),
     }));
   } catch (e) {
     log('ADMIN', `Erreur envoi snapshot: ${e.message}`);

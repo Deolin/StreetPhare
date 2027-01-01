@@ -744,10 +744,45 @@ router.post('/panic/collective', reportIpCeiling, reportLimiter, (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════
+// MESH — LISTE DES PAIRS DIRECTEMENT CONNECTÉS (Bluetooth / Wi-Fi)
+// ═══════════════════════════════════════════════════════════════════════
+
+/// POST /api/mesh/peers — Déclaration de la liste des pairs auxquels
+/// l'appareil est DIRECTEMENT connecté (BLE / Wi-Fi).
+///
+/// Body: { peerId: 'sp-…', peers: ['sp-…', 'sp-…'] }
+///
+/// Comptage du dashboard admin (fenêtre de confirmation : 1 minute) :
+///   * chaque LISTE dédoublonnée confirmée < 1 min = 1 « mesh » ;
+///   * chaque appareil unique confirmé < 1 min = 1 « pair » (le déclarant ET
+///     les ids qu'il déclare, union dédoublonnée).
+///
+/// Les appareils déclarent leur liste environ toutes les 30 s (voir
+/// `lib/network/peer_mesh_reporter.dart`). Une liste vide est valide : elle
+/// confirme que l'appareil est en ligne (1 pair = lui-même, 0 mesh).
+router.post('/mesh/peers', (req, res) => {
+  const { peerId, peers } = req.body || {};
+
+  if (typeof peerId !== 'string' || !peerId.trim()) {
+    return res.status(400).json({ error: 'peerId requis' });
+  }
+  if (peers != null && !Array.isArray(peers)) {
+    return res.status(400).json({ error: 'peers doit être un tableau' });
+  }
+  if (!store.recordPeerList(peerId, peers || [])) {
+    return res.status(400).json({ error: 'peerId invalide' });
+  }
+
+  const stats = store.getMeshStats();
+  return res.json({ ok: true, meshes: stats.meshes, peers: stats.peers });
+});
+
+// ═══════════════════════════════════════════════════════════════════════
 // STATUS (Observabilité)
 // ═══════════════════════════════════════════════════════════════════════
 
 router.get('/status', (req, res) => {
+  const mesh = store.getMeshStats();
   res.json({
     serverType: config.serverType,
     port: config.port,
@@ -758,6 +793,8 @@ router.get('/status', (req, res) => {
     meshClients: store.meshClients.size,
     adminClients: store.adminClients.size,
     activePeers: store.getActivePeerCount(),
+    meshCount: mesh.meshes,
+    peerCount: mesh.peers,
     uptime: process.uptime(),
   });
 });

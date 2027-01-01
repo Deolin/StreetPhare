@@ -52,7 +52,7 @@ function executeCommand(rawLine, { broadcastFn } = {}) {
 
     case 'connections': {
       const info = store.getConnectionsInfo();
-      return `Mesh: ${info.meshClients} client(s) | Admin: ${info.adminClients} client(s) | Alertes: ${info.alertsActive}/${info.alertsTotal} actives | Événements: ${info.events}`;
+      return `Mesh: ${info.meshClients} client(s) | Pairs: ${info.peerCount} | Mesh (listes de pairs < 1 min): ${info.meshCount} | Admin: ${info.adminClients} client(s) | Alertes: ${info.alertsActive}/${info.alertsTotal} actives | Événements: ${info.events}`;
     }
 
     case 'broadcast': {

@@ -374,7 +374,7 @@ function startPointPlacement() {
   if (!selectedEventCode) { evStatus('Selectionnez d abord un evenement', true); return; }
   if (!document.getElementById('ev-point-type').value) { evStatus('Choisissez un type de point', true); return; }
   evMode = 'point';
-  map.getContainer().style.cursor = 'crosshair';
+  if (map) map.getContainer().style.cursor = 'crosshair';
   updateModeIndicator();
 }
 
@@ -510,7 +510,7 @@ function editPoint(typeKey, index) {
   editingPoint = { typeKey, index };
   evDraft = { lat: Number(point.lat), lng: Number(point.lng) };
   evMode = 'point';
-  map.getContainer().style.cursor = 'crosshair';
+  if (map) map.getContainer().style.cursor = 'crosshair';
   updateModeIndicator();
   renderPointList();
   drawSelectedEvent();
@@ -567,7 +567,7 @@ function startRoutePlacement() {
     if (Array.isArray(parsed)) routeDraft = parsed.map(p => [Number(p[0]), Number(p[1])]);
   } catch (_) { routeDraft = []; }
   evMode = 'route';
-  map.getContainer().style.cursor = 'crosshair';
+  if (map) map.getContainer().style.cursor = 'crosshair';
   updateModeIndicator();
   drawSelectedEvent();
 }
@@ -629,7 +629,11 @@ async function setDestinationFromMap() {
 // ---------------------------------------------------------------------------
 
 /// Cree (au besoin) la couche Leaflet dediee a l edition.
+///
+/// Retourne `null` si la carte n'est pas initialisee (avant authentification
+/// ou CDN Leaflet injoignable) : l'editeur reste utilisable sans rendu carte.
 function ensureEventLayer() {
+  if (!map) return null;
   if (!evLayer) evLayer = L.layerGroup().addTo(map);
   return evLayer;
 }
@@ -637,6 +641,7 @@ function ensureEventLayer() {
 /// Dessine l evenement selectionne (trajet, destination, points).
 function drawSelectedEvent() {
   const layer = ensureEventLayer();
+  if (!layer) return;
   layer.clearLayers();
   const ev = currentEvent();
   if (!ev) return;
@@ -772,7 +777,7 @@ function handleEditorMapClick(lat, lng) {
 function startDestinationPlacement() {
   if (!selectedEventCode) { evStatus('Selectionnez d abord un evenement', true); return; }
   evMode = 'destination';
-  map.getContainer().style.cursor = 'crosshair';
+  if (map) map.getContainer().style.cursor = 'crosshair';
   updateModeIndicator();
 }
 

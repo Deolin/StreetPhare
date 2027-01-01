@@ -24,6 +24,16 @@ const STORE_TMP_PATH = STORE_PATH + '.tmp';
 const SAVE_DEBOUNCE_MS = 2000; // throttle d'écriture disque
 const MEDIC_MISSION_TIMEOUT_MS = 30 * 1000; // délai de réponse street-medic
 const PEER_WINDOW_MS = 5 * 60 * 1000; // fenêtre glissante du compteur de pairs (5 min)
+
+// ── Comptage « mesh / pairs » du dashboard admin (listes de pairs directes) ──
+// Chaque appareil déclare la liste des pairs auxquels il est DIRECTEMENT
+// connecté (Bluetooth / Wi-Fi) via `POST /api/mesh/peers`. Une déclaration est
+// « confirmée » pendant PEER_LIST_WINDOW_MS (1 min) :
+//   * chaque LISTE de pairs dédoublonnée et confirmée < 1 min = 1 « mesh » ;
+//   * chaque ID dédoublonné du réseau confirmé < 1 min = 1 « pair ».
+const PEER_LIST_WINDOW_MS = 60 * 1000;     // fraîcheur d'une confirmation (1 min)
+const MAX_PEER_LIST_LENGTH = 200;          // borne anti-abus d'une liste déclarée
+const MAX_PEER_ID_LENGTH = 100;            // borne anti-abus d'un identifiant
 // Plafond des rapports de bug conservés (mémoire ET fichier store.json) :
 // les rapports sont persistants, seuls les plus anciens sont évincés au-delà.
 const MAX_BUG_REPORTS = 1000;
@@ -45,6 +55,7 @@ class Store {
     this.meshClients = new Set();
     this.adminClients = new Set();
     this.peerActivity = new Map(); // peerId -> timestamp (ms) de dernière activité (transitoire)
+    this.peerReports = new Map();  // reporterId -> { ids: string[], key, at } (listes de pairs directes, transitoire)
     this.bannedUsers = new Set();     // UUIDs d'émetteurs bannis (modération tchat)
     this.geofencingZones = [];        // Zones de géorepérage administrées
     this.tombstones = [];             // Tombstones (suppressions/rejets) pour sync différentielle
@@ -818,6 +829,109 @@ class Store {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
+  // MESH & PAIRS — listes de pairs DIRECTEMENT connectés (BLE / Wi-Fi)
+  // ═══════════════════════════════════════════════════════════════════════
+  //
+  // Chaque appareil envoie la liste des pairs auxquels il est directement
+  // connecté (Bluetooth / Wi-Fi) — `POST /api/mesh/peers`. Règles de comptage
+  // (fenêtre de confirmation : 1 minute) :
+  //
+  //   * une LISTE dédoublonnée confirmée depuis moins d'1 min = 1 « mesh ».
+  //     Deux appareils qui déclarent la MÊME liste (mêmes ids, à l'ordre et
+  //     aux doublons près) comptent pour UN seul mesh.
+  //   * chaque ID dédoublonné du réseau confirmé depuis moins d'1 min = 1
+  //     « pair » : TOUS les appareils uniques, c'est-à-dire l'appareil qui
+  //     déclare ET les ids qu'il déclare (union dédoublonnée).
+  //
+  // ⚠️ Ne pas confondre avec le compteur de l'application
+  // (`PeerCounterService.value`) : dans l'app, un appareil isolé affiche 0
+  // pair (il ne compte que les AUTRES appareils observés en BLE / Wi-Fi /
+  // relay). Le dashboard, lui, compte tous les appareils uniques du réseau :
+  // un appareil seul qui déclare une liste vide = 1 pair (lui-même) et 0 mesh.
+  // Deux appareils A↔B reliés en BLE se déclarent mutuellement
+  // (A → [B], B → [A]) → 2 pairs.
+
+  /// Nettoie un identifiant de pair déclaré (retourne `null` s'il est inutile).
+  _sanitizePeerId(raw) {
+    if (typeof raw !== 'string') return null;
+    const id = raw.trim();
+    if (!id || id.length > MAX_PEER_ID_LENGTH) return null;
+    if (id === 'unknown' || id === 'anonymous' || id === 'admin') return null;
+    if (id.startsWith('sim_')) return null;
+    return id;
+  }
+
+  /// Enregistre (ou rafraîchit) la liste des pairs directement connectés
+  /// déclarée par [reporterId].
+  ///
+  /// La liste est dédoublonnée, triée (clé canonique = comparaison entre
+  /// appareils) et horodatée. Une nouvelle déclaration du même appareil
+  /// remplace la précédente : une rafale d'envois ne crée jamais plusieurs
+  /// entrées.
+  ///
+  /// Retourne `false` si [reporterId] est inexploitable.
+  recordPeerList(reporterId, peers) {
+    const reporter = this._sanitizePeerId(reporterId);
+    if (!reporter) return false;
+
+    const ids = new Set();
+    const source = Array.isArray(peers) ? peers : [];
+    for (const raw of source.slice(0, MAX_PEER_LIST_LENGTH)) {
+      const id = this._sanitizePeerId(raw);
+      if (!id || id === reporter) continue; // pas d'auto-référence
+      ids.add(id);
+    }
+
+    const list = [...ids].sort();
+    this.peerReports.set(reporter, {
+      ids: list,
+      key: list.join(','),
+      at: Date.now(),
+    });
+    return true;
+  }
+
+  /// Statistiques du comptage « mesh / pairs ».
+  ///
+  /// Purge au passage les déclarations de plus d'une minute et retourne :
+  ///   `{ meshes, peers }`
+  ///
+  /// `peers` = tous les appareils uniques confirmés depuis moins d'1 min :
+  /// les déclarants ET les ids qu'ils déclarent (union dédoublonnée). Un
+  /// appareil seul qui déclare une liste vide compte donc pour 1 pair (lui)
+  /// et 0 mesh.
+  getMeshStats(now = Date.now()) {
+    const cutoff = now - PEER_LIST_WINDOW_MS;
+    const listKeys = new Set(); // listes dédoublonnées (clé canonique)
+    const ids = new Set();      // appareils uniques du réseau
+
+    for (const [reporter, entry] of this.peerReports) {
+      if (!entry || entry.at < cutoff) {
+        this.peerReports.delete(reporter);
+        continue;
+      }
+      // L'appareil qui vient de confirmer est un appareil unique du réseau.
+      ids.add(reporter);
+      // Liste vide (aucun lien direct) : aucun mesh.
+      if (!entry.ids || entry.ids.length === 0) continue;
+      listKeys.add(entry.key);
+      for (const id of entry.ids) ids.add(id);
+    }
+
+    return { meshes: listKeys.size, peers: ids.size };
+  }
+
+  /// Nombre de « meshes » : listes de pairs dédoublonnées confirmées < 1 min.
+  getMeshCount(now = Date.now()) {
+    return this.getMeshStats(now).meshes;
+  }
+
+  /// Nombre de « pairs » : ids dédoublonnés confirmés < 1 min.
+  getReportedPeerCount(now = Date.now()) {
+    return this.getMeshStats(now).peers;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
   // UTILITAIRES
   // ═══════════════════════════════════════════════════════════════════════
 
@@ -1468,10 +1582,13 @@ class Store {
   // ═══════════════════════════════════════════════════════════════════════
 
   getConnectionsInfo() {
+    const mesh = this.getMeshStats();
     return {
       meshClients: this.meshClients.size,
       adminClients: this.adminClients.size,
       activePeers: this.getActivePeerCount(),
+      meshCount: mesh.meshes,
+      peerCount: mesh.peers,
       alertsTotal: this.alerts.length,
       alertsActive: this.getActiveAlerts().length,
       events: this.events.length,
@@ -1595,11 +1712,17 @@ class Store {
   }
 
   /// Métriques temps réel (pour le widget de charge admin).
+  ///
+  /// `meshCount` / `peerCount` : comptage « mesh / pairs » du dashboard
+  /// (listes de pairs directes confirmées < 1 min — voir [getMeshStats]).
   getMetrics() {
+    const mesh = this.getMeshStats();
     return {
       meshClients: this.meshClients.size,
       adminClients: this.adminClients.size,
       activePeers: this.getActivePeerCount(),
+      meshCount: mesh.meshes,
+      peerCount: mesh.peers,
       alertsActive: this.getActiveAlerts().length,
       alertsTotal: this.alerts.length,
       events: this.events.length,

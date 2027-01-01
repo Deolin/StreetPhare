@@ -596,7 +596,7 @@ class P2PMeshService {
         _sendAck(mid);
         final inner = json['d'];
         if (inner is Map<String, dynamic>) {
-          _processIncomingMap(inner);
+          _processIncomingMap(inner, source);
           // Réémet le contenu applicatif vers le NetworkCoordinator afin
           // qu'il applique ses propres branches (`trust_*`,
           // `hive_p2p_message`, `report_*`…) même quand le message transite
@@ -614,7 +614,7 @@ class P2PMeshService {
         return;
       }
 
-      _processIncomingMap(json);
+      _processIncomingMap(json, source);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[P2PMeshService] message ignoré (parse error): $e');
@@ -623,7 +623,11 @@ class P2PMeshService {
   }
 
   /// Traite un message applicatif (après dépaquetage éventuel de l'enveloppe).
-  void _processIncomingMap(Map<String, dynamic> json) {
+  ///
+  /// [source] : transport qui a livré le message (`ble`, `wifi`,
+  /// `wifi_direct`, `relay`, …). Sert à identifier les pairs DIRECTEMENT
+  /// connectés (comptage « Pairs / Mesh » du dashboard admin).
+  void _processIncomingMap(Map<String, dynamic> json, [String? source]) {
     // Cas 0 : `welcome` du relay (handshake) → rattrapage des messages
     // manqués pendant une déconnexion (backlog serveur).
     if (json['kind'] == 'welcome') {
@@ -675,19 +679,23 @@ class P2PMeshService {
       if (peerId == localPeerId) return;
 
       final rawTransport = json['t'];
+      final transport = rawTransport is String && rawTransport.isNotEmpty
+          ? rawTransport
+          : (source ?? 'unknown');
       _peers[peerId] = MeshPeer(
         id: peerId,
-        transport: rawTransport is String && rawTransport.isNotEmpty
-            ? rawTransport
-            : 'unknown',
+        transport: transport,
         lastSeen: DateTime.now().toUtc(),
       );
 
-      // Enregistre le pair pour le calcul de densité HIVE
+      // Enregistre le pair pour le calcul de densité HIVE.
+      // `transport` permet de distinguer une connexion DIRECTE (BLE / Wi-Fi)
+      // d'un pair joint seulement via le relay Internet.
       PeerCounterService.instance.recordPeer(
         peerId,
         serviceUuid: json['svc'] as String?,
         metadata: json['meta'] as String?,
+        transport: transport,
       );
       return;
     }

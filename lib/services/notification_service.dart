@@ -178,6 +178,24 @@ class NotificationService {
   /// Nuage barré : isolement réseau.
   static const String kIconIsolation = 'ic_notif_isolation';
 
+  /// Icônes essayées, dans l'ordre, quand la petite icône demandée est absente
+  /// de l'APK (voir [_show]).
+  ///
+  /// La DERNIÈRE est [kIconSurveillance] : ce drawable est référencé par le
+  /// manifeste Android (`com.streetphare.notification_icon_surveillance_active`
+  /// → `@drawable/ic_notif_surveillance`), donc le shrinker de ressources d'AGP
+  /// ne peut JAMAIS le supprimer. C'est la garantie qu'une notification reste
+  /// affichable même si un drawable a été oublié dans `res/raw/keep.xml`.
+  ///
+  /// ⚠️ Ce n'est pas théorique : en 0.7.1-alpha, l'APK release publié ne
+  /// contenait QUE `ic_notif_surveillance` (les 4 autres ayant été élaguées) →
+  /// toutes les notifications d'alerte/message étaient perdues silencieusement
+  /// en release, alors qu'elles fonctionnaient en debug.
+  static const List<String> kFallbackIcons = <String>[
+    kIconDefault,
+    kIconSurveillance,
+  ];
+
   // --------------------------------------------------------------------------
   // Buffer de regroupement des messages Hive P2P
   // --------------------------------------------------------------------------
@@ -495,9 +513,15 @@ class NotificationService {
   /// appelants (`BackgroundMonitorGuard`, bootstrap…) et faisait planter
   /// l'application (cf. `res/raw/keep.xml`, correctif de fond).
   ///
-  /// Comportement ici : on retente une fois avec l'icône générique
-  /// [kIconDefault], puis on renonce silencieusement. Une icône manquante ne
-  /// doit JAMAIS produire d'exception non gérée.
+  /// Comportement ici : on essaie l'icône demandée puis chaque repli de
+  /// [kFallbackIcons] (icône générique, puis icône référencée par le manifeste
+  /// — jamais élaguée). **Une notification n'est abandonnée que si TOUTES les
+  /// candidates sont absentes**, et une icône manquante ne doit JAMAIS produire
+  /// d'exception non gérée.
+  ///
+  /// Sans cette chaîne de replis, un APK release dont le shrinker a supprimé
+  /// les `ic_notif_*` (cas réel de 0.7.1-alpha) perdait *toutes* ses
+  /// notifications : l'icône de repli elle-même manquait.
   ///
   /// [detailsFor] construit les détails de notification pour une icône donnée ;
   /// [icon] est l'icône souhaitée (constante `kIcon*`).
@@ -509,43 +533,39 @@ class NotificationService {
     required NotificationDetails Function(String icon) detailsFor,
     String? payload,
   }) async {
-    try {
-      await _plugin.show(
-        id: id,
-        title: title,
-        body: body,
-        notificationDetails: detailsFor(icon),
-        payload: payload,
-      );
-    } on PlatformException catch (e) {
-      if (e.code != kInvalidIconErrorCode) rethrow;
+    // Icône demandée d'abord, puis les replis (sans doublon).
+    final candidates = <String>[icon];
+    for (final fallback in kFallbackIcons) {
+      if (!candidates.contains(fallback)) candidates.add(fallback);
+    }
 
-      if (icon != kIconDefault) {
-        if (kDebugMode) {
+    for (var i = 0; i < candidates.length; i++) {
+      final candidate = candidates[i];
+      try {
+        await _plugin.show(
+          id: id,
+          title: title,
+          body: body,
+          notificationDetails: detailsFor(candidate),
+          payload: payload,
+        );
+        if (i > 0 && kDebugMode) {
           debugPrint('[NotificationService] icône « $icon » introuvable dans '
-              'l\'APK, repli sur « $kIconDefault » (id=$id)');
+              'l\'APK, repli sur « $candidate » (id=$id)');
         }
-        try {
-          await _plugin.show(
-            id: id,
-            title: title,
-            body: body,
-            notificationDetails: detailsFor(kIconDefault),
-            payload: payload,
-          );
-          return;
-        } on PlatformException catch (fallbackError) {
-          if (fallbackError.code != kInvalidIconErrorCode) rethrow;
-        }
+        return;
+      } on PlatformException catch (e) {
+        if (e.code != kInvalidIconErrorCode) rethrow;
+        // Icône absente de l'APK : on tente la candidate suivante.
       }
+    }
 
-      // Même l'icône de repli est absente : APK mal construit (voir
-      // `res/raw/keep.xml`). On ignore la notification plutôt que de planter.
-      if (kDebugMode) {
-        debugPrint('[NotificationService] aucune icône de notification '
-            'disponible (ic_notif_* absents de l\'APK) : notification '
-            'id=$id ignorée');
-      }
+    // Toutes les icônes candidates sont absentes : APK mal construit (voir
+    // `res/raw/keep.xml`). On ignore la notification plutôt que de planter.
+    if (kDebugMode) {
+      debugPrint('[NotificationService] aucune icône de notification '
+          'disponible (ic_notif_* absents de l\'APK) : notification '
+          'id=$id ignorée');
     }
   }
 

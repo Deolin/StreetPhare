@@ -51,6 +51,7 @@ import 'collective_panic_service.dart';
 import 'failover_manager.dart';
 import 'network_manager.dart';
 import 'p2p_mesh_service.dart';
+import 'peer_mesh_reporter.dart';
 import 'sync_service.dart';
 
 /// Coordinateur réseau singleton.
@@ -202,6 +203,11 @@ class NetworkCoordinator with WidgetsBindingObserver {
 
     // Démarre la synchronisation différentielle Hive ↔ Serveur.
     SyncService.instance.start();
+
+    // Déclaration périodique de la liste des pairs DIRECTEMENT connectés
+    // (BLE / Wi-Fi) → comptage « Pairs / Mesh » du dashboard admin
+    // (fenêtre de confirmation : 1 min côté serveur).
+    PeerMeshReporter.instance.start();
 
     // ── Priorité de découverte P2P : BLE → Wi-Fi → WebSocket ──────
     await _discoverPeersInPriorityOrder(transports);
@@ -1306,6 +1312,7 @@ class NetworkCoordinator with WidgetsBindingObserver {
       await s.cancel();
     }
     _subs.clear();
+    PeerMeshReporter.instance.stop();
     await _mesh?.stop(disposeTransports: true);
     await _failover.stop();
     _hiveOnlyMode = false;

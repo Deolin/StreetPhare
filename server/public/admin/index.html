@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>StreetPhare — Admin Dashboard</title>
   <!--SP_ENV-->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <!-- ⚠️ Leaflet (CSS + JS) n'est PAS chargé ici : il est chargé à la demande
+       par `loadLeaflet()` une fois la session administrateur authentifiée.
+       Ouvrir /admin sans être connecté ne déclenche ainsi AUCUN appel réseau
+       (ni CDN, ni tuiles OSM, ni API). -->
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0d1117; color: #c9d1d9; display: flex; height: 100vh; }
@@ -507,7 +510,7 @@
     </div>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Leaflet est chargé dynamiquement après authentification (loadLeaflet). -->
   <script src="/admin/events-editor.js"></script>
   <script>
     /* ── Environnement (flag injecté côté serveur) ──────────────────── */
@@ -521,11 +524,13 @@
 
     /* ── État global ─────────────────────────────────────────────────── */
     let ws, adminToken = '';
-    const map = L.map('map').setView([50.4762, 4.5422], 14);
-    L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    }).addTo(map);
+    // ⚠️ La carte (Leaflet + tuiles OSM) et ses calques ne sont créés qu'à
+    // l'ouverture d'une session AUTHENTIFIÉE (voir `startSession`/`initMap`) :
+    // une page /admin ouverte sans être connecté n'émet donc aucune requête.
+    let map = null;
+    let botsLayer = null, streetmedicsLayer = null;
+    let medicMissionsLayer = null, medicEmergenciesLayer = null;
+    let gpsLayer = null, gpsRouteMarkers = null;
     const layerGroups = {};
     const markersById = {};
     let currentRole = '';
@@ -575,18 +580,19 @@
       }
     }
 
-    function doLogout() {
-      adminToken = '';
-      currentUsername = '';
-      currentRole = '';
-      currentPermissions = [];
-      sessionStorage.removeItem('sp_admin_token');
-      try { if (ws) ws.close(); } catch (_) {}
-      renderUserInfo();
+    function doLogout(message) {
+      // Arrêt de TOUTE activité de fond (minuteries + WebSocket) : après une
+      // déconnexion (ou une session expirée), la page ne fait plus aucun appel.
+      stopSession();
+      clearStoredToken();
       document.getElementById('sync-status').innerHTML = '<span class="ko">● Déconnecté</span>';
       document.getElementById('login-overlay').style.display = 'flex';
       const pc = document.getElementById('pwchange-overlay');
       if (pc) pc.style.display = 'none';
+      if (message) {
+        const err = document.getElementById('login-error');
+        if (err) { err.textContent = message; err.style.color = '#f39c12'; }
+      }
     }
 
     /* ── Restrictions de rôle (admin d'événement) ─────────────────────── */
@@ -652,13 +658,6 @@
       }
     }
 
-    ['police', 'fire_truck', 'filter', 'danger', 'collective', 'panic', 'safe', 'events'].forEach(k => {
-      layerGroups[k] = L.layerGroup().addTo(map);
-    });
-    const botsLayer = L.layerGroup().addTo(map);
-    const streetmedicsLayer = L.layerGroup().addTo(map);
-    const medicMissionsLayer = L.layerGroup().addTo(map);
-    const medicEmergenciesLayer = L.layerGroup().addTo(map);
     const LAYER_KEYS = ['police', 'fire_truck', 'filter', 'danger', 'collective', 'panic', 'safe', 'events'];
     let simMode = null;
     let selectedAlertId = null;
@@ -673,9 +672,6 @@
       if (claims.permissions) currentPermissions = claims.permissions;
     }
     renderUserInfo();
-
-    /* ── Éditeur d'événements : initialisation ────────────────────────── */
-    if (typeof initEventsEditor === 'function') initEventsEditor();
 
     /* ── LOGIN ───────────────────────────────────────────────────────── */
     async function doLogin() {
@@ -713,29 +709,169 @@
       }
     }
 
-    /* ── INIT ────────────────────────────────────────────────────────── */
-    if (adminToken) {
-      const loggedClaims = decodeJwt(adminToken);
-      document.getElementById('login-overlay').style.display = 'none';
+    /* ── SESSION ADMINISTRATEUR ──────────────────────────────────────── */
+    // Règle : AUCUN script « de fond » (minuterie, WebSocket, chargement de
+    // données, carte + tuiles OSM, CDN Leaflet) ne démarre avant qu'une
+    // session authentifiée soit établie. Ouvrir /admin sans être connecté —
+    // ou ouvrir plusieurs onglets — ne produit donc aucun appel réseau, ce qui
+    // supprime le « déni de service » trivial consistant à ouvrir en boucle
+    // des pages d'administration.
+
+    /// Minuteries de session : créées par [startSession], détruites par
+    /// [stopSession]. Aucune ne tourne hors session authentifiée.
+    let sessionTimers = [];
+
+    /// Vrai entre [startSession] et [stopSession].
+    let sessionActive = false;
+
+    const LEAFLET_VERSION = '1.9.4';
+    let leafletPromise = null;
+
+    /// Charge Leaflet (CSS + JS) à la demande, une seule fois.
+    ///
+    /// Le CDN n'est contacté qu'à l'ouverture d'une session authentifiée :
+    /// une page /admin non authentifiée ne fait AUCUN appel externe.
+    function loadLeaflet() {
+      if (window.L) return Promise.resolve();
+      if (leafletPromise) return leafletPromise;
+      leafletPromise = new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.css`;
+        document.head.appendChild(css);
+        const script = document.createElement('script');
+        script.src = `https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.js`;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => {
+          leafletPromise = null;
+          reject(new Error('Leaflet indisponible (CDN injoignable)'));
+        };
+        document.head.appendChild(script);
+      });
+      return leafletPromise;
+    }
+
+    /// Crée la carte Leaflet et ses calques (une seule fois, après auth).
+    function initMap() {
+      if (map || !window.L) return;
+      map = L.map('map').setView([50.4762, 4.5422], 14);
+      L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      }).addTo(map);
+      LAYER_KEYS.forEach(k => { layerGroups[k] = L.layerGroup().addTo(map); });
+      botsLayer = L.layerGroup().addTo(map);
+      streetmedicsLayer = L.layerGroup().addTo(map);
+      medicMissionsLayer = L.layerGroup().addTo(map);
+      medicEmergenciesLayer = L.layerGroup().addTo(map);
+      gpsLayer = L.layerGroup().addTo(map);
+      gpsRouteMarkers = L.layerGroup().addTo(map);
+
+      map.on('click', (e) => {
+        // Priorité à l'éditeur d'événements (onglet Édition) si un mode est actif.
+        if (typeof evMode !== 'undefined' && evMode) {
+          handleEditorMapClick(e.latlng.lat, e.latlng.lng);
+          return;
+        }
+        // GPS virtuel : tracé du trajet ou choix départ/arrivée de l'itinéraire.
+        if (gpsPickMode) {
+          gpsHandleMapClick(e.latlng.lat, e.latlng.lng);
+          return;
+        }
+        if (!simMode) return;
+        generateAt(simMode, e.latlng.lat, e.latlng.lng);
+      });
+    }
+
+    /// Ouvre la session : carte, chargements initiaux, WebSocket et
+    /// minuteries de rafraîchissement. À n'appeler QUE si l'authentification
+    /// a été confirmée par le serveur (voir [bootSession]).
+    async function startSession() {
+      if (sessionActive) return;
+      sessionActive = true;
+
+      // Carte : sans Leaflet, le dashboard (listes, console) reste utilisable.
+      try {
+        await loadLeaflet();
+        initMap();
+      } catch (e) {
+        console.error('[admin] carte indisponible :', e);
+        notify('⚠ Carte indisponible (CDN injoignable)');
+      }
+
+      renderUserInfo();
       applyRoleRestrictions();
-      if (loggedClaims.mustChangePassword) {
-        // Bloque l'accès au dashboard tant que le mot de passe temporaire
-        // n'a pas été remplacé (pas de connexion WebSocket).
-        showPasswordChange();
-      } else {
-        try { connect(); } catch (_) {}
+      if (typeof initEventsEditor === 'function') initEventsEditor();
+
+      // Filet de sécurité : rafraîchit la surveillance (liste + carte) toutes
+      // les 4 s même si un push WebSocket temps réel est manqué (reconnexion,
+      // proxy…). Suspendu quand l'onglet est en arrière-plan : plusieurs
+      // onglets ouverts ne multiplient pas les requêtes.
+      sessionTimers.push(setInterval(() => {
+        if (!document.hidden) refreshSnapshot();
+      }, 4000));
+      // Blessés / urgences 112 : rafraîchis toutes les 30 s (même règle).
+      sessionTimers.push(setInterval(() => {
+        if (!document.hidden) loadMedicMissions();
+      }, 30000));
+      sessionTimers.push(setInterval(() => {
+        if (!document.hidden) loadMedicEmergencies();
+      }, 30000));
+
+      connect();
+    }
+
+    /// Ferme la session : arrête toutes les minuteries et le WebSocket.
+    ///
+    /// Après cet appel, plus AUCUNE requête périodique n'est émise.
+    function stopSession() {
+      sessionActive = false;
+      sessionTimers.forEach(clearInterval);
+      sessionTimers = [];
+      if (ws) {
+        const socket = ws;
+        ws = null;
+        try { socket.onclose = null; socket.close(); } catch (_) {}
       }
     }
-    document.getElementById('login-pass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
 
-    /* ── FILET DE SÉCURITÉ : rafraîchissement périodique ──────────────── */
-    // Même si un push WebSocket temps réel est manqué (reconnexion, proxy,
-    // onglet en veille, etc.), la surveillance (liste + carte) se rafraîchit
-    // toute seule toutes les 4 s : plus besoin de recharger la page pour
-    // voir apparaître un nouveau signalement.
-    setInterval(() => {
-      if (adminToken) refreshSnapshot();
-    }, 4000);
+    /// Oublie le jeton stocké (session expirée ou déconnexion).
+    function clearStoredToken() {
+      adminToken = '';
+      currentUsername = '';
+      currentRole = '';
+      currentPermissions = [];
+      sessionStorage.removeItem('sp_admin_token');
+      renderUserInfo();
+    }
+
+    /// Démarre la session si (et seulement si) le jeton stocké est valide.
+    ///
+    /// Le jeton est vérifié auprès du serveur AVANT de lancer le moindre
+    /// script de fond : un jeton expiré ne produit qu'un seul appel
+    /// (`/api/auth/verify`), puis l'écran de connexion est réaffiché et tout
+    /// s'arrête là (aucune minuterie, aucun WebSocket, aucune tuile).
+    async function bootSession() {
+      if (!adminToken) return; // écran de connexion : zéro appel réseau
+      const valid = await verifyToken({ failOpen: false });
+      if (!valid) {
+        clearStoredToken();
+        document.getElementById('login-overlay').style.display = 'flex';
+        return;
+      }
+      document.getElementById('login-overlay').style.display = 'none';
+      const claims = decodeJwt(adminToken);
+      if (claims.mustChangePassword) {
+        // Bloque l'accès au dashboard tant que le mot de passe temporaire
+        // n'a pas été remplacé (aucune session, aucun appel de fond).
+        showPasswordChange();
+        return;
+      }
+      await startSession();
+    }
+
+    document.getElementById('login-pass').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
 
     /* ── WEBSOCKET ───────────────────────────────────────────────────── */
     function connect() {
@@ -834,22 +970,44 @@
         loadZones(); loadModerators(); loadAdmins(); loadPendingEvents(); loadSimTypes(); loadStreetMedics(); loadMedicMissions(); loadMedicEmergencies(); loadScouts();
       };
       ws.onclose = async () => {
+        // Fermeture volontaire (déconnexion) : ne rien relancer.
+        if (!sessionActive) return;
         document.getElementById('sync-status').innerHTML = '<span class="ko">● Déconnecté — reconnexion…</span>';
         const valid = await verifyToken();
+        if (!sessionActive) return;
         if (valid) setTimeout(connect, 3000);
-        else { sessionStorage.removeItem('sp_admin_token'); adminToken = ''; document.getElementById('login-overlay').style.display = 'flex'; }
+        else doLogout('Session expirée. Reconnectez-vous.');
       };
       ws.onerror = () => {};
     }
-    async function verifyToken() {
+    /// Vérifie le jeton auprès du serveur (`POST /api/auth/verify`).
+    ///
+    /// [failOpen] : valeur retournée en cas d'erreur RÉSEAU. `true` pour la
+    /// reconnexion WebSocket (on retente), `false` au démarrage — une session
+    /// non confirmée ne doit lancer aucun script de fond.
+    async function verifyToken({ failOpen = true } = {}) {
       try {
         const r = await fetch('/api/auth/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: adminToken }) });
         const d = await r.json(); return d.valid === true;
-      } catch (_) { return true; }
+      } catch (_) { return failOpen; }
     }
+    /// Rafraîchit la liste des signalements (session authentifiée uniquement).
+    ///
+    /// Un 401/403 signifie que la session n'est plus valide : on ferme la
+    /// session (arrêt des minuteries) au lieu de réinterroger le serveur en
+    /// boucle toutes les 4 s.
     function refreshSnapshot() {
+      if (!adminToken) return;
       fetch('/api/admin/reports', { headers: { 'Authorization': `Bearer ${adminToken}` } })
-        .then(r => r.json()).then(d => renderAlerts(d.alerts || [])).catch(() => {});
+        .then(r => {
+          if (r.status === 401 || r.status === 403) {
+            doLogout('Session expirée. Reconnectez-vous.');
+            return null;
+          }
+          return r.json();
+        })
+        .then(d => { if (d) renderAlerts(d.alerts || []); })
+        .catch(() => {});
     }
     function notify(msg) {
       const el = document.getElementById('alerts-list');
@@ -914,6 +1072,7 @@
     }
     function addAlertMarker(a) {
       if (!a || a.id == null) return;
+      if (!map) return; // carte indisponible (avant auth ou CDN injoignable)
       const lat = Number(a.lat), lng = Number(a.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       // Anti-doublon : un même signalement est rediffusé plusieurs fois
@@ -1012,11 +1171,20 @@
         else { if (map.hasLayer(layerGroups[k])) map.removeLayer(layerGroups[k]); }
       });
     }
+    /// Met à jour le bandeau d'état.
+    ///
+    /// Compteurs « Pairs » / « Mesh » : listes de pairs DIRECTEMENT connectés
+    /// (BLE / Wi-Fi) déclarées par les appareils, confirmées depuis moins
+    /// d'1 minute — chaque liste dédoublonnée = 1 mesh, chaque appareil unique
+    /// du réseau = 1 pair (le déclarant ET les ids qu'il déclare). Un appareil
+    /// seul = 1 pair (lui-même) et 0 mesh. Voir `store.getMeshStats()`.
     function updateStatus(snapshot) {
       document.getElementById('sync-status').innerHTML = '<span class="ok">● Connecté (Live)</span>';
       if (snapshot) {
-        document.getElementById('mesh-count').textContent = snapshot.meshClients || 0;
-        document.getElementById('peer-count').textContent = snapshot.activePeers || 0;
+        const mesh = snapshot.meshCount ?? snapshot.meshClients ?? 0;
+        const peers = snapshot.peerCount ?? snapshot.activePeers ?? 0;
+        document.getElementById('mesh-count').textContent = mesh;
+        document.getElementById('peer-count').textContent = peers;
       }
     }
 
@@ -1207,7 +1375,7 @@
     }
     function renderStreetMedics(sms) {
       const list = document.getElementById('streetmedics-list');
-      streetmedicsLayer.clearLayers();
+      if (streetmedicsLayer) streetmedicsLayer.clearLayers();
       if (!sms.length) { list.innerHTML = 'Aucune demande street-medic.'; return; }
       const statusLabel = {
         pending: '⏳ en attente',
@@ -1248,6 +1416,7 @@
 
       // ── Marqueurs carte : positions des street-medics ──
       sms.forEach(s => {
+        if (!streetmedicsLayer) return; // carte indisponible (mode dégradé)
         if (s.lat == null || s.lng == null) return;
         if (s.status === 'disabled') return;
         const isActive = s.status === 'active' && s.sharing;
@@ -1351,7 +1520,10 @@
 
     /* ── BLESSÉS (missions d'intervention) ──────────────────────────── */
     async function loadMedicMissions() {
-      if (!canManageStreetMedic()) { medicMissionsLayer.clearLayers(); return; }
+      if (!adminToken || !canManageStreetMedic()) {
+        if (medicMissionsLayer) medicMissionsLayer.clearLayers();
+        return;
+      }
       try {
         const r = await fetch('/api/admin/streetmedic-missions', { headers: { 'Authorization': `Bearer ${adminToken}` } });
         if (!r.ok) return;
@@ -1360,7 +1532,7 @@
       } catch (_) {}
     }
     function renderMedicMissions(missions) {
-      medicMissionsLayer.clearLayers();
+      if (medicMissionsLayer) medicMissionsLayer.clearLayers();
       // ── Suivi des missions (liste dans le panneau Contrôle) ──
       const missionList = document.getElementById('medic-missions-list');
       if (missionList) {
@@ -1380,6 +1552,7 @@
         }
       }
       missions.forEach(m => {
+        if (!medicMissionsLayer) return; // carte indisponible (mode dégradé)
         if (m.injuredLat == null || m.injuredLng == null) return;
         const pending = m.status === 'pending';
         const color = pending ? '#e53935' : '#ff7043';
@@ -1405,11 +1578,13 @@
         L.marker([Number(m.injuredLat), Number(m.injuredLng)], { icon }).addTo(medicMissionsLayer).bindPopup(popup);
       });
     }
-    setInterval(loadMedicMissions, 30000);
 
     /* ── ALERTES 112 (victimes non soignables sur place) ──────────────── */
     async function loadMedicEmergencies() {
-      if (!canManageStreetMedic()) { medicEmergenciesLayer.clearLayers(); return; }
+      if (!adminToken || !canManageStreetMedic()) {
+        if (medicEmergenciesLayer) medicEmergenciesLayer.clearLayers();
+        return;
+      }
       try {
         const r = await fetch('/api/admin/streetmedic-emergencies', { headers: { 'Authorization': `Bearer ${adminToken}` } });
         if (!r.ok) return;
@@ -1418,8 +1593,9 @@
       } catch (_) {}
     }
     function renderMedicEmergencies(emergencies) {
-      medicEmergenciesLayer.clearLayers();
+      if (medicEmergenciesLayer) medicEmergenciesLayer.clearLayers();
       emergencies.forEach(m => {
+        if (!medicEmergenciesLayer) return; // carte indisponible (mode dégradé)
         if (m.emergencyAcknowledged) return; // n'affiche que les alertes non acquittées
         if (m.injuredLat == null || m.injuredLng == null) return;
         const icon = L.divIcon({
@@ -1438,7 +1614,6 @@
         L.marker([Number(m.injuredLat), Number(m.injuredLng)], { icon }).addTo(medicEmergenciesLayer).bindPopup(popup);
       });
     }
-    setInterval(loadMedicEmergencies, 30000);
     async function ackMedicEmergency(id) {
       await fetch(`/api/admin/streetmedic-emergencies/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', headers: authHeaders() });
       loadMedicEmergencies();
@@ -1604,8 +1779,7 @@
     // L'appareil virtuel est piloté côté serveur (`/api/admin/simulation/gps/*`).
     // Il se déplace le long d'un trajet à la vitesse choisie et sa position est
     // diffusée en temps réel (WS admin `sim_gps_update` + WS mesh `sim_gps`).
-    const gpsLayer = L.layerGroup().addTo(map);
-    const gpsRouteMarkers = L.layerGroup().addTo(map);
+    // gpsLayer / gpsRouteMarkers sont créés par initMap() (après auth).
     const gpsLayers = { routeLine: null, trailLine: null, marker: null, accuracy: null };
     let gpsRouteKey = '';
     let gpsPickMode = null;    // 'track' | 'route' | null
@@ -1712,6 +1886,8 @@
     }
 
     function gpsRenderMap() {
+      // Carte non initialisée (avant authentification) : rien à dessiner.
+      if (!map || !gpsLayer || !gpsRouteMarkers) return;
       const s = gpsState;
       const route = s.route || [];
       const trail = s.trail || [];
@@ -1888,6 +2064,7 @@
       simLog('🚀', 'Téléportation de l\'appareil virtuel au centre de la carte');
     }
     function renderBots(bots) {
+      if (!botsLayer) return; // carte indisponible (mode dégradé)
       botsLayer.clearLayers();
       (bots || []).forEach(b => {
         L.circleMarker([b.lat, b.lng], { radius: 5, color: '#bc8cff', fillOpacity: 0.8 })
@@ -1896,23 +2073,8 @@
       });
     }
 
-    /* ── CARTE : clic → génération ───────────────────────────────────── */
-    map.on('click', (e) => {
-      // Priorité à l'éditeur d'événements (onglet Édition) si un mode est actif.
-      if (typeof evMode !== 'undefined' && evMode) {
-        handleEditorMapClick(e.latlng.lat, e.latlng.lng);
-        return;
-      }
-      // GPS virtuel : tracé du trajet ou choix départ/arrivée de l'itinéraire.
-      if (gpsPickMode) {
-        gpsHandleMapClick(e.latlng.lat, e.latlng.lng);
-        return;
-      }
-      if (!simMode) return;
-      generateAt(simMode, e.latlng.lat, e.latlng.lng);
-    });
-
     /* ── RACCOURCIS CLAVIER ──────────────────────────────────────────── */
+    // (Le clic sur la carte est branché par initMap(), après authentification.)
     document.addEventListener('keydown', (e) => {
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
@@ -1938,17 +2100,20 @@
 
     /* ── GRAPHIQUE DE CHARGE ─────────────────────────────────────────── */
     function updateLoadChart(metrics) {
-      loadHistory.push({ t: Date.now(), alerts: metrics.alertsActive, msgs: metrics.messagesPerSec, mem: metrics.memoryMB, mesh: metrics.meshClients });
+      // Comptage « mesh / pairs » (listes de pairs directes confirmées < 1 min).
+      const peers = metrics.peerCount ?? metrics.activePeers ?? 0;
+      const meshes = metrics.meshCount ?? metrics.meshClients ?? 0;
+      loadHistory.push({ t: Date.now(), alerts: metrics.alertsActive, msgs: metrics.messagesPerSec, mem: metrics.memoryMB, mesh: meshes });
       if (loadHistory.length > 60) loadHistory.shift();
       drawLoadChart();
       // Les métriques (diffusées toutes les 3 s) rafraîchissent aussi les
-      // compteurs du header : Pairs (fenêtre 5 min) et Mesh (sockets relay).
+      // compteurs du header : Pairs et Mesh (listes de pairs < 1 min).
       const meshEl = document.getElementById('mesh-count');
       const peerEl = document.getElementById('peer-count');
-      if (meshEl) meshEl.textContent = metrics.meshClients || 0;
-      if (peerEl) peerEl.textContent = metrics.activePeers || 0;
+      if (meshEl) meshEl.textContent = meshes;
+      if (peerEl) peerEl.textContent = peers;
       document.getElementById('load-stats').textContent =
-        `Pairs: ${metrics.activePeers} | Mesh: ${metrics.meshClients} | Admin: ${metrics.adminClients} | Alertes actives: ${metrics.alertsActive} | msg/s: ${metrics.messagesPerSec} | Mémoire: ${metrics.memoryMB} MB | Uptime: ${metrics.uptimeSeconds}s`;
+        `Pairs: ${peers} | Mesh: ${meshes} | Admin: ${metrics.adminClients} | Alertes actives: ${metrics.alertsActive} | msg/s: ${metrics.messagesPerSec} | Mémoire: ${metrics.memoryMB} MB | Uptime: ${metrics.uptimeSeconds}s`;
     }
     function drawLoadChart() {
       const canvas = document.getElementById('load-chart');
@@ -2240,6 +2405,19 @@
         (b.extraLogs || ''),
       ].join('\n');
     }
+
+    /* ── DÉMARRAGE ───────────────────────────────────────────────────── */
+    // Retour sur l'onglet : rattrape immédiatement l'état (le rafraîchissement
+    // périodique est suspendu tant que l'onglet est en arrière-plan).
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && sessionActive) refreshSnapshot();
+    });
+
+    // Rien ne démarre sans jeton valide : bootSession() vérifie d'abord
+    // l'authentification auprès du serveur puis appelle startSession().
+    // Sans session, la page reste sur l'écran de connexion et n'émet
+    // AUCUNE requête (ni Leaflet/tuiles, ni API, ni WebSocket).
+    bootSession();
   </script>
 </body>
 </html>

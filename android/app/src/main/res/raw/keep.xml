@@ -23,6 +23,11 @@
      Ce fichier `res/raw/keep.xml` est le mécanisme officiel d'AGP pour lister
      les ressources à ne pas élaguer (`tools:keep`).
 
+     Note : `@drawable/ic_notif_surveillance` figure aussi dans le manifeste
+     (meta-data `com.streetphare.notification_icon_surveillance_active`) ; il
+     survit donc même sans cette liste. C'est pourquoi il sert d'ultime icône de
+     repli côté Dart (`NotificationService.kFallbackIcons`).
+
      ⚠️ Toute nouvelle icône de notification (constantes `kIcon*` de
      lib/services/notification_service.dart) DOIT être ajoutée ici.
      Le test `test/surveillance_notifications_test.dart` (« icônes de

@@ -88,7 +88,28 @@ class PeerCounterService extends ValueNotifier<int> {
   /// nouveau pair reste notifié immédiatement (`recordPeer`).
   static const Duration tickInterval = Duration(seconds: 5);
 
+  /// Transports considérés comme une connexion DIRECTE (Bluetooth / Wi-Fi).
+  ///
+  /// Les pairs vus uniquement via le relay Internet (`relay`) ou via un
+  /// transport de test (`wifi_noop`, boucle locale) n'en font pas partie :
+  /// ils ne sont donc pas déclarés au serveur pour le comptage
+  /// « Pairs / Mesh » du dashboard admin.
+  static const Set<String> directTransports = <String>{
+    'ble',
+    'wifi',
+    'wifi_direct',
+  };
+
+  /// Fraîcheur maximale d'une observation pour qu'un pair soit déclaré comme
+  /// « directement connecté » (le serveur compte les listes confirmées depuis
+  /// moins d'1 minute).
+  static const Duration directPeerMaxAge = Duration(seconds: 60);
+
   final Map<String, DateTime> _lastSeen = <String, DateTime>{};
+
+  /// Transport par lequel chaque pair a été observé en dernier
+  /// (`ble`, `wifi`, `wifi_direct`, `relay`, …).
+  final Map<String, String> _peerTransport = <String, String>{};
 
   String? _localPeerId;
 
@@ -189,6 +210,9 @@ class PeerCounterService extends ValueNotifier<int> {
   /// [peerId] : identifiant éphémère du pair.
   /// [serviceUuid] : UUID de service BLE annoncé par ce pair (optionnel).
   /// [metadata] : payload / métadonnée associée (optionnel).
+  /// [transport] : transport qui a livré l'observation (`ble`, `wifi`,
+  /// `wifi_direct`, `relay`, …). Sert à ne déclarer au serveur que les pairs
+  /// DIRECTEMENT connectés (voir [directPeerIds]).
   ///
   /// Le pair n'est comptabilisé QUE s'il passe la validation
   /// [isStreetPharePeer]. Les autres appareils sont silencieusement ignorés.
@@ -196,6 +220,7 @@ class PeerCounterService extends ValueNotifier<int> {
     String peerId, {
     String? serviceUuid,
     String? metadata,
+    String? transport,
   }) {
     if (peerId.isEmpty) return;
 
@@ -222,6 +247,9 @@ class PeerCounterService extends ValueNotifier<int> {
     final now = DateTime.now().toUtc();
     final previous = _lastSeen[peerId];
     _lastSeen[peerId] = now;
+    if (transport != null && transport.isNotEmpty) {
+      _peerTransport[peerId] = transport;
+    }
     if (previous == null) {
       // Nouveau pair StreetPhare valide.
       final kept = _excludeLocal(_prune(now));
@@ -242,6 +270,7 @@ class PeerCounterService extends ValueNotifier<int> {
     Iterable<String> peerIds, {
     String? serviceUuid,
     String? metadata,
+    String? transport,
   }) {
     final now = DateTime.now().toUtc();
     bool added = false;
@@ -256,6 +285,9 @@ class PeerCounterService extends ValueNotifier<int> {
       }
       final prev = _lastSeen[id];
       _lastSeen[id] = now;
+      if (transport != null && transport.isNotEmpty) {
+        _peerTransport[id] = transport;
+      }
       if (prev == null) added = true;
     }
     if (added) {
@@ -266,7 +298,28 @@ class PeerCounterService extends ValueNotifier<int> {
   /// Purge manuelle.
   void reset() {
     _lastSeen.clear();
+    _peerTransport.clear();
     _defer(() => value = 0);
+  }
+
+  /// Identifiants des pairs DIRECTEMENT connectés (Bluetooth / Wi-Fi) dont
+  /// l'observation est plus récente que [maxAge].
+  ///
+  /// Alimente le comptage « Pairs / Mesh » du dashboard d'administration
+  /// (voir `PeerMeshReporter`) : les pairs vus uniquement via le relay
+  /// Internet sont exclus. Liste triée, sans doublon.
+  List<String> directPeerIds({Duration maxAge = directPeerMaxAge}) {
+    final cutoff = DateTime.now().toUtc().subtract(maxAge);
+    final ids = <String>[];
+    _lastSeen.forEach((id, seenAt) {
+      if (_localPeerId != null && id == _localPeerId) return;
+      if (seenAt.isBefore(cutoff)) return;
+      final transport = _peerTransport[id];
+      if (transport == null || !directTransports.contains(transport)) return;
+      ids.add(id);
+    });
+    ids.sort();
+    return ids;
   }
 
   /// Libère les ressources du service.
@@ -288,7 +341,11 @@ class PeerCounterService extends ValueNotifier<int> {
   /// Nettoie la map et retourne les IDs restants.
   List<String> _prune(DateTime now) {
     final cutoff = now.subtract(windowSize);
-    _lastSeen.removeWhere((_, ts) => ts.isBefore(cutoff));
+    _lastSeen.removeWhere((id, ts) {
+      final expired = ts.isBefore(cutoff);
+      if (expired) _peerTransport.remove(id);
+      return expired;
+    });
     return _lastSeen.keys.toList();
   }
 
@@ -327,6 +384,7 @@ class PeerCounterService extends ValueNotifier<int> {
     _ticker = null;
     _started = false;
     _lastSeen.clear();
+    _peerTransport.clear();
     _defer(() => value = 0);
   }
 }

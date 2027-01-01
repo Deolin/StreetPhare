@@ -1194,6 +1194,9 @@ class BleMeshTransport with WidgetsBindingObserver implements MeshTransport {
         PeerCounterService.instance.recordPeer(
           p,
           serviceUuid: serviceUuid.toString(),
+          // Connexion DIRECTE (Bluetooth) → déclarée au serveur pour le
+          // comptage « Pairs / Mesh » du dashboard admin.
+          transport: 'ble',
         );
       }
       // p == _peerId → c'est notre propre frame (écho/boucle) : on ignore.

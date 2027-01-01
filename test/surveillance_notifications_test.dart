@@ -297,11 +297,51 @@ void main() {
       expect(notif.androidIcon, NotificationService.kIconDefault);
     });
 
-    test('icône ET icône de repli absentes → notification ignorée, sans crash',
+    test('icône ET icône générique absentes → repli sur l\'icône du manifeste',
         () async {
+      // Cas réel de l'APK release 0.7.1-alpha : le shrinker avait supprimé
+      // TOUTES les icônes sauf `ic_notif_surveillance` (référencée par le
+      // manifeste). La notification doit malgré tout être affichée — sans
+      // cette chaîne de replis, elle était silencieusement perdue.
       plugin.missingIcons
         ..add(NotificationService.kIconSurveillanceOff)
         ..add(NotificationService.kIconDefault);
+
+      await expectLater(
+          service.showAlertNotification(
+            title: 'Alerte StreetPhare',
+            body: 'Barrage signalé à proximité.',
+            id: 7,
+          ),
+          completes);
+
+      expect(plugin.active, hasLength(1));
+      expect(plugin.active.values.single.androidIcon,
+          NotificationService.kIconSurveillance);
+    });
+
+    test(
+        'dernier repli = icône référencée par le manifeste Android '
+        '(jamais élaguée par le shrinker)', () {
+      expect(NotificationService.kFallbackIcons, isNotEmpty);
+      expect(NotificationService.kFallbackIcons.last,
+          NotificationService.kIconSurveillance);
+
+      // Ce drawable est cité par le manifeste (meta-data du service
+      // avant-plan) : il ne peut donc pas être supprimé de l'APK release.
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest,
+          contains('@drawable/${NotificationService.kIconSurveillance}'),
+          reason: 'Le dernier repli doit rester référencé par le manifeste');
+    });
+
+    test(
+        'toutes les icônes candidates absentes → notification ignorée, '
+        'sans crash', () async {
+      plugin.missingIcons
+        ..add(NotificationService.kIconSurveillanceOff)
+        ..addAll(NotificationService.kFallbackIcons);
 
       await expectLater(service.showBackgroundStopWarning(), completes);
       expect(plugin.active, isEmpty);
