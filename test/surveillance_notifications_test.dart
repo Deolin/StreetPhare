@@ -8,10 +8,14 @@
 //     cours alors que le service de surveillance n'est pas actif ;
 //   * chaque notification Android utilise une petite icône parlante
 //     (drawables vectoriels `res/drawable/ic_notif_*.xml`), jamais une
-//     référence `@mipmap/...` qui produit un carré blanc dans la barre d'état.
+//     référence `@mipmap/...` qui produit un carré blanc dans la barre d'état ;
+//   * ces drawables survivent au shrinker de ressources d'AGP en release
+//     (`res/raw/keep.xml`) et une icône introuvable dans l'APK ne fait jamais
+//     planter l'application (`PlatformException(invalid_icon)`).
 
 import 'dart:io' show File;
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_streetphare/services/notification_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +48,11 @@ class _FakeNotificationsPlugin implements FlutterLocalNotificationsPlugin {
   /// Nombre d'appels à `initialize()` (doit rester à 1 au démarrage).
   int initializeCalls = 0;
 
+  /// Noms de drawables absents de l'APK (release avec shrinker de ressources) :
+  /// `show()` lève alors `PlatformException(invalid_icon)`, comme le plugin
+  /// Android réel (`FlutterLocalNotificationsPlugin.java`, `hasInvalidIcon`).
+  final Set<String> missingIcons = <String>{};
+
   @override
   Future<bool?> initialize({
     required InitializationSettings settings,
@@ -63,6 +72,15 @@ class _FakeNotificationsPlugin implements FlutterLocalNotificationsPlugin {
     NotificationDetails? notificationDetails,
     String? payload,
   }) async {
+    final icon = notificationDetails?.android?.icon;
+    if (icon != null && missingIcons.contains(icon)) {
+      throw PlatformException(
+        code: NotificationService.kInvalidIconErrorCode,
+        message: 'The resource $icon could not be found. Please make sure it '
+            'has been added as a drawable resource to your Android head '
+            'project.',
+      );
+    }
     final notification =
         _ShownNotification(id, title, body, notificationDetails);
     active[id] = notification;
@@ -235,6 +253,58 @@ void main() {
         // Petite icône de notification : blanche (canal alpha) sur transparent.
         expect(content, contains('#FFFFFFFF'));
       }
+    });
+
+    test('icônes conservées dans l\'APK release (res/raw/keep.xml)', () {
+      // En release, `isShrinkResources = true` (android/app/build.gradle.kts) :
+      // le shrinker d'AGP supprime les drawables référencés uniquement par leur
+      // nom (`getIdentifier` côté plugin) → `PlatformException(invalid_icon)` à
+      // chaque notification. `res/raw/keep.xml` les protège via `tools:keep`.
+      final keepFile = File('android/app/src/main/res/raw/keep.xml');
+      expect(keepFile.existsSync(), isTrue,
+          reason: 'res/raw/keep.xml manquant : les icônes de notification '
+              'seront supprimées de l\'APK release');
+      final content = keepFile.readAsStringSync();
+      expect(content, contains('tools:keep='));
+
+      final icons = <String>[
+        NotificationService.kIconDefault,
+        NotificationService.kIconSurveillance,
+        NotificationService.kIconSurveillanceOff,
+        NotificationService.kIconAlert,
+        NotificationService.kIconMessage,
+        NotificationService.kIconIsolation,
+      ];
+      for (final icon in icons) {
+        expect(content, contains('@drawable/$icon'),
+            reason: '$icon absent de tools:keep (res/raw/keep.xml)');
+      }
+    });
+
+    test('icône absente de l\'APK → repli sur l\'icône générique, sans crash',
+        () async {
+      // Reproduit le bug reporté : `ic_notif_surveillance_off` supprimé de
+      // l'APK release par le shrinker de ressources.
+      plugin.missingIcons.add(NotificationService.kIconSurveillanceOff);
+
+      // Ne doit pas lever : l'exception remontait en crash de l'application
+      // (BackgroundMonitorGuard → showBackgroundStopWarning).
+      await service.showPersistentNotification();
+      await service.showBackgroundStopWarning();
+
+      final notif = plugin.active.values.last;
+      expect(notif.title, NotificationService.kBackgroundStopTitle);
+      expect(notif.androidIcon, NotificationService.kIconDefault);
+    });
+
+    test('icône ET icône de repli absentes → notification ignorée, sans crash',
+        () async {
+      plugin.missingIcons
+        ..add(NotificationService.kIconSurveillanceOff)
+        ..add(NotificationService.kIconDefault);
+
+      await expectLater(service.showBackgroundStopWarning(), completes);
+      expect(plugin.active, isEmpty);
     });
   });
 }

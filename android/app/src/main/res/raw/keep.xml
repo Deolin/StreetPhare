@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ============================================================================
+     Ressources À CONSERVER malgré le shrinker de ressources d'AGP.
+
+     Contexte : `android/app/build.gradle.kts` active `isShrinkResources = true`
+     sur le buildType `release`. Le shrinker ne voit que les ressources
+     référencées par un identifiant compilé (R.drawable.*, manifeste, layouts…).
+
+     Or flutter_local_notifications résout la petite icône de notification par
+     son NOM, à l'exécution :
+         getIdentifier("ic_notif_surveillance_off", "drawable", packageName)
+     Ces drawables `ic_notif_*` ne sont donc référencés nulle part côté
+     ressources → ils étaient SUPPRIMÉS de l'APK release (constaté avec
+     `aapt2 dump resources` : seul `ic_notif_surveillance`, cité dans le
+     AndroidManifest.xml, survivait).
+
+     Conséquence : à chaque affichage de notification en release, le plugin
+     levait
+         PlatformException(invalid_icon, The resource ic_notif_surveillance_off
+         could not be found…)            ← crash remonté par le crash reporter
+     (bug reports #71b0e9bd… en 0.4.0-alpha et #2320d504… en 0.7.0-alpha).
+
+     Ce fichier `res/raw/keep.xml` est le mécanisme officiel d'AGP pour lister
+     les ressources à ne pas élaguer (`tools:keep`).
+
+     ⚠️ Toute nouvelle icône de notification (constantes `kIcon*` de
+     lib/services/notification_service.dart) DOIT être ajoutée ici.
+     Le test `test/surveillance_notifications_test.dart` (« icônes de
+     notification conservées dans l'APK release ») échoue si ce n'est pas fait.
+     ============================================================================ -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_notif_alert,@drawable/ic_notif_isolation,@drawable/ic_notif_message,@drawable/ic_notif_surveillance,@drawable/ic_notif_surveillance_off" />

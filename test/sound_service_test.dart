@@ -1,8 +1,8 @@
 // test/sound_service_test.dart
 //
 // Tests unitaires de SoundService : variante sonore selon le skin, réglage
-// « Sons de l'application », premier plan, anti-spam et son de démarrage
-// unique.
+// « Sons de l'application », premier plan, anti-spam, son de démarrage unique
+// et rejeu fiable d'un même son (SoundPool Android / mode lowLatency).
 
 import 'dart:io';
 
@@ -20,17 +20,26 @@ class _MockAudioPlayer extends Mock implements AudioPlayer {}
 void main() {
   setUpAll(() {
     registerFallbackValue(AssetSource('audio/sfx_fallback.wav'));
+    registerFallbackValue(ReleaseMode.stop);
   });
 
   late List<_MockAudioPlayer> players;
   late List<AssetSource> played;
   late DateTime now;
 
+  /// Journal ordonné des appels reçus par les lecteurs factices.
+  late List<String> calls;
+
   _MockAudioPlayer newPlayer() {
     final player = _MockAudioPlayer();
     when(() => player.play(any<Source>(), mode: any(named: 'mode')))
         .thenAnswer((invocation) async {
       played.add(invocation.positionalArguments.first as AssetSource);
+      calls.add('play');
+    });
+    when(() => player.stop()).thenAnswer((_) async => calls.add('stop'));
+    when(() => player.setReleaseMode(any())).thenAnswer((invocation) async {
+      calls.add('releaseMode:${invocation.positionalArguments.first}');
     });
     when(() => player.dispose()).thenAnswer((_) async {});
     players.add(player);
@@ -51,6 +60,7 @@ void main() {
   setUp(() {
     players = <_MockAudioPlayer>[];
     played = <AssetSource>[];
+    calls = <String>[];
     now = DateTime(2026, 1, 1, 12);
     SkinController.instance.value = AppSkin.defaultSkin;
   });
@@ -178,6 +188,8 @@ void main() {
           final player = _MockAudioPlayer();
           when(() => player.play(any<Source>(), mode: any(named: 'mode')))
               .thenThrow(Exception('plugin indisponible'));
+          when(() => player.stop()).thenAnswer((_) async {});
+          when(() => player.setReleaseMode(any())).thenAnswer((_) async {});
           return player;
         },
         enabledOverride: () => true,
@@ -186,6 +198,38 @@ void main() {
       );
 
       await expectLater(service.play(AppSound.alert), completes);
+    });
+
+    test(
+        'rejoue un son déjà joué : le lecteur est remis à zéro avant chaque '
+        'lecture (SoundPool Android)', () async {
+      // Android + PlayerMode.lowLatency (SoundPool) : le plugin n'émet aucun
+      // événement de fin de lecture, donc son drapeau natif `playing` reste à
+      // true et `WrappedPlayer.play()` ignore toutes les lectures suivantes.
+      // Sans stop() préalable, un son ne sortait qu'une seule fois.
+      final service = buildService();
+
+      await service.play(AppSound.alert);
+      now = now.add(const Duration(seconds: 5));
+      await service.play(AppSound.alert);
+      now = now.add(const Duration(seconds: 5));
+      await service.play(AppSound.alert);
+
+      expect(played.length, 3);
+
+      // Un seul lecteur, remis à zéro AVANT chaque lecture ; le mode de
+      // libération n'est réglé qu'une seule fois (il conserve l'échantillon
+      // SoundPool chargé → rejeu immédiat).
+      expect(players, hasLength(1));
+      expect(calls, <String>[
+        'releaseMode:ReleaseMode.stop',
+        'stop',
+        'play',
+        'stop',
+        'play',
+        'stop',
+        'play',
+      ]);
     });
   });
 

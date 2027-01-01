@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
@@ -147,6 +148,16 @@ class NotificationService {
   // (ex. `ic_notif_alert`), jamais une référence `@mipmap/...` — celle-ci
   // renvoie l'id 0 et Android affiche un carré blanc/vide dans la barre d'état.
   // Les drawables sont monochromes blanc sur transparent (Material Icons).
+  //
+  // ⚠️ Ces noms n'étant référencés par aucune ressource Android, le shrinker
+  // d'AGP (`isShrinkResources = true` en release) les SUPPRIME de l'APK :
+  // `android/app/src/main/res/raw/keep.xml` les conserve via `tools:keep`.
+  // Toute nouvelle icône doit y être ajoutée (test de non-régression dans
+  // `test/surveillance_notifications_test.dart`).
+
+  /// Code d'erreur renvoyé par flutter_local_notifications (Android) quand le
+  /// drawable de la petite icône est introuvable dans l'APK.
+  static const String kInvalidIconErrorCode = 'invalid_icon';
 
   /// Icône de repli quand une notification ne précise pas d'icône
   /// (triangle d'alerte).
@@ -277,23 +288,6 @@ class NotificationService {
           '$count message${count > 1 ? 's' : ''} reçu${count > 1 ? 's' : ''}',
     );
 
-    final androidDetails = AndroidNotificationDetails(
-      _kMessagesChannelId,
-      'Messages',
-      channelDescription: 'Messages P2P reçus via le réseau Hive StreetPhare.',
-      icon: kIconMessage,
-      importance: Importance.max,
-      priority: Priority.high,
-      color: const Color(0xFFFFB300),
-      autoCancel: false,
-      category: AndroidNotificationCategory.message,
-      styleInformation: inboxStyle,
-      groupKey: 'hive_messages',
-      setAsGroupSummary: true,
-      showWhen: true,
-      when: _hiveBuffer.last.receivedAt.millisecondsSinceEpoch,
-    );
-
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
@@ -301,17 +295,32 @@ class NotificationService {
       categoryIdentifier: 'hive_message',
     );
 
-    final details = NotificationDetails(
-      android: androidDetails,
-      iOS: iosDetails,
-    );
-
     try {
-      await _plugin.show(
+      await _show(
         id: _kHiveGroupNotifId,
         title: title,
         body: summaryLine,
-        notificationDetails: details,
+        icon: kIconMessage,
+        detailsFor: (icon) => NotificationDetails(
+          android: AndroidNotificationDetails(
+            _kMessagesChannelId,
+            'Messages',
+            channelDescription:
+                'Messages P2P reçus via le réseau Hive StreetPhare.',
+            icon: icon,
+            importance: Importance.max,
+            priority: Priority.high,
+            color: const Color(0xFFFFB300),
+            autoCancel: false,
+            category: AndroidNotificationCategory.message,
+            styleInformation: inboxStyle,
+            groupKey: 'hive_messages',
+            setAsGroupSummary: true,
+            showWhen: true,
+            when: _hiveBuffer.last.receivedAt.millisecondsSinceEpoch,
+          ),
+          iOS: iosDetails,
+        ),
         payload: 'hive_inbox_tap',
       );
       if (kDebugMode) {
@@ -327,20 +336,21 @@ class NotificationService {
           '[NotificationService] échec InboxStyle, fallback simple: $e',
         );
       }
-      await _plugin.show(
+      await _show(
         id: _kHiveGroupNotifId,
         title: title,
         body: lines.join('\n'),
-        notificationDetails: const NotificationDetails(
+        icon: kIconMessage,
+        detailsFor: (icon) => NotificationDetails(
           android: AndroidNotificationDetails(
             _kMessagesChannelId,
             'Messages',
             channelDescription:
                 'Messages P2P reçus via le réseau Hive StreetPhare.',
-            icon: kIconMessage,
+            icon: icon,
             importance: Importance.max,
             priority: Priority.high,
-            color: Color(0xFFFFB300),
+            color: const Color(0xFFFFB300),
             autoCancel: false,
             category: AndroidNotificationCategory.message,
           ),
@@ -471,6 +481,75 @@ class NotificationService {
   }
 
   // --------------------------------------------------------------------------
+  // Affichage tolérant aux icônes manquantes
+  // --------------------------------------------------------------------------
+
+  /// Affiche une notification en se protégeant d'une petite icône absente du
+  /// build Android.
+  ///
+  /// En release, le shrinker de ressources d'AGP peut supprimer les drawables
+  /// `ic_notif_*` (référencés uniquement par leur nom, donc invisibles pour
+  /// lui) : le plugin lève alors
+  /// `PlatformException(invalid_icon, The resource ic_notif_… could not be
+  /// found…)`. Cette exception remontait telle quelle dans les chemins
+  /// appelants (`BackgroundMonitorGuard`, bootstrap…) et faisait planter
+  /// l'application (cf. `res/raw/keep.xml`, correctif de fond).
+  ///
+  /// Comportement ici : on retente une fois avec l'icône générique
+  /// [kIconDefault], puis on renonce silencieusement. Une icône manquante ne
+  /// doit JAMAIS produire d'exception non gérée.
+  ///
+  /// [detailsFor] construit les détails de notification pour une icône donnée ;
+  /// [icon] est l'icône souhaitée (constante `kIcon*`).
+  Future<void> _show({
+    required int id,
+    required String? title,
+    required String? body,
+    required String icon,
+    required NotificationDetails Function(String icon) detailsFor,
+    String? payload,
+  }) async {
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: detailsFor(icon),
+        payload: payload,
+      );
+    } on PlatformException catch (e) {
+      if (e.code != kInvalidIconErrorCode) rethrow;
+
+      if (icon != kIconDefault) {
+        if (kDebugMode) {
+          debugPrint('[NotificationService] icône « $icon » introuvable dans '
+              'l\'APK, repli sur « $kIconDefault » (id=$id)');
+        }
+        try {
+          await _plugin.show(
+            id: id,
+            title: title,
+            body: body,
+            notificationDetails: detailsFor(kIconDefault),
+            payload: payload,
+          );
+          return;
+        } on PlatformException catch (fallbackError) {
+          if (fallbackError.code != kInvalidIconErrorCode) rethrow;
+        }
+      }
+
+      // Même l'icône de repli est absente : APK mal construit (voir
+      // `res/raw/keep.xml`). On ignore la notification plutôt que de planter.
+      if (kDebugMode) {
+        debugPrint('[NotificationService] aucune icône de notification '
+            'disponible (ic_notif_* absents de l\'APK) : notification '
+            'id=$id ignorée');
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Notification persistante "StreetPhare actif"
   // --------------------------------------------------------------------------
 
@@ -502,31 +581,6 @@ class NotificationService {
       // En cas de doute (plugin indisponible), on affiche normalement.
     }
 
-    const androidDetails = AndroidNotificationDetails(
-      _kPersistentChannelId,
-      'StreetPhare Actif',
-      channelDescription:
-          'Indique que StreetPhare est actif. Le texte précise si la '
-          'surveillance en arrière-plan est désactivée.',
-      // Œil barré : le service avant-plan « surveillance active » ne tourne
-      // pas (sinon cette notification serait retirée au profit de la sienne).
-      icon: kIconSurveillanceOff,
-      importance: Importance.low,
-      priority: Priority.low,
-      ongoing: true,
-      autoCancel: false,
-      showWhen: false,
-      color: Color(0xFFFFB300),
-      actions: <AndroidNotificationAction>[
-        AndroidNotificationAction(
-          'action_quit',
-          'Quitter',
-          cancelNotification: true,
-          showsUserInterface: false,
-        ),
-      ],
-    );
-
     const iosDetails = DarwinNotificationDetails(
       categoryIdentifier: 'streetphare_persistent',
       presentAlert: false,
@@ -534,16 +588,38 @@ class NotificationService {
       presentSound: false,
     );
 
-    const details = NotificationDetails(
-      android: androidDetails,
-      iOS: iosDetails,
-    );
-
-    await _plugin.show(
+    await _show(
       id: _kPersistentNotifId,
       title: kPersistentTitle,
       body: kPersistentBody,
-      notificationDetails: details,
+      // Œil barré : le service avant-plan « surveillance active » ne tourne
+      // pas (sinon cette notification serait retirée au profit de la sienne).
+      icon: kIconSurveillanceOff,
+      detailsFor: (icon) => NotificationDetails(
+        android: AndroidNotificationDetails(
+          _kPersistentChannelId,
+          'StreetPhare Actif',
+          channelDescription:
+              'Indique que StreetPhare est actif. Le texte précise si la '
+              'surveillance en arrière-plan est désactivée.',
+          icon: icon,
+          importance: Importance.low,
+          priority: Priority.low,
+          ongoing: true,
+          autoCancel: false,
+          showWhen: false,
+          color: const Color(0xFFFFB300),
+          actions: const <AndroidNotificationAction>[
+            AndroidNotificationAction(
+              'action_quit',
+              'Quitter',
+              cancelNotification: true,
+              showsUserInterface: false,
+            ),
+          ],
+        ),
+        iOS: iosDetails,
+      ),
       payload: 'bring_to_foreground',
     );
 
@@ -582,35 +658,34 @@ class NotificationService {
     await _plugin.cancel(id: _kPersistentNotifId);
     _persistentHiddenByStopWarning = true;
 
-    const androidDetails = AndroidNotificationDetails(
-      _kBackgroundStopChannelId,
-      'Surveillance interrompue',
-      channelDescription:
-          "Avertit que la surveillance s'arrête quand StreetPhare passe en "
-          'arrière-plan sans service de surveillance actif.',
-      // Œil barré : la surveillance en arrière-plan vient de s'arrêter.
-      icon: kIconSurveillanceOff,
-      importance: Importance.high,
-      priority: Priority.high,
-      color: Color(0xFFFFB300),
-      autoCancel: true,
-      category: AndroidNotificationCategory.status,
-    );
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: false,
       presentSound: true,
     );
-    const details = NotificationDetails(
-      android: androidDetails,
-      iOS: iosDetails,
-    );
 
-    await _plugin.show(
+    await _show(
       id: _kBackgroundStopNotifId,
       title: kBackgroundStopTitle,
       body: kBackgroundStopBody,
-      notificationDetails: details,
+      // Œil barré : la surveillance en arrière-plan vient de s'arrêter.
+      icon: kIconSurveillanceOff,
+      detailsFor: (icon) => NotificationDetails(
+        android: AndroidNotificationDetails(
+          _kBackgroundStopChannelId,
+          'Surveillance interrompue',
+          channelDescription:
+              "Avertit que la surveillance s'arrête quand StreetPhare passe en "
+              'arrière-plan sans service de surveillance actif.',
+          icon: icon,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: const Color(0xFFFFB300),
+          autoCancel: true,
+          category: AndroidNotificationCategory.status,
+        ),
+        iOS: iosDetails,
+      ),
       payload: 'background_stop_warning',
     );
 
@@ -644,36 +719,35 @@ class NotificationService {
     if (!_initialized) await init();
     if (!_isMobileSupported) return;
 
-    const androidDetails = AndroidNotificationDetails(
-      _kIsolationChannelId,
-      'Isolement réseau',
-      channelDescription:
-          "Vous avertit quand vous n'êtes plus connecté au réseau StreetPhare "
-          '(Hive ou serveur).',
-      // Nuage barré : plus aucun lien avec les autres appareils.
-      icon: kIconIsolation,
-      importance: Importance.high,
-      priority: Priority.high,
-      ongoing: true,
-      autoCancel: false,
-      showWhen: false,
-      color: Color(0xFFF85149),
-    );
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
     );
-    const details = NotificationDetails(
-      android: androidDetails,
-      iOS: iosDetails,
-    );
 
-    await _plugin.show(
+    await _show(
       id: _kIsolationNotifId,
       title: 'Attention, vous êtes isolé',
       body: "Vous n'êtes plus connecté aux autres.",
-      notificationDetails: details,
+      // Nuage barré : plus aucun lien avec les autres appareils.
+      icon: kIconIsolation,
+      detailsFor: (icon) => NotificationDetails(
+        android: AndroidNotificationDetails(
+          _kIsolationChannelId,
+          'Isolement réseau',
+          channelDescription:
+              "Vous avertit quand vous n'êtes plus connecté au réseau "
+              'StreetPhare (Hive ou serveur).',
+          icon: icon,
+          importance: Importance.high,
+          priority: Priority.high,
+          ongoing: true,
+          autoCancel: false,
+          showWhen: false,
+          color: const Color(0xFFF85149),
+        ),
+        iOS: iosDetails,
+      ),
       payload: 'isolation',
     );
 
@@ -746,34 +820,31 @@ class NotificationService {
     if (!_initialized) await init();
     if (!_isMobileSupported) return;
 
-    const androidDetails = AndroidNotificationDetails(
-      _kAlertChannelId,
-      'Alertes StreetPhare',
-      channelDescription: 'Alertes critiques de danger à proximité.',
-      // Triangle d'alerte : signalement de danger à proximité.
-      icon: kIconAlert,
-      importance: Importance.high,
-      priority: Priority.high,
-      color: Color(0xFFE53935),
-      autoCancel: true,
-    );
-
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
     );
 
-    const details = NotificationDetails(
-      android: androidDetails,
-      iOS: iosDetails,
-    );
-
-    await _plugin.show(
+    await _show(
       id: notifId,
       title: title,
       body: body,
-      notificationDetails: details,
+      // Triangle d'alerte : signalement de danger à proximité.
+      icon: kIconAlert,
+      detailsFor: (icon) => NotificationDetails(
+        android: AndroidNotificationDetails(
+          _kAlertChannelId,
+          'Alertes StreetPhare',
+          channelDescription: 'Alertes critiques de danger à proximité.',
+          icon: icon,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: const Color(0xFFE53935),
+          autoCancel: true,
+        ),
+        iOS: iosDetails,
+      ),
       payload: buildAlertPayload(latitude: latitude, longitude: longitude),
     );
     if (kDebugMode) debugPrint('[NotificationService] $logLabel: $title');
@@ -912,35 +983,11 @@ class NotificationService {
       messages: <Message>[androidMessage],
     );
 
-    // ── Détails Android avec le canal dédié ──────────────────────────
-    // Note: styleInformation est omis ici car il est déprécié dans v22.
-    // Le style est passé via le paramètre dédié ci-dessous.
-    final androidDetails = AndroidNotificationDetails(
-      _kMessagesChannelId,
-      'Messages',
-      channelDescription: 'Messages P2P reçus via le réseau Hive StreetPhare.',
-      // Bulle de dialogue : message Hive P2P.
-      icon: kIconMessage,
-      importance: Importance.max,
-      priority: Priority.high,
-      color: const Color(0xFFFFB300),
-      autoCancel: true,
-      category: AndroidNotificationCategory.message,
-      styleInformation: messagingStyle,
-      groupKey: 'hive_messages',
-      setAsGroupSummary: summary != null,
-    );
-
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
       categoryIdentifier: 'hive_message',
-    );
-
-    final details = NotificationDetails(
-      android: androidDetails,
-      iOS: iosDetails,
     );
 
     // ── Titre et corps ───────────────────────────────────────────────
@@ -953,11 +1000,33 @@ class NotificationService {
         : message.content;
 
     try {
-      await _plugin.show(
+      // ── Détails Android avec le canal dédié ──────────────────────────
+      // Note: styleInformation est omis ici car il est déprécié dans v22.
+      // Le style est passé via le paramètre dédié ci-dessous.
+      await _show(
         id: notifId,
         title: summary ?? title,
         body: summary != null ? title : body,
-        notificationDetails: details,
+        // Bulle de dialogue : message Hive P2P.
+        icon: kIconMessage,
+        detailsFor: (icon) => NotificationDetails(
+          android: AndroidNotificationDetails(
+            _kMessagesChannelId,
+            'Messages',
+            channelDescription:
+                'Messages P2P reçus via le réseau Hive StreetPhare.',
+            icon: icon,
+            importance: Importance.max,
+            priority: Priority.high,
+            color: const Color(0xFFFFB300),
+            autoCancel: true,
+            category: AndroidNotificationCategory.message,
+            styleInformation: messagingStyle,
+            groupKey: 'hive_messages',
+            setAsGroupSummary: summary != null,
+          ),
+          iOS: iosDetails,
+        ),
         payload: 'message_tap:${message.id}',
       );
       if (kDebugMode) {
@@ -973,20 +1042,21 @@ class NotificationService {
         debugPrint('[NotificationService] échec MessagingStyle, '
             'fallback simple: $e');
       }
-      await _plugin.show(
+      await _show(
         id: notifId,
         title: summary ?? title,
         body: body,
-        notificationDetails: const NotificationDetails(
+        icon: kIconMessage,
+        detailsFor: (icon) => NotificationDetails(
           android: AndroidNotificationDetails(
             _kMessagesChannelId,
             'Messages',
             channelDescription:
                 'Messages P2P reçus via le réseau Hive StreetPhare.',
-            icon: kIconMessage,
+            icon: icon,
             importance: Importance.max,
             priority: Priority.high,
-            color: Color(0xFFFFB300),
+            color: const Color(0xFFFFB300),
             autoCancel: true,
             category: AndroidNotificationCategory.message,
           ),

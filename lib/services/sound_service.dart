@@ -16,6 +16,9 @@
 //     système qui portent le son).
 //   * Anti-spam : délai minimal entre deux lectures d'un même son ; le son de
 //     démarrage n'est joué qu'une fois par lancement.
+//   * Rejeu fiable sur Android : en [PlayerMode.lowLatency] (SoundPool), le
+//     plugin n'émet aucun événement de fin de lecture ; le lecteur doit être
+//     remis à zéro avant chaque lecture (voir [_prepareReplay]).
 //   * Dégradation silencieuse : une erreur de lecture (plateforme non
 //     supportée, autoplay bloqué par le navigateur…) n'interrompt jamais
 //     l'appelant.
@@ -103,6 +106,10 @@ class SoundService {
   /// différents peuvent se superposer).
   final Map<AppSound, AudioPlayer> _players = {};
 
+  /// Sons dont le lecteur a déjà reçu son [ReleaseMode] (voir
+  /// [_prepareReplay]) : inutile de refaire l'appel à chaque lecture.
+  final Set<AppSound> _configuredPlayers = {};
+
   /// Date de la dernière lecture de chaque son (anti-spam).
   final Map<AppSound, DateTime> _lastPlayed = {};
 
@@ -147,6 +154,7 @@ class SoundService {
     final asset = assetFor(sound, SkinController.instance.value);
     try {
       final player = _players.putIfAbsent(sound, _playerFactory);
+      await _prepareReplay(player, sound);
       await player.play(AssetSource(asset), mode: PlayerMode.lowLatency);
     } catch (e) {
       // Jamais bloquant : un son absent ne doit pas casser le flux appelant.
@@ -168,6 +176,7 @@ class SoundService {
   Future<void> dispose() async {
     final players = _players.values.toList();
     _players.clear();
+    _configuredPlayers.clear();
     _lastPlayed.clear();
     _mapStartPlayed = false;
     for (final player in players) {
@@ -184,6 +193,32 @@ class SoundService {
   // --------------------------------------------------------------------------
   // Privé
   // --------------------------------------------------------------------------
+
+  /// Remet [player] dans un état « prêt à rejouer » avant CHAQUE lecture.
+  ///
+  /// ⚠️ Android + [PlayerMode.lowLatency] (SoundPool) : le backend n'émet
+  /// jamais d'événement de fin de lecture — documentation du plugin :
+  /// « In this mode the backend won't fire any duration, position or playback
+  /// completion events. This means you are responsible for stopping the
+  /// player. » (`PlayerMode.lowLatency`).
+  ///
+  /// Sans ce nettoyage, le drapeau natif `playing` reste à `true` après la
+  /// première lecture, et `WrappedPlayer.play()` — qui commence par
+  /// `if (!playing && !released) return` — ignore TOUTES les lectures
+  /// suivantes : un son ne sortait qu'UNE SEULE FOIS par lancement, et
+  /// basculer le réglage « Sons de l'application » n'y changeait rien (les
+  /// lecteurs restaient bloqués).
+  ///
+  /// [ReleaseMode.stop] : `stop()` libère le flux SoundPool mais conserve
+  /// l'échantillon chargé (`soundId` non libéré, contrairement au mode
+  /// `release` par défaut) → le rejeu est immédiat, sans rechargement ni
+  /// nouvelle copie de l'asset.
+  Future<void> _prepareReplay(AudioPlayer player, AppSound sound) async {
+    if (_configuredPlayers.add(sound)) {
+      await player.setReleaseMode(ReleaseMode.stop);
+    }
+    await player.stop();
+  }
 
   /// Sons activés ? (réglage « Sons de l'application », vrai par défaut).
   bool get _isEnabled =>
