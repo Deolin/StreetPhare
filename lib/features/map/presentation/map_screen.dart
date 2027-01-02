@@ -828,7 +828,21 @@ class _MapScreenState extends State<MapScreen>
       });
       // Suivi fluide : la rotation et le centrage sont interpolés par le
       // ticker (chemin angulaire le plus court + extrapolation GPS).
-      if (_followUser || _followHeading || _isTracking) _ensureSmoothTicker();
+      //
+      // ⚠️ Ne relance le lissage que si la position a VRAIMENT bougé : au
+      // repos, le jitter GPS de quelques mètres ne doit pas déclencher une
+      // animation à 60 fps à chaque fix (1 Hz) — sinon le CPU reste saturé
+      // même quand rien ne bouge.
+      final shown = _displayPosition;
+      final movedSinceShown = shown == null
+          ? double.infinity
+          : const Distance().distance(shown, fix);
+      final restartMeters =
+          speed < 0.5 ? _kSmoothRestartIdleMeters : _kSmoothRestartMovingMeters;
+      if ((_followUser || _followHeading || _isTracking) &&
+          (movedSinceShown > restartMeters || speed > 1.5 || _followHeading)) {
+        _ensureSmoothTicker();
+      }
     });
   }
 
@@ -902,6 +916,9 @@ class _MapScreenState extends State<MapScreen>
     } catch (_) {
       WidgetsBinding.instance.addPostFrameCallback((_) => doMove());
     }
+    // Le ticker de lissage s'arrête dès convergence : on le relance pour que
+    // la remise en suivi (recentrage / bouton « me suivre ») reste interpolée.
+    if (_mapReady) _ensureSmoothTicker();
   }
 
   /// Oriente la carte selon le cap (mode « heading-up »). La rotation est
@@ -954,7 +971,19 @@ class _MapScreenState extends State<MapScreen>
           if (mounted) setState(() {});
         });
       }
-      if (_followHeading) _ensureSmoothTicker();
+      // Relance le lissage (donc le ticker, arrêté dès convergence) si le cap
+      // de la carte ou la flèche s'écarte FRANCHEMENT de ce qui est affiché.
+      // L'hystérésis est indispensable : le magnétomètre émet ~15 Hz et son
+      // bruit ne doit pas relancer une frame à chaque échantillon.
+      if (shouldRestartHeadingSmoothing(
+        displayedDeg: _displayHeadingNotifier.value,
+        fusedDeg: _headingFusion.heading,
+        followHeading: _followHeading,
+        arrowVisible: _shouldShowArrow,
+        restartThresholdDeg: _kSmoothHeadingRestartDeg,
+      )) {
+        _ensureSmoothTicker();
+      }
     }, onError: (_) {
       // Capteur indisponible : on conserve le cap GPS (heading de déplacement).
     });
@@ -1012,6 +1041,46 @@ class _MapScreenState extends State<MapScreen>
     _smoothTicker?.stop();
   }
 
+  // ── Convergence du lissage (anti-boucle de rendu) ───────────────────────
+  //
+  // ⚠️ Sans ces seuils, le ticker de lissage tournait à 60 fps EN PERMANENCE :
+  // `_followUser` est vrai dès la première localisation, et `_onSmoothTick`
+  // appelait `_mapController.move()` + la notification du marqueur à CHAQUE
+  // frame, même carte immobile. Mesuré au repos sur le moto g06 (debug) :
+  // ~50 % CPU sur le thread UI + ~45 % sur le raster (1 cœur en continu),
+  // batterie vidée, et — le thread plateforme/UI étant fusionné — ANR
+  // « Input dispatching timed out » quand le thread est saturé
+  // (T65Plus 17:21, moto g06 17:22, RSS ~500 Mo + swap).
+  //
+  // Principe : le ticker s'arrête dès que la carte a rejoint sa cible, et
+  // n'est relancé que par un événement réel (fix GPS, cap qui change
+  // franchement) — avec hystérésis pour que le bruit du magnétomètre /
+  // gyroscope ne relance pas la boucle.
+
+  /// En deçà, considérer la position affichée / la caméra comme sur sa cible.
+  static const double _kSmoothPosEpsilonMeters = 0.05;
+
+  /// En deçà, considérer le zoom comme sur sa cible.
+  static const double _kSmoothZoomEpsilon = 0.002;
+
+  /// Zone morte du cap (degrés) : en dessous, la flèche / la carte en mode
+  /// « cap » ne sont PAS réanimées. Le magnétomètre bruite de ±0,5-1° en
+  /// permanence : sans cette zone morte, le lissage ne convergeait jamais et
+  /// le ticker tournait à 60 fps au repos (mesuré : ~95 % d'un cœur CPU).
+  static const double _kSmoothHeadingDeadbandDeg = 0.5;
+
+  /// Écart de cap (degrés) au-delà duquel un événement compas relance le
+  /// lissage. Doit rester NETTEMENT supérieur au bruit du magnétomètre pour
+  /// ne pas relancer une frame à chaque échantillon (≈15 Hz).
+  static const double _kSmoothHeadingRestartDeg = 1.5;
+
+  /// Déplacement minimal (m) du fix GPS pour relancer le lissage en mouvement.
+  static const double _kSmoothRestartMovingMeters = 0.5;
+
+  /// Déplacement minimal (m) pour relancer le lissage à l'arrêt : au repos, le
+  /// jitter GPS de quelques mètres ne doit pas déclencher d'animation.
+  static const double _kSmoothRestartIdleMeters = 4.0;
+
   /// Interpole, à chaque frame, la rotation et le centrage de la carte vers
   /// leurs cibles courantes (rotation fluide + suivi GPS fluide).
   ///
@@ -1027,17 +1096,29 @@ class _MapScreenState extends State<MapScreen>
             .toDouble();
     _lastSmoothTick = elapsed;
 
+    // Vrai tant qu'une animation est encore en cours : si rien ne bouge plus
+    // à la fin du tick, le ticker est arrêté (aucune frame tant qu'un
+    // événement réel — fix GPS, cap modifié — ne le relance). Voir les seuils
+    // `_kSmooth*` : sans cela, 60 fps en continu même carte immobile.
+    var stillAnimating = false;
+
     if (_followHeading) {
       final target = -_headingFusion.heading;
       try {
         final current = _mapController.camera.rotation;
         final delta = shortestAngleDelta(current, target);
-        // En véhicule, rotation un peu plus douce pour absorber le bruit du
-        // cap GPS (1 Hz) sans à-coups.
-        final rate = _vehicleMode ? 7.0 : 14.0;
-        final t = 1.0 - math.exp(-dt * rate);
-        final next = delta.abs() < 0.05 ? target : current + delta * t;
-        _mapController.rotate(next);
+        // Zone morte : sous ~0,5° (bruit du magnétomètre), la carte est
+        // considérée réglée → aucune frame.
+        if (delta.abs() > _kSmoothHeadingDeadbandDeg) {
+          stillAnimating = true;
+          // En véhicule, rotation un peu plus douce pour absorber le bruit du
+          // cap GPS (1 Hz) sans à-coups.
+          final rate = _vehicleMode ? 7.0 : 14.0;
+          final t = 1.0 - math.exp(-dt * rate);
+          final next = current + delta * t;
+          // Pas de `rotate()` inutile : chaque appel redessine la carte.
+          if ((next - current).abs() > 0.0005) _mapController.rotate(next);
+        }
       } catch (e) {
         debugIgnored('map_screen', e);
       }
@@ -1084,8 +1165,27 @@ class _MapScreenState extends State<MapScreen>
         display.latitude + (target.latitude - display.latitude) * tPos,
         display.longitude + (target.longitude - display.longitude) * tPos,
       );
+      // Le marqueur n'est reconstruit que s'il bouge vraiment (> 1 cm) :
+      // inutile de notifier à chaque frame quand la position est stabilisée.
+      final moved = const Distance().distance(display, nextDisplay);
       _displayPosition = nextDisplay;
-      _displayPositionNotifier.value = nextDisplay;
+      if (moved > 0.01) {
+        _displayPositionNotifier.value = nextDisplay;
+      }
+      if (const Distance().distance(nextDisplay, target) >
+          _kSmoothPosEpsilonMeters) {
+        stillAnimating = true;
+      }
+      // La flèche de cap est lissée elle aussi : tant qu'elle s'écarte du cap
+      // fusionné de plus que la zone morte (bruit du magnétomètre), il reste
+      // une animation en cours.
+      if (_shouldShowArrow &&
+          shortestAngleDelta(
+                      _displayHeadingNotifier.value, _headingFusion.heading)
+                  .abs() >
+              _kSmoothHeadingDeadbandDeg) {
+        stillAnimating = true;
+      }
 
       if (_followUser) {
         try {
@@ -1102,11 +1202,26 @@ class _MapScreenState extends State<MapScreen>
             final tz = 1.0 - math.exp(-dt * 3.0);
             zoom = zoom + (targetZoom - zoom) * tz;
           }
-          _mapController.move(LatLng(lat, lng), zoom);
+          final centerErr = const Distance().distance(c, nextDisplay);
+          final zoomErr =
+              targetZoom == null ? 0.0 : (targetZoom - camera.zoom).abs();
+          if (centerErr > _kSmoothPosEpsilonMeters ||
+              zoomErr > _kSmoothZoomEpsilon) {
+            stillAnimating = true;
+            _mapController.move(LatLng(lat, lng), zoom);
+          }
         } catch (e) {
           debugIgnored('map_screen', e);
         }
       }
+    }
+
+    // Convergé : la carte, le marqueur et la flèche ont rejoint leurs cibles.
+    // On arrête le ticker — plus AUCUNE frame tant qu'un fix GPS / un
+    // changement de cap ne relance pas le lissage (`_ensureSmoothTicker`).
+    if (!stillAnimating) {
+      _lastSmoothTick = null;
+      _smoothTicker?.stop();
     }
   }
 
@@ -1120,12 +1235,15 @@ class _MapScreenState extends State<MapScreen>
     }
     final current = _displayHeadingNotifier.value;
     final delta = shortestAngleDelta(current, headingDeg);
+    // Zone morte : sous ~0,5°, c'est du bruit de magnétomètre — on ne touche
+    // pas à la flèche (et donc aucune frame n'est nécessaire).
+    if (delta.abs() <= _kSmoothHeadingDeadbandDeg) return;
     // En véhicule : rotation un peu plus douce pour absorber le bruit du cap
     // GPS (correction à chaque fix) sans à-coups.
     final rate = _vehicleMode ? 10.0 : 14.0;
     final t = 1.0 - math.exp(-dt * rate);
     final next = normalizeDeg360(current + delta * t);
-    if ((next - current).abs() > 0.01) {
+    if (shortestAngleDelta(current, next).abs() > 0.01) {
       _displayHeadingNotifier.value = next;
     }
   }
@@ -4031,8 +4149,16 @@ class _MapScreenState extends State<MapScreen>
                 ),
               ),
               const SizedBox(width: 8),
-              const MapPeerCounterBadge(),
-              const Spacer(),
+              // Seul élément extensible de la barre : le badge des pairs
+              // (compteur + libellé localisé) se tronque proprement (ellipsis)
+              // au lieu de faire déborder la barre sur un écran étroit ou avec
+              // un texte agrandi. Le bouton Réglages reste collé à droite.
+              const Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: MapPeerCounterBadge(),
+                ),
+              ),
               MapCircleIconButton(
                 icon: Icons.settings_outlined,
                 onTap: _openSettings,

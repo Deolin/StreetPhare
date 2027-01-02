@@ -255,11 +255,21 @@ class BugReportService {
   /// Version blindée : n'utilise AUCUN await externe, tout est try-catch.
   /// Peut être appelée depuis un `FlutterError.onError` ou
   /// `PlatformDispatcher.instance.onError`.
+  ///
+  /// Anti-tempête : un même crash (même signature) n'est enregistré qu'une
+  /// fois par [kCrashDedupeWindow]. Sans cela, une boucle d'exceptions
+  /// remplissait la file locale et saturait le thread UI + le réseau :
+  ///  · 94 × `PlatformException(invalid_icon …)` sur l'APK release du T65Plus
+  ///    (icônes supprimées par le shrinker de ressources) ;
+  ///  · 30 × le même avertissement `ListTile …` rejoué à chaque rebuild.
   void submitCrash({
     required String error,
     String? stackTrace,
   }) {
     try {
+      // Doublon récent → on ignore (avant toute écriture Hive / envoi).
+      if (isDuplicateCrash(crashSignature(error, stackTrace))) return;
+
       final report = BugReport(
         title: 'Crash automatique',
         description:
@@ -274,6 +284,58 @@ class BugReportService {
       // Silence absolu — on ne peut rien faire de plus.
     }
   }
+
+  // ── Anti-tempête des rapports de crash ───────────────────────────────────
+
+  /// Fenêtre pendant laquelle un même crash n'est rapporté qu'une seule fois.
+  static const Duration kCrashDedupeWindow = Duration(minutes: 5);
+
+  /// Dernière occurrence de chaque signature de crash (mémoire seule).
+  final Map<String, DateTime> _lastCrashBySignature = <String, DateTime>{};
+
+  /// Signature stable d'un crash : première ligne du message + 1re trame de
+  /// pile (les numéros de ligne/arguments sont conservés tels quels, ce qui
+  /// distingue deux bugs différents tout en regroupant les répétitions).
+  static String crashSignature(String error, String? stackTrace) {
+    final firstLine = error.trim().split('\n').first.trim();
+    var frame = '';
+    if (stackTrace != null) {
+      for (final raw in stackTrace.split('\n')) {
+        final line = raw.trim();
+        if (line.startsWith('#')) {
+          frame = line;
+          break;
+        }
+      }
+    }
+    final head = firstLine.length > 160 ? firstLine.substring(0, 160) : firstLine;
+    return '$head|$frame';
+  }
+
+  /// Enregistre [signature] et retourne `true` s'il s'agit d'un DOUBLON
+  /// récent (même signature vue il y a moins de [kCrashDedupeWindow]).
+  ///
+  /// [now] permet de tester le glissement de la fenêtre.
+  @visibleForTesting
+  bool isDuplicateCrash(String signature, {DateTime? now}) {
+    final t = (now ?? DateTime.now()).toUtc();
+    final last = _lastCrashBySignature[signature];
+    if (last != null && t.difference(last) < kCrashDedupeWindow) {
+      return true;
+    }
+    _lastCrashBySignature[signature] = t;
+    // Bornage mémoire : on oublie les signatures sorties de la fenêtre.
+    if (_lastCrashBySignature.length > 64) {
+      _lastCrashBySignature.removeWhere(
+        (_, ts) => t.difference(ts) >= kCrashDedupeWindow,
+      );
+    }
+    return false;
+  }
+
+  /// Remet l'anti-tempête à zéro (tests uniquement).
+  @visibleForTesting
+  void resetCrashDedupeForTest() => _lastCrashBySignature.clear();
 
   // ══════════════════════════════════════════════════════════════════════
   // FLUSH — Envoi de la file d'attente avec backoff

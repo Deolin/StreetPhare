@@ -126,6 +126,20 @@ void main() {
       expect(played.last.path, 'audio/sfx_danger_harmonic.wav');
     });
 
+    test(
+        'désactive l\'updater de position : pas de FramePositionUpdater qui '
+        'redemande une image à chaque frame (SoundPool)', () async {
+      // `audioplayers` 6.x arme par défaut un `FramePositionUpdater` qui
+      // rappelle `SchedulerBinding.scheduleFrameCallback` à chaque image et
+      // n'est arrêté que par `onPlayerComplete` — jamais émis en
+      // PlayerMode.lowLatency → 60 images/s en continu, même app au repos.
+      final service = buildService();
+
+      await service.play(AppSound.alert);
+
+      verify(() => players.single.positionUpdater = null).called(1);
+    });
+
     test('un lecteur par son : deux sons différents se superposent', () async {
       final service = buildService();
 

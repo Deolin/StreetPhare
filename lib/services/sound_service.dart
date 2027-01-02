@@ -153,7 +153,7 @@ class SoundService {
     _lastPlayed[sound] = _clock();
     final asset = assetFor(sound, SkinController.instance.value);
     try {
-      final player = _players.putIfAbsent(sound, _playerFactory);
+      final player = _players.putIfAbsent(sound, _createPlayer);
       await _prepareReplay(player, sound);
       await player.play(AssetSource(asset), mode: PlayerMode.lowLatency);
     } catch (e) {
@@ -193,6 +193,27 @@ class SoundService {
   // --------------------------------------------------------------------------
   // Privé
   // --------------------------------------------------------------------------
+
+  /// Crée un lecteur configuré pour StreetPhare.
+  ///
+  /// ⚠️ `audioplayers` 6.x installe par défaut un `FramePositionUpdater`
+  /// (constructeur de `AudioPlayer`) qui **se réenregistre sur
+  /// `SchedulerBinding.scheduleFrameCallback` à chaque image** tant qu'il
+  /// tourne. Il est démarré par `play()`/`resume()` et n'est arrêté que par
+  /// l'événement `onPlayerComplete`… or en [PlayerMode.lowLatency] (SoundPool)
+  /// le backend n'émet JAMAIS cet événement (cf. [_prepareReplay]) :
+  /// l'updater tournait donc indéfiniment, demandant une image 60 fois par
+  /// seconde en permanence — application au repos comprise (≈1 cœur de CPU en
+  /// continu, raster inclus, et ANR sur les mobiles d'entrée de gamme).
+  ///
+  /// StreetPhare ne consomme jamais `onPositionChanged` : l'updater de
+  /// position est donc désactivé (`positionUpdater = null`), ce qui libère
+  /// aussi le `MethodChannel` `getCurrentPosition` appelé à chaque image.
+  AudioPlayer _createPlayer() {
+    final player = _playerFactory();
+    player.positionUpdater = null;
+    return player;
+  }
 
   /// Remet [player] dans un état « prêt à rejouer » avant CHAQUE lecture.
   ///

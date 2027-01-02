@@ -17,6 +17,12 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
+// Import préfixé (`ph.`) : `openAppSettings()` est AUSSI le nom de la méthode
+// d'instance ci-dessous. Sans préfixe, `PermissionGuardService.openAppSettings()`
+// s'appelait elle-même → récursion infinie → « Stack Overflow » (crash
+// automatique remonté par le T65Plus : 5 rapports, `openAppSettings` répété
+// dans toute la pile).
+import 'package:permission_handler/permission_handler.dart' as ph;
 
 /// Résultat de la vérification groupée des permissions.
 class PermissionGuardResult {
@@ -201,7 +207,10 @@ class PermissionGuardService {
   ///
   /// À utiliser lorsque des permissions sont [permanentlyDenied],
   /// car seul l'utilisateur peut les réactiver manuellement.
+  ///
+  /// ⚠️ Appel QUALIFIÉ (`ph.openAppSettings()`) : sans préfixe, la méthode
+  /// s'appelait elle-même (récursion infinie → Stack Overflow).
   Future<void> openAppSettings() async {
-    await openAppSettings();
+    await ph.openAppSettings();
   }
 }

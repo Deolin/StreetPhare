@@ -8,6 +8,7 @@
 // « dial » déterministe sans device Android.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_streetphare/network/transports/wifi_p2p_channel.dart';
@@ -104,6 +105,15 @@ Future<void> _waitFor(
   fail('Condition non atteinte après $timeout');
 }
 
+/// Port TCP local libre (aucun serveur à l'écoute) : simule un group owner
+/// injoignable — `Socket.connect` échoue immédiatement (connection refused).
+Future<int> _freePort() async {
+  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = socket.port;
+  await socket.close();
+  return port;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -115,11 +125,15 @@ void main() {
     required _FakeWifiP2pChannel channel,
     required String peerId,
     int port = kStreetPhareWifiP2pPort,
+    Duration clientRetryDelay = const Duration(seconds: 3),
+    Duration connectTimeout = const Duration(seconds: 6),
   }) {
     final transport = WifiP2pMeshTransport(
       channel: channel,
       peerId: peerId,
       port: port,
+      clientRetryDelay: clientRetryDelay,
+      connectTimeout: connectTimeout,
     );
     created.add(transport);
     channels.add(channel);
@@ -320,6 +334,43 @@ void main() {
       await _waitFor(() => owner.boundPort == null);
       expect(owner.role, WifiP2pRole.none);
       expect(owner.hasActivePeers, isFalse);
+    });
+
+    test(
+        'group owner injoignable : le groupe est abandonné au lieu de '
+        'retenter un socket indéfiniment', () async {
+      // Un groupe Wi-Fi Direct survit à la disparition du group owner :
+      // Android le garde « formé » et le client retentait un socket toutes les
+      // 3 s sans fin (thread principal réveillé en continu, Wi-Fi occupé).
+      final closedPort = await _freePort();
+      final channel = _FakeWifiP2pChannel();
+      final client = newTransport(
+        channel: channel,
+        peerId: 'sp-client',
+        port: closedPort,
+        clientRetryDelay: const Duration(milliseconds: 20),
+        connectTimeout: const Duration(milliseconds: 300),
+      );
+      await client.start();
+
+      channel.emitState(groupFormed: true, groupOwnerAddress: '127.0.0.1');
+
+      await _waitFor(
+        () => channel.calls.contains('disconnect'),
+        timeout: const Duration(seconds: 15),
+      );
+      expect(client.role, WifiP2pRole.none);
+      expect(client.hasActivePeers, isFalse);
+
+      // Android rediffuse l'état (le groupe y reste « formé ») : pendant le
+      // cooldown, on refuse d'y retourner au lieu de relancer une salve.
+      channel.emitState(groupFormed: true, groupOwnerAddress: '127.0.0.1');
+      await _pump(120);
+      expect(client.role, WifiP2pRole.none);
+      expect(
+        channel.calls.where((String c) => c == 'disconnect').length,
+        greaterThanOrEqualTo(2),
+      );
     });
 
     test('stop() ferme le serveur et libère le rôle', () async {

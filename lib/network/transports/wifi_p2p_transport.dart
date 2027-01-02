@@ -73,6 +73,7 @@ class WifiP2pMeshTransport implements MeshTransport {
     this.failureCooldown = const Duration(seconds: 60),
     this.negotiationTimeout = const Duration(seconds: 20),
     this.connectTimeout = const Duration(seconds: 6),
+    this.clientRetryDelay = const Duration(seconds: 3),
   })  : _peerId = peerId ?? 'wifi-direct',
         _channelOverride = channel;
 
@@ -99,6 +100,9 @@ class WifiP2pMeshTransport implements MeshTransport {
   /// Timeout de connexion TCP au group owner.
   final Duration connectTimeout;
 
+  /// Délai entre deux tentatives de connexion TCP au group owner.
+  final Duration clientRetryDelay;
+
   final String _peerId;
   final WifiP2pChannel? _channelOverride;
 
@@ -121,6 +125,22 @@ class WifiP2pMeshTransport implements MeshTransport {
 
   final Map<String, DateTime> _lastDialled = <String, DateTime>{};
   final Map<String, DateTime> _failedDialled = <String, DateTime>{};
+
+  /// Échecs consécutifs de connexion TCP vers le group owner courant.
+  int _clientConnectFailures = 0;
+
+  /// Signature de la dernière liste de pairs journalisée (anti-spam logs).
+  String _lastPeersSignature = '';
+
+  /// Groupes déclarés morts (group owner injoignable) → date de l'abandon.
+  final Map<String, DateTime> _abandonedGroups = <String, DateTime>{};
+
+  /// Nombre d'échecs TCP consécutifs au-delà duquel le groupe est considéré
+  /// comme mort et quitté (voir [_abandonGroup]).
+  static const int _kMaxClientConnectFailures = 3;
+
+  /// Durée pendant laquelle on refuse de retourner dans un groupe abandonné.
+  static const Duration _kAbandonedGroupCooldown = Duration(seconds: 30);
 
   /// Sert au tirage aléatoire des candidats (l'adresse MAC locale est masquée
   /// par Android depuis l'API 29 : impossible de départager les deux côtés
@@ -297,6 +317,23 @@ class WifiP2pMeshTransport implements MeshTransport {
       return;
     }
 
+    // ── Groupe déjà déclaré mort (group owner injoignable) ───────────────
+    // Android garde le groupe « formé » tant que personne ne demande la
+    // déconnexion : sans ce refus explicite, chaque événement d'état nous
+    // replaçait en client et relançait une salve de connexions TCP vers un
+    // hôte disparu (socket toutes les 3 s, indéfiniment).
+    final abandonedAt =
+        ownerAddress == null ? null : _abandonedGroups[ownerAddress];
+    if (abandonedAt != null &&
+        DateTime.now().difference(abandonedAt) < _kAbandonedGroupCooldown) {
+      _role = WifiP2pRole.none;
+      _groupOwnerAddress = null;
+      _log('groupe $ownerAddress abandonné — sortie du groupe');
+      unawaited(_disconnectGroup());
+      return;
+    }
+    if (ownerAddress != null) _abandonedGroups.remove(ownerAddress);
+
     _role = WifiP2pRole.client;
     if (ownerAddress != null && ownerAddress.isNotEmpty) {
       unawaited(_ensureClientConnection(ownerAddress));
@@ -386,6 +423,7 @@ class WifiP2pMeshTransport implements MeshTransport {
         _log('tcpNoDelay: $e');
       }
       _clientSocket = socket;
+      _clientConnectFailures = 0;
       _clientRetryTimer?.cancel();
       _clientRetryTimer = null;
       _log('connecté au group owner $host:$port');
@@ -396,15 +434,49 @@ class WifiP2pMeshTransport implements MeshTransport {
       );
     } catch (e) {
       _log('connexion à $host:$port impossible : $e');
-      _scheduleClientRetry(host);
+      _clientConnectFailures++;
+      if (_clientConnectFailures >= _kMaxClientConnectFailures) {
+        await _abandonGroup(host);
+      } else {
+        _scheduleClientRetry(host);
+      }
     } finally {
       _connecting = false;
     }
   }
 
+  /// Group owner injoignable : on quitte le groupe Wi-Fi Direct.
+  ///
+  /// Sans cela, le client retentait un socket vers [host] toutes les 3 s
+  /// indéfiniment (Wi-Fi occupé, thread principal réveillé en continu) alors
+  /// qu'Android conserve le groupe « formé » tant que la déconnexion n'est pas
+  /// demandée — plus aucun groupe sain ne pouvait être formé.
+  Future<void> _abandonGroup(String host) async {
+    _log('group owner $host injoignable ($_clientConnectFailures essais) — '
+        'groupe Wi-Fi Direct abandonné');
+    _clientConnectFailures = 0;
+    _abandonedGroups[host] = DateTime.now();
+    _clientRetryTimer?.cancel();
+    _clientRetryTimer = null;
+    _role = WifiP2pRole.none;
+    _groupOwnerAddress = null;
+    await _closeDataPlane();
+    await _disconnectGroup();
+  }
+
+  /// Demande au natif de quitter le groupe courant (jamais bloquant).
+  Future<void> _disconnectGroup() async {
+    if (_disposed) return;
+    try {
+      await _channel.disconnect();
+    } catch (e) {
+      _log('disconnect: $e');
+    }
+  }
+
   void _scheduleClientRetry(String host) {
     if (_clientRetryTimer != null || _disposed) return;
-    _clientRetryTimer = Timer(const Duration(seconds: 3), () {
+    _clientRetryTimer = Timer(clientRetryDelay, () {
       _clientRetryTimer = null;
       if (_role == WifiP2pRole.client) {
         unawaited(_ensureClientConnection(host));
@@ -445,10 +517,22 @@ class WifiP2pMeshTransport implements MeshTransport {
           .toList();
     }
 
-    _log('pairs: ${peers.length}, candidats ($source): ${candidates.length} → '
-        '${peers.map((Map<String, dynamic> p) => '${p['name']}@${p['address']}'
-            '(st=${p['status']},type=${p['deviceType']},'
-            'sp=${p['streetphare']})').join(', ')}');
+    // Journalisé uniquement quand la liste change : la boucle de découverte
+    // native rappelle `requestPeers` en continu (~2 s) et le même contenu
+    // était réécrit des dizaines de fois par minute (I/O logcat sur le thread
+    // principal).
+    final signature = peers
+        .map((Map<String, dynamic> p) =>
+            '${p['address']}|${p['status']}|${p['streetphare']}|'
+            '${p['deviceType']}')
+        .join(',');
+    if (signature != _lastPeersSignature) {
+      _lastPeersSignature = signature;
+      _log('pairs: ${peers.length}, candidats ($source): ${candidates.length} → '
+          '${peers.map((Map<String, dynamic> p) => '${p['name']}@${p['address']}'
+              '(st=${p['status']},type=${p['deviceType']},'
+              'sp=${p['streetphare']})').join(', ')}');
+    }
 
     // Pair dont la dernière négociation a échoué côté Android : on l'ignore.
     final usable = candidates

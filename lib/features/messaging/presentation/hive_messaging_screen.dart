@@ -843,201 +843,83 @@ class _MessageContextMenu extends StatelessWidget {
           borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Poignée
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: onSurface.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(2),
+        // Material transparent : les ListTile peignent leur fond et leurs
+        // « ink splashes » sur le Material ancêtre le plus proche. Sans lui,
+        // ce Container coloré les masquait → avertissement Flutter
+        // « ListTile background color or ink splashes may be invisible »
+        // (30 rapports de crash automatiques remontés).
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Poignée
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: onSurface.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-            // En-tête : alias de l'émetteur
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor:
-                        StreetPhareTheme.primary.withValues(alpha: 0.2),
-                    radius: 18,
-                    child: Text(
-                      message.senderAlias.substring(0, 2).toUpperCase(),
-                      style: TextStyle(
-                        color: StreetPhareTheme.primary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
+              // En-tête : alias de l'émetteur
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor:
+                          StreetPhareTheme.primary.withValues(alpha: 0.2),
+                      radius: 18,
+                      child: Text(
+                        message.senderAlias.substring(0, 2).toUpperCase(),
+                        style: TextStyle(
+                          color: StreetPhareTheme.primary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isOwn ? 'Moi' : 'Utilisateur ${message.senderAlias}',
-                        style: TextStyle(
-                          color: onSurface,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 15,
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isOwn ? 'Moi' : 'Utilisateur ${message.senderAlias}',
+                          style: TextStyle(
+                            color: onSurface,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'UUID éphémère · ${message.senderEphemeralId}',
-                        style: TextStyle(
-                          color: onSurface.withValues(alpha: 0.5),
-                          fontSize: 10,
+                        Text(
+                          'UUID éphémère · ${message.senderEphemeralId}',
+                          style: TextStyle(
+                            color: onSurface.withValues(alpha: 0.5),
+                            fontSize: 10,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 24),
-
-            // Action 0 : Copier le message
-            ListTile(
-              leading: Icon(Icons.copy, color: StreetPhareTheme.primary),
-              title: Text(
-                'Copier le message',
-                style: TextStyle(
-                  color: StreetPhareTheme.primary,
-                  fontWeight: FontWeight.w500,
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              subtitle: Text(
-                'Copie le contenu du message dans le presse-papiers',
-                style: TextStyle(
-                  color: onSurface.withValues(alpha: 0.6),
-                  fontSize: 12,
-                ),
-              ),
-              onTap: () {
-                Navigator.of(context).pop();
-                onCopy();
-              },
-            ),
+              const Divider(height: 24),
 
-            if (!isOwn) ...[
-              // Action 1 : Bloquer
+              // Action 0 : Copier le message
               ListTile(
-                leading: Icon(
-                  isBlocked ? Icons.block_flipped : Icons.block,
-                  color: StreetPhareTheme.danger,
-                ),
+                leading: Icon(Icons.copy, color: StreetPhareTheme.primary),
                 title: Text(
-                  isBlocked
-                      ? 'Débloquer cet utilisateur'
-                      : 'Bloquer cet utilisateur',
-                  style: TextStyle(
-                    color: StreetPhareTheme.danger,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                subtitle: Text(
-                  isBlocked
-                      ? 'Rend ses messages à nouveau visibles'
-                      : 'Rend tous ses messages passés et futurs invisibles '
-                          'sur cet appareil (UUID éphémère local)',
-                  style: TextStyle(
-                    color: onSurface.withValues(alpha: 0.6),
-                    fontSize: 12,
-                  ),
-                ),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  if (isBlocked) {
-                    HiveBlockService.instance
-                        .unblockUser(message.senderEphemeralId);
-                  } else {
-                    onBlock();
-                  }
-                },
-              ),
-
-              // Action 2 : Créer une discussion temporaire
-              ListTile(
-                leading:
-                    const Icon(Icons.add_comment, color: Color(0xFF9C27B0)),
-                title: const Text(
-                  'Créer une discussion temporaire',
-                  style: TextStyle(
-                    color: Color(0xFF9C27B0),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                subtitle: Text(
-                  'Initialise un fil parallèle de '
-                  '${HiveBlockService.instance.threadDurationMinutes} min '
-                  '(configurable dans les options)',
-                  style: TextStyle(
-                    color: onSurface.withValues(alpha: 0.6),
-                    fontSize: 12,
-                  ),
-                ),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onCreateThread();
-                },
-              ),
-
-              // Action 3 : Ajouter / indicateur de fil actif
-              ListTile(
-                leading: Icon(
-                  isInThread ? Icons.group : Icons.group_add,
-                  color: isInThread
-                      ? const Color(0xFF388E3C)
-                      : const Color(0xFF1976D2),
-                ),
-                title: Text(
-                  isInThread
-                      ? 'Messages copiés dans ce fil (déjà ajouté)'
-                      : hasActiveThread
-                          ? 'Ajouter à la discussion active'
-                          : 'Créer un fil et y ajouter',
-                  style: TextStyle(
-                    color: isInThread
-                        ? const Color(0xFF388E3C)
-                        : const Color(0xFF1976D2),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                subtitle: Text(
-                  isInThread
-                      ? 'La bulle de cet utilisateur est colorée '
-                          'pour indiquer que ses messages sont dans le fil actif'
-                      : 'Ajoute l\'utilisateur au fil temporaire en cours',
-                  style: TextStyle(
-                    color: onSurface.withValues(alpha: 0.6),
-                    fontSize: 12,
-                  ),
-                ),
-                onTap: isInThread
-                    ? null
-                    : () {
-                        Navigator.of(context).pop();
-                        onAddToThread();
-                      },
-              ),
-
-              // Action 4 : Ajouter au groupe de confiance
-              ListTile(
-                leading: Icon(Icons.group, color: StreetPhareTheme.primary),
-                title: Text(
-                  'Ajouter au groupe de confiance',
+                  'Copier le message',
                   style: TextStyle(
                     color: StreetPhareTheme.primary,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
                 subtitle: Text(
-                  'Envoie une demande de suivi (l\'utilisateur devra accepter)',
+                  'Copie le contenu du message dans le presse-papiers',
                   style: TextStyle(
                     color: onSurface.withValues(alpha: 0.6),
                     fontSize: 12,
@@ -1045,13 +927,139 @@ class _MessageContextMenu extends StatelessWidget {
                 ),
                 onTap: () {
                   Navigator.of(context).pop();
-                  onAddToTrustGroup();
+                  onCopy();
                 },
               ),
-            ],
 
-            const SizedBox(height: 8),
-          ],
+              if (!isOwn) ...[
+                // Action 1 : Bloquer
+                ListTile(
+                  leading: Icon(
+                    isBlocked ? Icons.block_flipped : Icons.block,
+                    color: StreetPhareTheme.danger,
+                  ),
+                  title: Text(
+                    isBlocked
+                        ? 'Débloquer cet utilisateur'
+                        : 'Bloquer cet utilisateur',
+                    style: TextStyle(
+                      color: StreetPhareTheme.danger,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  subtitle: Text(
+                    isBlocked
+                        ? 'Rend ses messages à nouveau visibles'
+                        : 'Rend tous ses messages passés et futurs invisibles '
+                            'sur cet appareil (UUID éphémère local)',
+                    style: TextStyle(
+                      color: onSurface.withValues(alpha: 0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    if (isBlocked) {
+                      HiveBlockService.instance
+                          .unblockUser(message.senderEphemeralId);
+                    } else {
+                      onBlock();
+                    }
+                  },
+                ),
+
+                // Action 2 : Créer une discussion temporaire
+                ListTile(
+                  leading:
+                      const Icon(Icons.add_comment, color: Color(0xFF9C27B0)),
+                  title: const Text(
+                    'Créer une discussion temporaire',
+                    style: TextStyle(
+                      color: Color(0xFF9C27B0),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Initialise un fil parallèle de '
+                    '${HiveBlockService.instance.threadDurationMinutes} min '
+                    '(configurable dans les options)',
+                    style: TextStyle(
+                      color: onSurface.withValues(alpha: 0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onCreateThread();
+                  },
+                ),
+
+                // Action 3 : Ajouter / indicateur de fil actif
+                ListTile(
+                  leading: Icon(
+                    isInThread ? Icons.group : Icons.group_add,
+                    color: isInThread
+                        ? const Color(0xFF388E3C)
+                        : const Color(0xFF1976D2),
+                  ),
+                  title: Text(
+                    isInThread
+                        ? 'Messages copiés dans ce fil (déjà ajouté)'
+                        : hasActiveThread
+                            ? 'Ajouter à la discussion active'
+                            : 'Créer un fil et y ajouter',
+                    style: TextStyle(
+                      color: isInThread
+                          ? const Color(0xFF388E3C)
+                          : const Color(0xFF1976D2),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  subtitle: Text(
+                    isInThread
+                        ? 'La bulle de cet utilisateur est colorée '
+                            'pour indiquer que ses messages sont dans le fil actif'
+                        : 'Ajoute l\'utilisateur au fil temporaire en cours',
+                    style: TextStyle(
+                      color: onSurface.withValues(alpha: 0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: isInThread
+                      ? null
+                      : () {
+                          Navigator.of(context).pop();
+                          onAddToThread();
+                        },
+                ),
+
+                // Action 4 : Ajouter au groupe de confiance
+                ListTile(
+                  leading: Icon(Icons.group, color: StreetPhareTheme.primary),
+                  title: Text(
+                    'Ajouter au groupe de confiance',
+                    style: TextStyle(
+                      color: StreetPhareTheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Envoie une demande de suivi (l\'utilisateur devra accepter)',
+                    style: TextStyle(
+                      color: onSurface.withValues(alpha: 0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onAddToTrustGroup();
+                  },
+                ),
+              ],
+
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );

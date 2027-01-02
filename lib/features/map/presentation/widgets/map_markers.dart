@@ -148,14 +148,24 @@ class MapPeerCounterBadge extends StatelessWidget {
                         : StreetPhareTheme.textSecondary,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    '$count\u00A0${s.mapPeersNearby.toLowerCase()}',
-                    style: TextStyle(
-                      color: isActive
-                          ? StreetPhareTheme.textPrimary
-                          : StreetPhareTheme.textSecondary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
+                  // ⚠️ Texte variable (compteur + libellé localisé, ex.
+                  // « 12 appareils proches » / « 12 Geräte in der Nähe ») :
+                  // `Flexible` + ellipsis pour ne JAMAIS déborder quand la
+                  // barre supérieure manque de place (écran étroit, texte
+                  // agrandi en mode malvoyant, compteur à plusieurs chiffres).
+                  Flexible(
+                    child: Text(
+                      '$count\u00A0${s.mapPeersNearby.toLowerCase()}',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isActive
+                            ? StreetPhareTheme.textPrimary
+                            : StreetPhareTheme.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),

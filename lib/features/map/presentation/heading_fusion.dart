@@ -33,6 +33,32 @@ double normalizeDegSigned(double deg) {
 double shortestAngleDelta(double from, double to) =>
     normalizeDegSigned(to - from);
 
+/// Seuil d'hystérésis par défaut (degrés) pour relancer le lissage du cap :
+/// doit rester NETTEMENT au-dessus du bruit du magnétomètre (~15 Hz).
+const double kHeadingSmoothingRestartDeg = 1.5;
+
+/// Vrai si un nouvel échantillon de cap justifie de relancer le ticker de
+/// lissage de la carte (mode « cap ») ou de la flèche d'orientation.
+///
+/// ⚠️ Hystérésis volontaire : sans elle, le bruit du magnétomètre (souvent
+/// < 1°) relancerait une frame à chaque échantillon (~15 Hz) et le ticker de
+/// lissage ne s'arrêterait jamais — boucle de rendu à 60 fps au repos
+/// (1 cœur CPU, ANR sur les appareils d'entrée de gamme). Voir
+/// `_onSmoothTick` dans `map_screen.dart`.
+bool shouldRestartHeadingSmoothing({
+  required double displayedDeg,
+  required double fusedDeg,
+  required bool followHeading,
+  required bool arrowVisible,
+  double restartThresholdDeg = kHeadingSmoothingRestartDeg,
+}) {
+  // Ni carte en mode « cap », ni flèche affichée → rien à animer.
+  if (!followHeading && !arrowVisible) return false;
+  // Hystérésis dans les deux cas : un écart inférieur au seuil est du bruit de
+  // capteur et ne doit pas relancer une frame.
+  return shortestAngleDelta(displayedDeg, fusedDeg).abs() > restartThresholdDeg;
+}
+
 /// Fusion de capteurs pour le cap de l'utilisateur.
 class HeadingFusion {
   // Cap fusionné interne, en degrés, normalisé [-180, 180).
